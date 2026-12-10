@@ -13,13 +13,13 @@
 # Objectica requirements
 
 Draft, as of 2026-12-10. Every external fact here was retrieved on
-2026-12-10 and is tied to a saved copy of its source (section 7). Web pages
+2026-12-10 and is tied to a saved copy of its source (section 8). Web pages
 change; recheck anything dated before building against it.
 
 How to read the source tags:
 
 - A tag in square brackets, such as `[mpc:observatory-codes]`, names a source
-  listed in section 7.
+  listed in section 8.
 - Text inside quotation marks is copied from the source and was machine-checked
   against the saved copy.
 - **Derived** marks a conclusion or a calculation of ours, with its inputs. It
@@ -42,7 +42,11 @@ Three sources of requirements:
    use for this work today (section 3).
 3. The project goals: Linux, unattended operation, use of every core and of a
    GPU when present, and a fit alongside the NightWatcher2 tools (sections 4
-   and 5).
+   and 6).
+
+Two further features were added on 2026-12-10: computing orbits from the
+pipeline's own measurements, and planning what to image. Sections 2.7 and 5
+give their background.
 
 ## 2. What the Minor Planet Center requires
 
@@ -218,6 +222,31 @@ No MPC service was found that returns every known object in a patch of sky in
 bulk. **Derived:** identification of known objects has to run locally from
 these files.
 
+### 2.7 Orbits, linkages and pointings
+
+The MPC computes the official orbit of every object from all observers'
+measurements. It does not accept orbits from observers. What it does accept,
+beyond measurements:
+
+- **Suggested linkages**, which the MPC calls identifications: a claim that several tracklets,
+  or a tracklet and a known object, are one object. A linkage of previously
+  unlinked tracklets is rejected without a fit if "The submitted tracklets
+  cover less than 3 distinct nights" or the arc is under 3 days
+  `[mpc:identification-criteria]`.
+- **Pointings**: where and when a telescope exposed, and how faint it reached,
+  whether or not anything was found. The submission needs the site's
+  observatory code `[mpc:pointings-tutorial]`.
+- **Negative observations**: a pointing plus a statement that a named object
+  was looked for and not seen `[mpc:negative-observations]`.
+
+For known objects the MPC's orbits API returns elements with their covariance
+(the measure of how uncertain the orbit is, and in which directions)
+`[mpc:api-get-orb]`.
+
+The MPC warns that an orbit fit is not evidence that a detection is real:
+"the fact that observations fit in FindOrb or a similar orbit determination
+tool does not mean the detection is positive" `[mpc:tycho-tracker]`.
+
 ## 3. What Astrometrica does
 
 Astrometrica 4.17.1.471 (2026-11-26) is a closed-source 32-bit Windows program
@@ -263,13 +292,92 @@ written by N.I.N.A. and 1 by TheSky:
 A sample of 3 frames from 1 camera does not describe the whole archive. The
 archive also holds frames from at least 3 other rig names.
 
-## 5. Requirements
+### 4.1 The archive as a whole
+
+Measured on 2026-12-10 from the filed light frames, with exposure time read
+from each file name: 6223 frames totaling 458 hours, on 28 fields over 83
+nights from 2025-11-08 to 2026-12-09. 21 of the 28 fields have more than 12
+hours each on the 185 mm telescope; the deepest has 692 frames and 42.7 hours
+over 9 nights. Each field is 1.6 by 1.1 degrees (**derived:** 9576 x 6388
+pixels at 0.60 arcseconds).
+
+## 5. What the professional surveys already cover
+
+Planning where to search needs a picture of who has already looked, and how
+deep. Magnitudes below are single-exposure limits; larger numbers are fainter.
+
+| Survey | Depth per exposure | Coverage | Source |
+|---|---|---|---|
+| Catalina, 1.5 m (code G96) | "limiting magnitude V~21.5" | "1000 square degrees per night" | `[css:telescopes]` |
+| Catalina, 0.7 m (code 703) | "limiting magnitude V~19.5" | "4000 square degrees per night" | `[css:telescopes]` |
+| ATLAS | 19.7 in its 2 survey filters | about 20,000 square degrees, 3 times a night, by design | `[atlas:specs]` |
+| ZTF | not found | "entire Northern sky every two days" since 2018 | `[ztf:home]` |
+| Pan-STARRS | not found | not found | |
+| Rubin Observatory (LSST) | 24.0 in r | main survey about 19.6 thousand square degrees, southern | `[rubin:key-numbers]`, `[lsst:wfd]` |
+
+The Rubin Observatory has begun submitting to the MPC. A February 2026 project
+post reports "246,754 observations of 19,630 candidate discoveries" in one
+submission `[rubin:feb2026]`, and a later release describes "over 11,000 new
+asteroids and more than 80,000 already known asteroids" from a month and a
+half of data `[rubin:11000]`. Its footprint reaches north along the ecliptic
+"up to ecliptic latitude of +10 degrees" `[lsst:minis]`. A 2008 design paper
+put the northern limit of the whole survey at declination +34.5 degrees
+`[lsst:overview-2008]`; the present limit was not found. **Open.**
+
+What small telescopes have reached with synthetic tracking:
+
+- A 127 mm telescope, 50 exposures of 3 minutes: an asteroid "detected at
+  magnitude 20.8" `[tycho:sas-2020]`. This is the nearest published analog to
+  the 185 mm telescope here.
+- 11-inch (280 mm) telescopes: asteroids "beyond 20.5th magnitude"
+  `[zhai:2024]`.
+
+No list was found of objects first reported by small telescopes using this
+technique since 2022, and no source states how faint an observer must reach
+for new main-belt discoveries to be likely today. **Open.**
+
+How complete the catalogs are: for near-Earth asteroids larger than 140 m, a
+2023 paper estimates the known population at about 38% of the total
+`[neos:known-model]`. No completeness figure for the main belt was found.
+
+**Derived**, from the table and the latitude of the site (+32 degrees):
+
+- Near the ecliptic, where most asteroids are, Rubin reaches about 3
+  magnitudes fainter than the 20.8 above. New finds there by this telescope
+  are unlikely.
+- North of Rubin's reach and away from the ecliptic, the deepest routine
+  survey in the table reaches 21.5. A multi-hour stack here might match that.
+  How deep this rig goes has not been measured and is the first thing to
+  establish.
+- No saved source supports an expectation of frequent discoveries. The
+  dependable value of this telescope is follow-up of objects that need more
+  measurements, and whatever is already sitting in the archive.
+
+Public records of where surveys pointed are incomplete. The MPC publishes raw
+pointing files (4 corners and a limiting magnitude per frame) only for
+surveys that agreed: "The raw pointing files are released only when the
+observers give permission" `[mpc:pointing-data]`. The list of those that did
+includes Catalina and Spacewatch and does not include Pan-STARRS, ATLAS, ZTF
+or Rubin. The whole set is one 348 MB download, last changed on 2026-12-10
+`[mpc:skycov-head]`. A separate MPC query form returns pointings near a
+position but only for 48 hours around a chosen date
+`[mpc:pointings-query]`. **Derived:** a map of public coverage built from
+these files will understate what the surveys have done, and must say so
+wherever it is shown.
+
+Services that rank follow-up targets already exist. NEOfixer, run by the
+Catalina Sky Survey, serves a prioritized list of near-Earth objects per site
+through a public API; its required parameter is the site, "typically an MPC
+observatory code" `[neofixer:api]`. The MPC's own planning aid is a web form,
+not an API `[mpc:neaobs-tutorial]`.
+
+## 6. Requirements
 
 Priorities: **must** is needed for a first MPC-acceptable submission, **should**
 is needed for parity with Astrometrica or for unattended use, **may** goes
 beyond both.
 
-### 5.1 Frames and time
+### 6.1 Frames and time
 
 - R-101 (must): read FITS in 8, 16 and 32-bit integer and 32 and 64-bit
   floating point, including compressed FITS.
@@ -287,7 +395,7 @@ beyond both.
 - R-107 (should): group frames into sets by field, rig and night without being
   told.
 
-### 5.2 Astrometry and photometry
+### 6.2 Astrometry and photometry
 
 - R-201 (must): detect sources and fit each with a profile model, giving
   position, flux, width, signal to noise and fit quality.
@@ -309,7 +417,7 @@ beyond both.
 - R-208 (should): measure trailed images, since the exposures here trail most
   moving objects.
 
-### 5.3 Finding objects
+### 6.3 Finding objects
 
 - R-301 (must): predict where every known minor planet and comet falls in a
   frame set from local orbit files, including the effect of the observer's
@@ -328,7 +436,7 @@ beyond both.
 - R-308 (may): identify artificial satellites so they are not reported as
   minor planets.
 
-### 5.4 Review
+### 6.4 Review
 
 - R-401 (must): no measurement leaves the machine without an explicit approval
   by a person.
@@ -354,7 +462,7 @@ beyond both.
 - R-408 (should): export the annotated view as an image file, and produce the
   same annotated image from the command line with no display.
 
-### 5.5 Reporting and submission
+### 6.5 Reporting and submission
 
 - R-501 (must): write ADES in XML and PSV and validate against the IAU schema
   before anything else is done with the file.
@@ -372,7 +480,7 @@ beyond both.
 - R-507 (may): score new candidates with `digest2` and handle confirmation page
   follow-up.
 
-### 5.6 Operation
+### 6.6 Operation
 
 - R-601 (must): every stage runs from the command line with no display.
 - R-602 (must): a frame set arriving on disk can be processed through to a
@@ -386,7 +494,61 @@ beyond both.
   be triggerable from nightwatcher-ingest.
 - R-607 (should): install from a Debian package with a systemd unit.
 
-## 6. Open questions
+### 6.7 Orbits
+
+- R-701 (should): for a tracklet from a single night, compute the range of
+  orbits consistent with it. Use the result to reject tracklets that fit no
+  possible orbit and to give a search region for the next night.
+- R-702 (should): fit a full orbit, with the pull of the planets included, to
+  measurements spanning several nights, and report the elements, their
+  uncertainty and the residual of every measurement.
+- R-703 (should): predict positions from a fitted orbit together with the
+  region of sky the object could occupy given the orbit's uncertainty.
+- R-704 (should): propose linkages between the site's own tracklets from
+  different nights, and test each by whether one orbit fits them all.
+- R-705 (must): never count an orbit fit as evidence that a detection is
+  real. Vetting of the detection itself (R-402, R-502) stands apart from it.
+- R-706 (should): show a fitted orbit in the review interface: elements in the
+  conventional form, orbit class, and residuals against time.
+- R-707 (may): prepare a linkage submission for the MPC when its thresholds
+  are met (section 2.7), behind the approval of R-401.
+
+### 6.8 Session planning
+
+- R-801 (should): for a site and a night, list observable targets with the
+  hours each is high enough, the Sun and Moon circumstances, predicted
+  brightness, sky motion, and the longest exposure that will not trail.
+- R-802 (should): draw targets from every list the site has a reason to
+  observe: objects it measured that need another night, its own unconfirmed
+  candidates (through R-703), the MPC's confirmation page, the near-Earth
+  asteroids that qualify for the observatory code application, and an
+  external priority service where one is configured.
+- R-803 (should): rank targets by stated criteria that the observer can
+  weight, and show the value of each criterion beside the rank.
+- R-804 (should): learn how faint each rig reaches as a function of
+  integration time and sky brightness from the pipeline's own results, and use
+  that in place of a fixed limit.
+- R-805 (should): keep a coverage map of the site's own work: for every frame
+  set processed, its footprint on the sky, when, and how deep. Seed it from
+  the existing archive.
+- R-806 (may): build a coverage map of published survey pointings, naming on
+  every view the surveys that are absent from it.
+- R-807 (may): score candidate search fields by expected yield from own
+  coverage, public coverage, distance from the ecliptic, and the depth the
+  rig reaches there. Present the score as an estimate with its inputs shown.
+- R-808 (should): compare the uncertainty region of each target with the
+  field of view and say when more than 1 field is needed to cover it.
+- R-809 (should): write the plan in a form a capture program can load, and as
+  a plain list.
+- R-810 (should): reprocess fields already in the archive as a search of
+  their own.
+- R-811 (may): report the site's pointings and non-detections to the MPC,
+  behind the approval of R-401.
+- R-812 (must): call outside services within their published usage terms, and
+  send identifying contact details only when the observer has configured them
+  for that service.
+
+## 7. Open questions
 
 1. Answered 2026-12-10: the site holds no observatory code. Section 2.3 sets
    the first goal.
@@ -398,11 +560,19 @@ beyond both.
 5. How are corrections to already-accepted measurements submitted? No
    documented procedure was found.
 6. What residual size does the MPC treat as too large for a new code?
+7. How faint does this telescope reach in a multi-hour stack? Section 5 rests
+   on a published figure for a smaller instrument.
+8. How far north does the Rubin survey reach in practice?
+9. JPL's services ask automated clients to identify themselves with "correct
+   product name, version, and contact information" `[jpl:api]`. Whether to use
+   those services, and under what contact address, is the observer's
+   decision.
 
-## 7. Sources
+## 8. Sources
 
 All retrieved 2026-12-10. Saved copies with sha256 checksums are kept outside
-the repository; the checksum ledger lists 235 MPC and 215 Astrometrica files.
+the repository; the checksum ledgers list 235 MPC, 215 Astrometrica and 82
+survey and planning files.
 MPC documentation pages share the prefix
 `https://docs.minorplanetcenter.net/mpc-ops-docs/`, written `docs:` below.
 
@@ -432,6 +602,28 @@ MPC documentation pages share the prefix
 | `[ades:description]` | https://raw.githubusercontent.com/IAU-ADES/ADES-Master/master/ADES_Description.pdf (title page "Version 16-Mar-2026") |
 | `[ades:submit-xsd]` | https://raw.githubusercontent.com/IAU-ADES/ADES-Master/master/xsd/submit.xsd |
 | `[ades:readme]` | https://raw.githubusercontent.com/IAU-ADES/ADES-Master/master/README.txt |
+| `[mpc:identification-criteria]` | docs:identifications/acceptance-criteria/ |
+| `[mpc:pointings-tutorial]` | MPC documentation site, Pointings API tutorial notebook; locator unknown beyond the saved file name |
+| `[mpc:negative-observations]` | MPC documentation site, Negative Observations API tutorial notebook; locator unknown beyond the saved file name |
+| `[mpc:neaobs-tutorial]` | MPC documentation site, NEA Observation Planning Aid tutorial notebook; locator unknown beyond the saved file name |
+| `[mpc:api-get-orb]` | docs:apis/get-orb/ |
+| `[mpc:pointing-data]` | docs:data-and-services/pointing-data/ |
+| `[mpc:skycov-head]` | HTTP HEAD response for https://minorplanetcenter.net/iau/data/skycov.tgz |
+| `[mpc:pointings-query]` | https://www.minorplanetcenter.net/mpcops/pointings/sky_coverage/ |
+| `[css:telescopes]` | https://catalina.lpl.arizona.edu/about/facilities/telescopes |
+| `[atlas:specs]` | https://atlas.fallingstar.com/specifications.php |
+| `[ztf:home]` | https://www.ztf.caltech.edu/ |
+| `[rubin:key-numbers]` | https://rubinobservatory.org/for-scientists/rubin-101/key-numbers |
+| `[rubin:11000]` | https://rubinobservatory.org/news/11000-new-asteroids |
+| `[rubin:feb2026]` | https://community.lsst.org/t/rubin-solar-system-february-2026-updates/11640.json |
+| `[lsst:wfd]` | https://survey-strategy.lsst.io/baseline/wfd.html |
+| `[lsst:minis]` | https://survey-strategy.lsst.io/baseline/minis.html |
+| `[lsst:overview-2008]` | https://arxiv.org/abs/0805.2366 |
+| `[tycho:sas-2020]` | https://storage.googleapis.com/tycho_data-1/docs/2020-sas-dparrott-paper.pdf |
+| `[zhai:2024]` | https://arxiv.org/abs/2401.03255 |
+| `[neos:known-model]` | arXiv 2310.20149, abstract as returned by the arXiv API |
+| `[neofixer:api]` | https://neofixerapi.arizona.edu/targets/ |
+| `[jpl:api]` | https://ssd-api.jpl.nasa.gov/ |
 | `[am:main]` | http://www.astrometrica.at/astrometrica.html |
 | `[am:download]` | http://www.astrometrica.at/download.html |
 | `[am:versions]` | http://www.astrometrica.at/versions.html |
@@ -440,8 +632,8 @@ MPC documentation pages share the prefix
 | `[am:help-*]` | Topics of the help file inside http://www.astrometrica.at/Astrometrica.zip: `ccd` is SettingsCCD, `program` is SettingsPrg, `dark` is LoadDarkFrame, `mod` is MovingObjectDetection, `verification` is Verification, `tutorial3` is Tutorial3, `objectid` is ObjectID, `overlay` is KnownObjectOverlay, `markings` is SelectMarkings, `export` is SaveAsJPEG |
 | `[am:exe]` | Text strings read from the program file in the same archive. The program was not run. A string shows that a message or label exists, not how the program behaves |
 
-What has and has not been checked: the 31 quoted passages in this document
-were machine-checked against the saved copies on 2026-12-10 and all 31 were
+What has and has not been checked: the 46 quoted passages in this document
+were machine-checked against the saved copies on 2026-12-10 and all 46 were
 found. Tables of field
 names, column layouts and update rates were read from the sources but not
 checked item by item. No independent review of this document has been done.

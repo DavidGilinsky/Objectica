@@ -5,7 +5,7 @@
                  summary, requirements summary, and current status.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.0.2
+  Version:       0.0.3
   License:       GPL-3.0-or-later
 -->
 
@@ -24,8 +24,8 @@ planned, as of 2026-12-10. The two documents behind this page are drafts and
 have not had an independent review:
 
 - [docs/requirements.md](docs/requirements.md): what the MPC asks of a
-  submission, the feature set of the Windows program Astrometrica, and 46
-  numbered requirements.
+  submission, the feature set of the Windows program Astrometrica, what the
+  professional surveys already cover, and 65 numbered requirements.
 - [docs/architecture.md](docs/architecture.md): components, data flow,
   technology choices, and the build order.
 
@@ -91,6 +91,34 @@ Four detection paths, built in this order:
 4. **Streaks.** Detect objects fast enough to leave a line in one exposure,
    and flag artificial satellite trails.
 
+### Orbits
+
+- For a single night's run of positions, the range of orbits that could
+  explain it. This rejects candidates that fit no possible orbit and gives
+  the patch of sky to search the next night.
+- For several nights, a full orbit fit with elements, uncertainty and
+  residuals, by running Find_Orb as a separate program.
+- Linking of the site's own detections from different nights, tested by
+  whether one orbit fits them.
+- An orbit fit is never treated as proof that a detection is real. The MPC
+  computes the official orbits; these are for vetting and for planning.
+
+### Session planning
+
+- A ranked target list for a site and night: when each object is observable,
+  its predicted brightness against what the rig reaches, its motion, and the
+  longest exposure that will not trail it.
+- Targets drawn from objects the site has measured before, its own unconfirmed
+  candidates, the MPC's confirmation page, and the near-Earth asteroids that
+  qualify for the observatory code application.
+- A map of the site's own sky coverage, seeded from the existing archive, and
+  a second map from the pointing records surveys publish through the MPC.
+- A score for candidate search fields. It is an estimate: the research behind
+  the requirements found no support for frequent new discoveries with a small
+  telescope, since professional surveys now reach far fainter along the
+  ecliptic. Follow-up work and reprocessing the archive come first.
+- Plans exported as a plain list and as a CSV for N.I.N.A.'s Target Scheduler.
+
 ### Review and reporting
 
 - Nothing is sent without a person's explicit approval. Each candidate is
@@ -136,8 +164,8 @@ Three programs over one core:
 
 - **`libobjectica`**: the functional core as a set of small static libraries,
   one per job (frame input, calibration, extraction, reference catalog, hints,
-  plate solving, photometry, orbits, detection, vetting, reporting, MPC
-  access, computation, storage, API).
+  plate solving, photometry, orbits, orbit fitting, detection, vetting,
+  planning, reporting, MPC access, computation, storage, API).
 - **`objectica`**: the command-line program, one subcommand per stage and a
   `run` that chains them.
 - **`objecticad`**: the daemon, with the review interface and a REST API.
@@ -170,9 +198,9 @@ optional and read-only.
 | Report format | ADES first; the 80-column format as an export |
 
 Still open: whether to write the source extractor or link an existing one,
-which code computes precise positions of known objects, and several questions
-only the MPC or a test at the telescope can answer (listed in the
-requirements, section 6).
+which code computes precise positions of known objects, how faint this
+telescope reaches in a long stack, and several questions only the MPC or a
+test at the telescope can answer (listed in the requirements, section 7).
 
 ## The observatory code
 

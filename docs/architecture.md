@@ -13,7 +13,7 @@
 # Objectica architecture
 
 Draft proposal, as of 2026-12-10. Nothing here is built. Requirement numbers
-(R-101 and so on) refer to [requirements.md](requirements.md). Section 11
+(R-101 and so on) refer to [requirements.md](requirements.md). Section 13
 lists the choices already made and those still open.
 
 The first goal is an MPC observatory code for the site, which has none.
@@ -80,6 +80,8 @@ resumes at the stage it had reached.
 | `solve` | Pattern matching with and without a hint; distortion fit; residuals; coordinate keywords | R-202, R-204, R-207 |
 | `phot` | Zero point per frame; band and catalog bookkeeping; uncertainty model | R-205, R-206 |
 | `orbit` | Orbit file readers; designation packing and unpacking; ephemerides; local known-object search | R-301, R-302, R-307 |
+| `orbfit` | Orbits from the site's own measurements: short-arc ranges, full fits, prediction regions, linkage tests (section 9) | R-701 to R-707 |
+| `plan` | Target lists, ranking, the rig depth model, coverage maps, field scoring, plan export (section 10) | R-506, R-801 to R-812 |
 | `detect` | The 4 detection paths of section 3 | R-301, R-303 to R-306 |
 | `vet` | Candidate metrics, cutouts, `digest2` score, satellite check, rule enforcement | R-308, R-502, R-507 |
 | `report` | ADES XML and PSV writers, schema validation, MPC1992 export, logs | R-501, R-503, R-504 |
@@ -273,7 +275,106 @@ midpoint) has to be answered before this report is sent, since a near-Earth
 asteroid moving 10 arcseconds per minute shifts 0.1 arcsecond in the 0.67
 seconds at issue (**derived:** 10 / 60 x 0.67 = 0.11).
 
-## 9. Technology
+## 9. Orbit determination
+
+Three levels, matched to how much data there is. The requirements give the
+background (section 2.7) and the rules (R-701 to R-707).
+
+1. **One night: a range of orbits.** A tracklet spanning minutes to hours does
+   not fix an orbit. It fixes the direction and rate of motion on the sky and
+   leaves distance and line-of-sight speed open. `orbfit` steps through the
+   plausible values of those 2 unknowns and keeps the combinations that give
+   an orbit bound to the Sun. An empty result means the tracklet is not a
+   solar system object and it is rejected. A non-empty result gives the patch
+   of sky to search on the next night. This is written here, in C++, because
+   vetting needs it on every candidate and it parallelizes across the thread
+   pool.
+2. **Several nights: a fitted orbit.** Objectica runs Find_Orb's command-line
+   program `fo` as a separate process, passing its own measurements as an
+   ADES file and reading back the JSON that `fo` writes (elements, residuals,
+   ephemerides). Find_Orb already handles short arcs, planetary pulls and
+   uncertainty, and is maintained by a specialist. Running it at arm's length
+   keeps its license terms separate from Objectica's code.
+3. **Known objects: no fitting.** The MPC's orbits API supplies elements and
+   covariance, which `orbit` turns into predictions.
+
+What the rest of the system does with the result:
+
+- `vet` uses level 1 as one test among several. A good fit never raises a
+  candidate's standing by itself (R-705), since the MPC warns that noise can
+  be fitted too.
+- `detect` proposes pairs of tracklets from different nights that could be
+  one object, and level 2 decides.
+- `plan` takes the prediction region for tonight from whichever level
+  applies.
+- The review interface shows elements, orbit class and a residual plot.
+
+Find_Orb is an optional dependency. Without it, level 1 and level 3 still
+work and level 2 reports that no fitter is installed.
+
+## 10. Session planning
+
+The planner answers one question: given this site, this rig and this night,
+what should be imaged, in what order, with what exposure. It extends the
+observatory code planner of section 8, and the requirements are R-801 to
+R-812.
+
+**Following up known and previously observed objects.** Candidate targets
+come from several lists, merged and de-duplicated:
+
+| List | Source | Needs |
+|---|---|---|
+| Objects this site measured that need another night | Objectica's own database | nothing |
+| This site's unconfirmed candidates | `orbfit` prediction regions | nothing |
+| Numbered near-Earth asteroids for the code application | local orbit files | nothing |
+| Confirmation page candidates | the MPC's `neocp.txt` | nothing |
+| Near-Earth objects ranked for this site | the NEOfixer API | usually an observatory code |
+
+Each target is then filtered and ranked on quantities the planner computes
+locally: hours above a minimum altitude in darkness, Moon separation and
+phase, predicted brightness against what the rig reaches (below), sky motion
+and the exposure limit it implies, and the size of the prediction region
+against the 1.6 by 1.1 degree field. The observer sets the weights, and the
+plan shows each quantity beside the rank so the ordering can be questioned.
+
+**How faint the rig reaches** is learned, not configured. Every processed
+frame set yields a measured limit for its integration time and sky
+brightness, the second taken from the NightWatcher2 reading stamped into the
+frames. The planner fits a simple relation to those points per rig and uses
+it. Until enough sets exist it falls back to a configured estimate and says
+so.
+
+**Searching where nothing has been found** rests on 2 maps and a score:
+
+- *Own coverage.* For every frame set processed: footprint, date, depth
+  reached. It is stored per sky cell, so "how deep have I been here, and when"
+  is a lookup. It is seeded from the archive through StarBase, which already
+  holds the pointing of every frame.
+- *Public coverage.* The same structure filled from the MPC's published
+  pointing files. Several major surveys do not publish theirs (requirements,
+  section 5), so every view of this map lists who is missing.
+- *Field score.* An estimate of yield for a candidate field from own
+  coverage, public coverage, distance from the ecliptic and the depth
+  reachable in the time available.
+
+The requirements record that no source supports an expectation of frequent
+new finds with this aperture, and that the regions surveys reach least are
+north of the Rubin footprint and away from the ecliptic. The score is
+therefore presented as a ranking aid with its inputs visible. Two cheaper
+sources of detections come first in the build order: follow-up targets, and
+reprocessing the 28 fields already in the archive (R-810), which costs no
+telescope time.
+
+**Output.** A plan is written as a plain list and as a CSV that N.I.N.A.'s
+Target Scheduler plugin imports. No import route into the ASIAir was found
+beyond a forum statement that it accepts mosaic plans only, so for that device
+the plain list is entered by hand.
+
+**After the night.** Once the site holds a code, Objectica can report its
+pointings and non-detections to the MPC (R-811), behind the same approval
+step as measurements.
+
+## 11. Technology
 
 | Concern | Choice | License | Note |
 |---|---|---|---|
@@ -285,7 +386,7 @@ seconds at issue (**derived:** 10 / 60 x 0.67 = 0.11).
 | XML and schema validation | libxml2 | MIT | The IAU's own C validator uses it |
 | Database | MariaDB Connector/C | LGPL-2.1 | Not Oracle's client, for GPL compatibility |
 | HTTP server, JSON | cpp-httplib, nlohmann/json | MIT | Vendored, as in the sibling projects |
-| GPU | CUDA, behind the `compute` interface | proprietary toolkit, optional at build time | See section 11, item 1 |
+| GPU | CUDA, behind the `compute` interface | proprietary toolkit, optional at build time | See section 13, item 1 |
 | NEO scoring | `digest2` | public domain per its README | Linked as a library or run as a program |
 | Satellite orbits | Bill Gray's `sat_code` | MIT | For R-308 |
 | Tests | CTest with a small bundled framework | | Plus recorded real frames as regression data |
@@ -301,7 +402,7 @@ Naming follows Sun's cstyle with capitalized typedefs for user programs
 
 Python is confined to test tooling.
 
-## 10. Build order
+## 12. Build order
 
 Each milestone ends with something usable from the command line.
 
@@ -312,17 +413,19 @@ Each milestone ends with something usable from the command line.
 | M2 | `extract`, `refcat`, `hint`, `solve`, `phot`: a plate-solved, photometrically calibrated frame with residuals | Astrometrica's "data reduction". Accuracy is measurable against Gaia from this point |
 | M3 | `orbit`, path A, `report`, the target planner: measure known objects and write a validated ADES file | The first complete path from frames to a report |
 | M4 | `store`, `api`, review interface, `mpc` submission, the progress ledger and residual check of section 8 | The approval gate has to exist before anything can be sent. The observatory code application goes out at the end of this milestone |
-| M5 | Path B (tracklets), `vet` | Parity with Astrometrica's moving object detection |
-| M6 | Path C: track and stack on CPU, then synthetic tracking on GPU | Goes beyond Astrometrica; needs M5's vetting |
+| M5 | Path B (tracklets), `vet`, `orbfit` level 1 (single-night orbit ranges) | Parity with Astrometrica's moving object detection |
+| M6 | Path C: track and stack on CPU, then synthetic tracking on GPU; reprocessing of the archive; own coverage map and the rig depth model | Goes beyond Astrometrica; needs M5's vetting. The archive supplies the first deep data sets |
 | M7 | `objecticad`, NightWatcher2 tab, ingest hook, `.deb` | Unattended operation |
-| M8 | Path D (streaks), comets, satellite check, `digest2`, confirmation page follow-up | |
+| M8 | `orbfit` level 2 (Find_Orb), cross-night linking, the general follow-up planner and plan export | Needs measurements from several nights to exist |
+| M9 | Path D (streaks), comets, satellite check, `digest2`, confirmation page follow-up | |
+| M10 | Public coverage map, field scoring, pointing and non-detection reports | Last, because its value is the least certain |
 
 Accuracy is tested from M2 onward against a fixed set of real frames: plate
 solution scatter against Gaia, and from M3 the residuals of numbered asteroids
 against their published orbits, compared with the uncertainties Objectica
 claims for them.
 
-## 11. Choices
+## 13. Choices
 
 Decided on 2026-12-10:
 
@@ -346,11 +449,18 @@ Still open, with a recommendation for each:
    planes and the GPU path all need access to the internals.
 6. **Ephemerides: link existing code or write it.** Recommendation: two-body
    motion written here for the fast first cut over all catalogued objects, then
-   a perturbed integration for the few that land in the field. Bill Gray's
-   `lunar` and `find_orb` (GPL-2.0-or-later by their source headers) are the
-   candidates for the second step; their author's web page adds a restriction
-   on commercial use that is not a GPL term, which should be cleared with him
-   before linking.
-7. **Submission.** Recommendation: the default target is the MPC's test
+   a perturbed integration for the few that land in the field. For the second
+   step the candidate is ASSIST with REBOUND, C libraries under GPL-3.0 that
+   the MPC's own tutorials use; they need JPL's planetary ephemeris files.
+7. **Orbit fitting.** Recommendation: run Find_Orb as a separate program
+   (section 9). Its source headers grant GPL-2.0-or-later, while its author's
+   web page adds that use "in or with commercial software" needs his
+   permission. Objectica is not commercial, and running it as a separate
+   program does not combine the code, but a note to the author before
+   depending on it would be courteous.
+8. **Outside services.** JPL's APIs ask automated clients to send a contact
+   address, and NEOfixer wants a site code. Recommendation: every such service
+   is off until configured, and none is required for the pipeline to work.
+9. **Submission.** Recommendation: the default target is the MPC's test
    endpoint, and switching to the live one is a deliberate configuration
    change per site.
