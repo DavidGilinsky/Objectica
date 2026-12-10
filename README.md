@@ -5,7 +5,7 @@
                  summary, requirements summary, and current status.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.0.6
+  Version:       0.1.0
   License:       GPL-3.0-or-later
 -->
 
@@ -19,9 +19,11 @@ worldwide and computes orbits from them.
 
 ## Status
 
-**Design stage. No code exists yet.** Everything below describes what is
-planned, as of 2026-12-10. The two documents behind this page are drafts and
-have not had an independent review:
+**Milestone 0 of 10: the scaffold.** The repository builds, and the
+`objectica` program reports its version and build details. No astronomy code
+exists yet. Everything under "Planned features" describes what is planned, as
+of 2026-12-10. The two documents behind this page are drafts and have not had
+an independent review:
 
 - [docs/requirements.md](docs/requirements.md): what the MPC asks of a
   submission, the feature set of the Windows program Astrometrica, what the
@@ -258,10 +260,19 @@ full orbit fits with the general follow-up planner, then streaks, comets and
 satellite checks. Scoring of search fields comes last, because its value is
 the least certain.
 
-## Language and build
+## Building
 
-C++17 and CMake on Linux, with CFITSIO, WCSLIB, Eigen, libcurl, libxml2 and
-MariaDB Connector/C, plus ASSIST and REBOUND for orbit integration. CUDA is
+What exists today needs only a C++17 compiler and CMake 3.16 or later:
+
+```sh
+cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+./build/objectica info
+```
+
+Later milestones add CFITSIO, WCSLIB, Eigen, libcurl, libxml2 and MariaDB
+Connector/C, plus ASSIST and REBOUND for orbit integration. CUDA will be
 optional at build time. External data files are fetched after installation.
 
 ## License

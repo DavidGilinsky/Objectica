@@ -1,0 +1,89 @@
+# Objectica
+
+A Linux pipeline that finds and measures solar system objects in image frames
+and reports them in the form the Minor Planet Center accepts. Personal project
+of David Gilinsky, GPL-3.0-or-later. Read [README.md](README.md) first, then
+[docs/requirements.md](docs/requirements.md) and
+[docs/architecture.md](docs/architecture.md) before changing any design.
+
+## State
+
+Milestone 0 (scaffold) is built: the CMake skeleton, `obj_core`, the
+`objectica` program with `--version`, `--help` and `info`, the test harness,
+and CI. No astronomy code exists yet. The build order is in the architecture,
+section 12; the decisions already made are in section 13 and are not to be
+reopened without David saying so.
+
+## Build and test
+
+```sh
+cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+CI adds `-DCMAKE_CXX_FLAGS=-Werror`. Keep the build free of warnings.
+
+## Layout
+
+```
+src/core/     what every library needs (build information; later config, logging)
+src/cli/      the objectica program; one row in k_commands per subcommand
+src/<name>/   one directory per library in the architecture's component table
+include/      public headers and the generated version header template
+tests/        one <name>_test.cpp per unit; test_util.hpp is the framework
+third_party/  vendored single-header libraries; see its README
+docs/         requirements and architecture
+evidence/     local only, git-ignored: saved sources behind the documents
+```
+
+CMake targets are prefixed `obj_` (`obj_core`, `obj_warnings`); options are
+prefixed `OBJ_`.
+
+## Conventions
+
+David's global `~/.claude/CLAUDE.md` applies in full. What is specific here:
+
+- **Naming** follows Sun's cstyle: lower case with underscores for variables,
+  functions and namespaces. Types take cstyle's user-program convention, a
+  capitalized first letter and underscores between words: `Build_info`,
+  `Frame_set`. Not `BuildInfo`. Members of an `enum class` are `PascalCase`,
+  scoped `constexpr` constants take a `k_` prefix, private members a trailing
+  underscore. The sibling projects (StarBase, NightWatcher2) predate this and
+  use `PascalCase` types; do not copy that here.
+- **Braces**: the opening brace of a function body is alone on its line, with
+  the return type on the line above the name. Every other opening brace ends
+  its line. Never put a braced block on one line.
+- **Indentation** is 4 spaces, no tabs, with 80 columns as the target.
+- **File header** on every source file: Author, File, Purpose, Created, Last
+  Modified, Version, License.
+- **Tests** use `tests/test_util.hpp` and nothing else. A test that needs real
+  frames skips itself when they are absent, so CI stays self-contained.
+- **Nothing personal in the repository**: no site coordinates, observatory
+  code, contact address or credential in source, tests or defaults
+  (requirement R-813).
+- **Databases**: MariaDB Connector/C (`libmariadb`) only.
+
+## Evidence
+
+Every external fact in `docs/` is tied to a saved source under `evidence/`,
+with a sha256 ledger per folder. Before adding or changing such a fact, save
+the source, add it to the ledger, and machine-check any quotation against the
+saved copy. Mark conclusions as derived and unanswered questions as open.
+
+When implementing anything that follows an MPC rule or file layout, check it
+against the saved source at that moment. The quoted passages in the
+requirements were machine-checked; the tables of field names, column
+positions and API parameters were not.
+
+## Related repositories
+
+Under `/home/gilinsky/devel/astronomy/`, for patterns and for the optional
+integrations in the architecture, sections 6 and 7. Objectica links none of
+their code.
+
+- **NightWatcher-v2**: the extension registry, the cpp-httplib server, PBKDF2
+  login, CPack and debconf packaging.
+- **StarBase**: frame index, rigs, sites; the CMake layout this project
+  follows.
+- **nightwatcher-ingest**: files frames into the archive and runs hooks.
