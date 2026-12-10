@@ -238,7 +238,7 @@ job each feature does:
 | Track and stack | Shifts and adds images along a motion entered by hand or taken from the orbit file; add, average or median. The result refers to "the mean date and time of all the individual images" `[am:help-tutorial3]` | Motion must be known in advance |
 | Known objects | Overlay of predicted positions from `MPCORB.DAT`; a list of objects "within 1° of the measured position" `[am:help-objectid]` | Positions are computed without planetary perturbations `[am:help-overlay]` |
 | Reporting | ADES PSV since version 4.13.0.451 (2023-08-23); ADES 2022 since 4.16.0.460 `[am:versions]`. A log with the plate solution and per-star residuals; a photometry report | No HTTPS submission is documented |
-| Display | Blink, zoom, magnifier, contrast, invert, markings, residual vectors | |
+| Display | Blink, zoom, magnifier, contrast, invert, residual vectors. Colored markers per object type (unidentified, star, reference star, moving object), each switchable `[am:help-markings]`. The known object overlay labels each predicted position: "Besides the designation of these objects, the predicted magnitude is also displayed" `[am:help-overlay]`. The displayed image can be exported "including all markings" `[am:help-export]` | Labels carry designation and magnitude only |
 | Automation | None found: no command line, scripting or batch mode | |
 
 A parameter-level inventory (every settings field with its default) is in the
@@ -338,6 +338,21 @@ beyond both.
   to Astrometrica's.
 - R-404 (should): record who approved what and when, with the software version
   and settings that produced it.
+- R-405 (should): annotate any plate-solved image, in single view and while
+  blinking, with a marker and a label at the predicted position of every known
+  minor planet and comet in the field. The label gives the designation and
+  the name where one exists, and on request the predicted magnitude, the speed
+  and direction of motion, and the uncertainty of the prediction where the
+  orbit data supplies one.
+- R-406 (should): the same annotation layer marks reference stars, other
+  detections, candidates and measured positions, each kind in its own color
+  and switchable on its own, with a faint-magnitude cutoff for known objects
+  so a crowded field stays readable.
+- R-407 (should): selecting a label opens what is known about the object
+  (orbit class, predicted position against measured position if it was
+  measured) and offers to measure it.
+- R-408 (should): export the annotated view as an image file, and produce the
+  same annotated image from the command line with no display.
 
 ### 5.5 Reporting and submission
 
@@ -422,11 +437,11 @@ MPC documentation pages share the prefix
 | `[am:versions]` | http://www.astrometrica.at/versions.html |
 | `[am:catalogs]` | http://www.astrometrica.at/catalogs.html |
 | `[am:psf-paper]` | http://www.astrometrica.at/Papers/PointSources.pdf |
-| `[am:help-*]` | Topics of the help file inside http://www.astrometrica.at/Astrometrica.zip: `ccd` is SettingsCCD, `program` is SettingsPrg, `dark` is LoadDarkFrame, `mod` is MovingObjectDetection, `verification` is Verification, `tutorial3` is Tutorial3, `objectid` is ObjectID, `overlay` is KnownObjectOverlay |
+| `[am:help-*]` | Topics of the help file inside http://www.astrometrica.at/Astrometrica.zip: `ccd` is SettingsCCD, `program` is SettingsPrg, `dark` is LoadDarkFrame, `mod` is MovingObjectDetection, `verification` is Verification, `tutorial3` is Tutorial3, `objectid` is ObjectID, `overlay` is KnownObjectOverlay, `markings` is SelectMarkings, `export` is SaveAsJPEG |
 | `[am:exe]` | Text strings read from the program file in the same archive. The program was not run. A string shows that a message or label exists, not how the program behaves |
 
-What has and has not been checked: the 29 quoted passages in this document
-were machine-checked against the saved copies on 2026-12-10 and all 29 were
+What has and has not been checked: the 31 quoted passages in this document
+were machine-checked against the saved copies on 2026-12-10 and all 31 were
 found. Tables of field
 names, column layouts and update rates were read from the sources but not
 checked item by item. No independent review of this document has been done.

@@ -24,7 +24,7 @@ planned, as of 2026-12-10. The two documents behind this page are drafts and
 have not had an independent review:
 
 - [docs/requirements.md](docs/requirements.md): what the MPC asks of a
-  submission, the feature set of the Windows program Astrometrica, and 42
+  submission, the feature set of the Windows program Astrometrica, and 46
   numbered requirements.
 - [docs/architecture.md](docs/architecture.md): components, data flow,
   technology choices, and the build order.
@@ -96,6 +96,11 @@ Four detection paths, built in this order:
 - Nothing is sent without a person's explicit approval. Each candidate is
   shown with its evidence: blinking cutouts, profile fit, per-frame
   measurements, motion fit, and nearby known objects.
+- Image annotation: every known minor planet and comet in a plate-solved field
+  is marked and labeled with its designation, and optionally its predicted
+  magnitude and motion. Reference stars, detections and candidates are marked
+  in their own colors, each kind switchable. Annotated views can be blinked
+  and exported.
 - Reports in ADES, the current IAU format, in both its XML and its
   pipe-separated encodings, validated against the IAU schema before anything
   else is done with them. The older 80-column format as an export.

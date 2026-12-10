@@ -55,6 +55,14 @@ Objectica is a library, a command-line program and a daemon.
   windows: blink, candidate verification, plate solution residuals, report
   preview.
 
+Annotation is drawn by the browser, not burned into the image. The daemon
+sends the picture and, separately, a list of what is in it (each known object,
+reference star, detection and candidate, with its pixel position and its
+label). Labels can then be switched by kind, filtered by magnitude and clicked
+without fetching the image again, and the same list drives the blink view. The
+command-line program renders that list onto an image file when an annotated
+picture is wanted without a browser.
+
 A design rule that follows from R-605: each stage reads the outputs of earlier
 stages from disk or database and writes its own, and never holds state only in
 memory. A stage can then be re-run alone, and a job interrupted by a restart
@@ -78,7 +86,7 @@ resumes at the stage it had reached.
 | `mpc` | HTTPS submission, status polling, rate limiting, file refresh | R-302, R-505 |
 | `compute` | Thread pool, tiling, the CPU and GPU back ends (section 4) | R-603, R-604 |
 | `store` | MariaDB access through `libmariadb`; job ledger; audit trail | R-404, R-605 |
-| `api` | REST handlers and static file serving through cpp-httplib | R-402, R-403 |
+| `api` | REST handlers and static file serving through cpp-httplib; image tiles, cutouts and the annotation layer | R-402, R-403, R-405 to R-408 |
 
 ## 3. Detection paths
 
