@@ -414,6 +414,25 @@ What explains the differences, and what does not:
 
 This is 1 frame on 1 rig.
 
+Master frames built by Objectica from raw calibration frames were compared
+with the masters PixInsight had built from the same frames, on 2026-12-10:
+
+| Master | Built from | Agreement with PixInsight's |
+|---|---|---|
+| Dark, 300 s | 100 raw darks of one night | Median difference 0.0000 camera units; 98.29% of pixels within 0.5 units; 0.0017% differ by more than 10. The noise expected in a mean of 100 such frames is 0.45 units |
+| Flat | 100 raw flats, with the same short-exposure master dark subtracted first | After 1 scale factor per color, the 2 agree to a relative scatter of 0.003%; no pixel differs by more than 1%. Corner-to-center brightness of the red plane is 0.91999 in both |
+
+As a control, a master dark built from a different night's 100 darks differs
+from PixInsight's by a scatter of 0.68 units, with 48.7% of pixels more than
+0.5 units apart, so the comparison is able to tell 2 masters apart.
+
+Each master took about 11 seconds to build from 100 frames of 61 megapixels
+(12 GB of input), holding 1.3 to 2.0 GB in memory.
+
+The 2 programs use different rejection rules (PixInsight: Winsorized sigma
+clipping, as its master's header records; Objectica: a clip about the median
+using the median absolute deviation), so exact equality is not expected.
+
 ## 5. What the professional surveys already cover
 
 Planning where to search needs a picture of who has already looked, and how
@@ -532,8 +551,9 @@ beyond both.
 - R-113 (should): let the observer set default calibration frames per rig, so
   an unattended run (R-602) has a selection without anyone present. What
   happens to a sequence with neither a selection nor a default is a setting
-  per rig: hold it for a person, or process it uncalibrated and say so on
-  every result.
+  per rig. The default is to hold the sequence for a person (decided
+  2026-12-10). The alternative, which the observer must choose deliberately,
+  is to process it uncalibrated and say so on every result.
 - R-114 (may): import calibration choices from PixInsight WBPP logs as
   suggestions, taking the latest run when runs disagree and saying that they
   did.

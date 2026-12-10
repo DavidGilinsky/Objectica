@@ -99,6 +99,7 @@ target_link_libraries(obj_frame
 # Which masters belong to a light frame, and applying them.
 add_library(obj_calib STATIC
     src/calib/calibrate.cpp
+    src/calib/master.cpp
     src/calib/sequence.cpp
     src/calib/wbpp_log.cpp)
 target_include_directories(obj_calib PUBLIC
@@ -137,7 +138,7 @@ if(OBJ_BUILD_TESTS)
     add_test(NAME third_party_test COMMAND third_party_test)
 
     foreach(name utc_time angle bayer fits_file dialect observatory
-        xisf_file wbpp_log calibrate parallel sequence)
+        xisf_file wbpp_log calibrate parallel sequence master)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -175,6 +176,9 @@ if(OBJ_BUILD_TESTS)
         COMMAND objectica calibrate -o /dev/null /no/such/light.fits)
     set_tests_properties(cli_calibrate_no_masters PROPERTIES
         PASS_REGULAR_EXPRESSION "no masters chosen")
+    add_test(NAME cli_master_no_files
+        COMMAND objectica master -o /dev/null /no/such/folder)
+    set_tests_properties(cli_master_no_files PROPERTIES WILL_FAIL TRUE)
     add_test(NAME cli_calibrate_masters_and_wbpp
         COMMAND objectica calibrate --from-wbpp --dark d.fits
             -o /dev/null /no/such/light.fits)

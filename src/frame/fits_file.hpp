@@ -79,6 +79,45 @@ struct Fits_frame {
 // and CFITSIO's reason.
 Fits_frame read_fits(const std::string &path, bool with_pixels);
 
+// Something that hands out an image a few rows at a time, so that many
+// frames can be combined without holding any of them whole.
+class Row_source {
+public:
+    virtual ~Row_source() = default;
+    virtual long width() const = 0;
+    virtual long height() const = 0;
+    // Copies rows [first_row, first_row + count) into `out`, which must hold
+    // count * width() floats. Values are as stored, scaled by BZERO and
+    // BSCALE for integer files.
+    virtual void read_rows(long first_row, long count, float *out) = 0;
+};
+
+// A FITS image kept open for reading by rows. One object must not be used
+// from 2 threads at once; separate objects may be, when
+// fits_reading_is_thread_safe() is true.
+class Fits_rows : public Row_source {
+public:
+    // Opens the first 2-dimensional image, as read_fits does. Throws
+    // std::runtime_error.
+    explicit Fits_rows(const std::string &path);
+    ~Fits_rows() override;
+    Fits_rows(const Fits_rows &) = delete;
+    Fits_rows &operator=(const Fits_rows &) = delete;
+
+    long width() const override;
+    long height() const override;
+    void read_rows(long first_row, long count, float *out) override;
+    const Header &header() const;
+    const std::string &path() const;
+
+private:
+    std::string path_;
+    void *file_ = nullptr;    // a CFITSIO fitsfile; kept out of this header
+    long width_ = 0;
+    long height_ = 0;
+    Header header_;
+};
+
 // True when FITS files may be read from several threads at once, which
 // depends on how the CFITSIO library on this machine was built.
 bool fits_reading_is_thread_safe();

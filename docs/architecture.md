@@ -197,11 +197,17 @@ GPU after stacking is to be decided from profiles of real frame sets.
      offset, exposure, temperature, filter and date, each with a reason, and
      the observer accepts.
 
-  A sequence with no selection and no rig default is either held for a person
-  or processed uncalibrated with that marked on every result, according to a
-  per-rig setting. Objectica never applies a master nobody chose.
+  A sequence with no selection and no rig default is held for a person. A rig
+  can be set instead to process such sequences uncalibrated, with that marked
+  on every result, but only by the observer's deliberate choice. Objectica
+  never applies a master nobody chose.
 - **Masters are built here** from raw dark, flat and bias frames, so a
-  sequence taken only for detection needs no other program. Masters made
+  sequence taken only for detection needs no other program. Frames are read
+  a strip of rows at a time, so memory use is set by a budget and not by the
+  number of frames, and each pixel is combined across frames by a mean that
+  leaves out values far from the median (cosmic ray hits). Flats have a dark
+  or bias the observer names subtracted first and are scaled to a common
+  level per color before combining. Masters made
   elsewhere (PixInsight's XISF files, or FITS) can be registered and used as
   they are.
 - **PixInsight's WBPP logs** are an optional import: they can pre-fill
