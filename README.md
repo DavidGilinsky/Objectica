@@ -5,7 +5,7 @@
                  summary, requirements summary, and current status.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.1.7
+  Version:       0.2.0
   License:       GPL-3.0-or-later
 -->
 
@@ -19,7 +19,11 @@ worldwide and computes orbits from them.
 
 ## Status
 
-**Milestone 1 of 10, in progress: frames.** The `objectica frame` command
+**Milestone 1 of 10 is complete: frames and calibration.** Milestone 2
+(finding sources, plate solving, photometry) has not started, so Objectica
+cannot yet measure anything. What exists:
+
+The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
 whichever capture program wrote it (N.I.N.A., TheSky, ASIAir or PixInsight),
 with the keyword each fact came from. Given the observer's own observatory
@@ -61,7 +65,13 @@ by the chosen master flat. As a test, it was run with the masters
 PixInsight had used for one frame: the result agreed with PixInsight's own
 calibrated copy to 0.08 camera units of scatter after a common factor of
 1.00145, for 99.28% of pixels. The requirements, section 4.2, give the rest.
-Hot pixel repair and everything after are not built. Everything under "Planned features" describes what is planned, as
+
+Calibration also repairs bad pixels: those hot in the master dark, and those
+whose response in the master flat is far from their neighbors'. Each is
+replaced by the median of the nearest good pixels of its own color, and the
+map of repaired pixels can be written out, since a repaired pixel is an
+estimate. With its hot pixel limit set to match PixInsight's, the same test
+frame agreed within 0.5 camera units for 99.87% of pixels. Everything under "Planned features" describes what is planned, as
 of 2026-12-10. The two documents behind this page are drafts and have not had
 an independent review:
 

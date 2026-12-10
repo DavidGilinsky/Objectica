@@ -395,4 +395,42 @@ write_fits_float(const std::string &path, const Image &image,
     }
 }
 
+void
+write_fits_bytes(const std::string &path, long width, long height,
+    const std::vector<unsigned char> &bytes, const std::vector<Card> &cards,
+    const std::vector<std::string> &history)
+{
+    if (bytes.size() != static_cast<std::size_t>(width * height)) {
+        throw std::runtime_error(path +
+            ": byte count does not match the image size");
+    }
+    std::remove(path.c_str());
+    int status = 0;
+    File_guard guard;
+    if (fits_create_diskfile(&guard.file, path.c_str(), &status)) {
+        fail(path, status);
+    }
+    fitsfile *f = guard.file;
+    long naxes[2] = {width, height};
+    fits_create_img(f, BYTE_IMG, 2, naxes, &status);
+    for (Card card : cards) {
+        card.raw.clear();
+        write_card(f, card, &status);
+    }
+    for (const std::string &line : history) {
+        fits_write_history(f, line.c_str(), &status);
+    }
+    long first[2] = {1, 1};
+    fits_write_pix(f, TBYTE, first, static_cast<long long>(width) * height,
+        const_cast<unsigned char *>(bytes.data()), &status);
+    if (status != 0) {
+        fail(path, status);
+    }
+    fitsfile *closing = guard.file;
+    guard.file = nullptr;
+    if (fits_close_file(closing, &status)) {
+        fail(path, status);
+    }
+}
+
 }  // namespace objectica

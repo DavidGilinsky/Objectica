@@ -407,12 +407,34 @@ What explains the differences, and what does not:
   plain mean of each color. Its rule was not identified. **Open.** A uniform
   factor is absorbed by the per-frame brightness scale and moves no star.
 - Of the pixels differing by more than 10 units, 28% are hot pixels in the
-  master dark, which PixInsight repaired and Objectica does not yet. 94% of
-  all hot pixels differ. The remaining 275 thousand pixels are brighter in
-  PixInsight's copy by a median of about 180 units and are not explained.
-  **Open.**
+  master dark, which PixInsight repaired and Objectica at that point did not.
+  The other 275 thousand were unexplained when first measured; the bad pixel
+  comparison below accounts for them.
 
 This is 1 frame on 1 rig.
+
+Bad pixel repair was then added and the same frame compared again:
+
+| Objectica's hot pixel limit | Pixels repaired | Pixels differing from PixInsight's copy by more than 10 units | Pixels within 0.5 units |
+|---|---|---|---|
+| No repair | 0 | 382171 (0.62%) | 99.28% |
+| 100 units above the dark's surroundings (the default) | 113833 (0.19%) | 277697 (0.45%) | not recorded |
+| 8 units | 424587 (0.69%) | 33171 (0.05%) | 99.87% |
+
+- On the 113833 pixels repaired at the default limit, Objectica's value and
+  PixInsight's differ by a median of 0.1 units, and 99.3% agree within 30,
+  where the sky noise is about 117.
+- PixInsight's log shows it repairing pixels more than 10 standard deviations
+  above its master dark. That dark's local scatter is 0.8 units, so its limit
+  is about 8 units. **Derived:** setting Objectica's limit to 8 removed most
+  of the remaining difference, so the 275 thousand pixels were warm pixels
+  PixInsight repaired and Objectica, at 100 units, left as measured.
+- The default stays at 100 units. A pixel 100 units hot adds about 20 units
+  of noise where the sky already contributes 117 (**derived** from the
+  camera's stated 0.2467 electrons per unit), and a repaired pixel is an
+  estimate where a warm one is still a measurement. The limit is an option.
+- A master flat marked 13 pixels: 3 below 0.7 and 10 above 1.3 of their
+  neighbors of the same color.
 
 Master frames built by Objectica from raw calibration frames were compared
 with the masters PixInsight had built from the same frames, on 2026-12-10:
