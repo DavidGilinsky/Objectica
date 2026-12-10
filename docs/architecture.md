@@ -201,6 +201,17 @@ GPU after stacking is to be decided from profiles of real frame sets.
   can be set instead to process such sequences uncalibrated, with that marked
   on every result, but only by the observer's deliberate choice. Objectica
   never applies a master nobody chose.
+  Until the database exists (milestone 4), registered masters, rig defaults
+  and selections are kept in one JSON file in the observer's configuration
+  folder, written whole and moved into place so that an interruption cannot
+  leave it half written. The same records move into the database unchanged.
+- **Suggestions carry their reasons.** A registered master is offered for a
+  sequence only if its size and binning match and nothing both sides state
+  contradicts: gain and offset for darks and biases, exposure for darks,
+  filter for flats. A fact the master's header does not state does not rule
+  it out, but is reported as unverified and ranks it below a master that
+  states and matches everything. Among those that fit, a closer sensor
+  temperature and fewer days from the sequence rank higher.
 - **Masters are built here** from raw dark, flat and bias frames, so a
   sequence taken only for detection needs no other program. Frames are read
   a strip of rows at a time, so memory use is set by a budget and not by the

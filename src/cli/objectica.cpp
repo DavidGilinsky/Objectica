@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <exception>
 #include <filesystem>
 #include <mutex>
@@ -32,6 +33,7 @@
 #include "objectica/version.hpp"
 #include "observatory.hpp"
 #include "parallel.hpp"
+#include "selection.hpp"
 #include "sequence.hpp"
 #include "utc_time.hpp"
 #include "wbpp_log.hpp"
@@ -358,6 +360,451 @@ gather_fits(const std::vector<std::string> &inputs)
     return files;
 }
 
+// Where the calibration store is: the command line, the
+// OBJECTICA_CALIBRATION environment variable, then the user's configuration
+// directory. The file need not exist yet.
+std::string
+find_store(const std::string &from_option)
+{
+    if (!from_option.empty()) {
+        return from_option;
+    }
+    const char *env = std::getenv("OBJECTICA_CALIBRATION");
+    if (env != nullptr && *env != '\0') {
+        return env;
+    }
+    const char *xdg = std::getenv("XDG_CONFIG_HOME");
+    const char *home = std::getenv("HOME");
+    if (xdg != nullptr && *xdg != '\0') {
+        return std::string(xdg) + "/objectica/calibration.json";
+    }
+    if (home != nullptr && *home != '\0') {
+        return std::string(home) + "/.config/objectica/calibration.json";
+    }
+    return "calibration.json";
+}
+
+std::string
+now_utc()
+{
+    const std::time_t t = std::time(nullptr);
+    std::tm parts;
+    gmtime_r(&t, &parts);
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%S", &parts);
+    return buf;
+}
+
+// The sequences among the light frames named or found under `inputs`.
+// Headers only, read on every core when the FITS library allows it.
+std::vector<objectica::Sequence>
+load_sequences(const std::vector<std::string> &inputs,
+    const objectica::Dialect_table &table, const objectica::Observatory &obs,
+    int &skipped, std::vector<std::string> &errors)
+{
+    using namespace objectica;
+    const std::vector<std::string> files = gather_fits(inputs);
+    std::vector<Sequence_frame> frames(files.size());
+    std::vector<char> failed(files.size(), 0);
+    std::mutex errors_lock;
+    const unsigned threads = fits_reading_is_thread_safe() ? 0 : 1;
+    parallel_ranges(static_cast<long>(files.size()), threads,
+        [&](long begin, long end) {
+            for (long i = begin; i < end; ++i) {
+                const std::size_t n = static_cast<std::size_t>(i);
+                try {
+                    const Fits_frame frame = read_frame(files[n], false);
+                    frames[n] = describe_frame(files[n], frame.header,
+                        frame.image.width, frame.image.height, table, obs);
+                } catch (const std::exception &e) {
+                    failed[n] = 1;
+                    std::lock_guard<std::mutex> hold(errors_lock);
+                    errors.push_back(e.what());
+                }
+            }
+        });
+    std::vector<Sequence_frame> readable;
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        if (!failed[i]) {
+            readable.push_back(std::move(frames[i]));
+        }
+    }
+    return build_sequences(std::move(readable), skipped);
+}
+
+std::string
+sequence_label(const objectica::Sequence_key &k)
+{
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "%s %s %s %s %gs", k.rig.c_str(),
+        k.night.c_str(), k.field.c_str(), k.filter.c_str(), k.exposure_s);
+    return buf;
+}
+
+const char *
+master_kind_name(objectica::Frame_type kind)
+{
+    using objectica::Frame_type;
+    return kind == Frame_type::MasterDark ? "dark" :
+        kind == Frame_type::MasterFlat ? "flat" :
+        kind == Frame_type::MasterBias ? "bias" : "?";
+}
+
+std::string
+optional_text(const std::optional<double> &v)
+{
+    char buf[32];
+    if (!v) {
+        return "-";
+    }
+    std::snprintf(buf, sizeof buf, "%g", *v);
+    return buf;
+}
+
+// Registers, lists and removes the master frames Objectica may use.
+int
+cmd_masters(int argc, char **argv)
+{
+    std::string store_option, dialects_option, action;
+    std::vector<std::string> paths;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--store" && i + 1 < argc) {
+            store_option = argv[++i];
+        } else if (arg == "--dialects" && i + 1 < argc) {
+            dialects_option = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica masters: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else if (action.empty()) {
+            action = arg;
+        } else {
+            paths.push_back(arg);
+        }
+    }
+    const bool ok = (action == "list" && paths.empty()) ||
+        ((action == "add" || action == "remove") && !paths.empty());
+    if (!ok) {
+        std::cerr << "Usage: objectica masters add <master file>...\n"
+                     "       objectica masters list\n"
+                     "       objectica masters remove <master file>...\n"
+                     "  Options: --store <file>, --dialects <table>\n"
+                     "  Registers the master frames Objectica may suggest "
+                     "and apply.\n";
+        return EXIT_FAILURE;
+    }
+
+    using namespace objectica;
+    const std::string store_path = find_store(store_option);
+    Calibration_store store = load_calibration_store(store_path);
+    if (action == "add") {
+        const Dialect_table table =
+            load_dialect_table(find_dialect_table(dialects_option));
+        for (const std::string &raw : paths) {
+            // Stored absolute, so the record means the same from anywhere.
+            const std::string path =
+                std::filesystem::absolute(raw).lexically_normal().string();
+            const Fits_frame frame = read_frame(path, false);
+            const Master_record record = describe_master(path, frame.header,
+                frame.image.width, frame.image.height, table);
+            if (record.kind != Frame_type::MasterDark &&
+                record.kind != Frame_type::MasterFlat &&
+                record.kind != Frame_type::MasterBias) {
+                std::cerr << "objectica masters: " << path << " is a "
+                          << frame_type_name(record.kind)
+                          << " frame, not a master; not registered\n";
+                return EXIT_FAILURE;
+            }
+            store.add_master(record);
+            std::printf("registered %s master %s\n",
+                master_kind_name(record.kind), path.c_str());
+        }
+        save_calibration_store(store_path, store);
+    } else if (action == "remove") {
+        for (const std::string &raw : paths) {
+            const std::string path =
+                std::filesystem::absolute(raw).lexically_normal().string();
+            if (!store.remove_master(path)) {
+                std::cerr << "objectica masters: " << path
+                          << " is not registered\n";
+                return EXIT_FAILURE;
+            }
+            std::printf("removed %s\n", path.c_str());
+        }
+        save_calibration_store(store_path, store);
+    } else {
+        std::printf("%-5s %-11s %7s %5s %6s %6s %-10s %-10s %s\n", "kind",
+            "size", "exp s", "gain", "offset", "temp C", "filter", "taken",
+            "path");
+        for (const Master_record &m : store.masters) {
+            char size[32];
+            std::snprintf(size, sizeof size, "%ldx%ld", m.width, m.height);
+            std::printf("%-5s %-11s %7s %5s %6s %6s %-10s %-10s %s\n",
+                master_kind_name(m.kind), size,
+                optional_text(m.exposure_s).c_str(),
+                optional_text(m.gain).c_str(),
+                optional_text(m.offset).c_str(),
+                optional_text(m.temp_c).c_str(),
+                m.filter.value_or("-").c_str(),
+                m.taken ? format_utc(*m.taken, 0).substr(0, 10).c_str() :
+                "-", m.path.c_str());
+        }
+        std::printf("\n%zu masters in %s\n", store.masters.size(),
+            store_path.c_str());
+    }
+    return EXIT_SUCCESS;
+}
+
+bool
+valid_default(const std::string &v)
+{
+    return v == "match" || v == "none" || v == "unset" ||
+        (!v.empty() && v[0] == '/');
+}
+
+// Shows or sets what a rig does when a sequence has no selection.
+int
+cmd_defaults(int argc, char **argv)
+{
+    std::string store_option, rig, dark, flat, bias, unselected;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "--store" && has_value) {
+            store_option = argv[++i];
+        } else if (arg == "--dark" && has_value) {
+            dark = argv[++i];
+        } else if (arg == "--flat" && has_value) {
+            flat = argv[++i];
+        } else if (arg == "--bias" && has_value) {
+            bias = argv[++i];
+        } else if (arg == "--unselected" && has_value) {
+            unselected = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica defaults: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else if (rig.empty()) {
+            rig = arg;
+        } else {
+            std::cerr << "objectica defaults: takes one rig\n";
+            return EXIT_FAILURE;
+        }
+    }
+    const bool setting = !dark.empty() || !flat.empty() || !bias.empty() ||
+        !unselected.empty();
+    const bool values_ok = (dark.empty() || valid_default(dark)) &&
+        (flat.empty() || valid_default(flat)) &&
+        (bias.empty() || valid_default(bias)) &&
+        (unselected.empty() || unselected == "hold" ||
+        unselected == "uncalibrated");
+    if ((setting && rig.empty()) || !values_ok) {
+        std::cerr
+            << "Usage: objectica defaults\n"
+               "       objectica defaults <rig> [--dark <v>] [--flat <v>] "
+               "[--bias <v>]\n"
+               "                [--unselected hold|uncalibrated]\n"
+               "  What a rig uses for a sequence you have not chosen "
+               "calibration for.\n"
+               "  <v> is: match   the best registered master that fits\n"
+               "          none    no master of this kind\n"
+               "          /path   that master\n"
+               "          unset   no default\n"
+               "  --unselected says what happens when no master applies: "
+               "hold the\n"
+               "  sequence for a person [the default], or process it "
+               "uncalibrated.\n";
+        return EXIT_FAILURE;
+    }
+
+    using namespace objectica;
+    const std::string store_path = find_store(store_option);
+    Calibration_store store = load_calibration_store(store_path);
+    if (setting) {
+        Rig_default &d = store.rig_defaults[rig];
+        auto assign = [](std::string &field, const std::string &value) {
+            if (!value.empty()) {
+                field = value == "unset" ? "" : value;
+            }
+        };
+        assign(d.dark, dark);
+        assign(d.flat, flat);
+        assign(d.bias, bias);
+        if (!unselected.empty()) {
+            d.process_uncalibrated = unselected == "uncalibrated";
+        }
+        save_calibration_store(store_path, store);
+    }
+    std::printf("%-22s %-14s %-14s %-14s %s\n", "rig", "dark", "flat",
+        "bias", "when nothing applies");
+    for (const auto &entry : store.rig_defaults) {
+        if (!rig.empty() && entry.first != rig) {
+            continue;
+        }
+        const Rig_default &d = entry.second;
+        auto shown = [](const std::string &v) {
+            return v.empty() ? std::string("unset") : v;
+        };
+        std::printf("%-22s %-14s %-14s %-14s %s\n", entry.first.c_str(),
+            shown(d.dark).c_str(), shown(d.flat).c_str(),
+            shown(d.bias).c_str(), d.process_uncalibrated ?
+            "process uncalibrated" : "hold for a person");
+    }
+    if (store.rig_defaults.empty()) {
+        std::printf("(no rig has defaults; every unselected sequence is "
+            "held for a person)\n");
+    }
+    return EXIT_SUCCESS;
+}
+
+// Chooses the calibration frames for the sequences found among some frames.
+int
+cmd_select(int argc, char **argv)
+{
+    std::string store_option, dialects_option, observatory_option, note;
+    std::string dark, flat, bias;
+    std::vector<std::string> inputs;
+    bool accept = false;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "--store" && has_value) {
+            store_option = argv[++i];
+        } else if (arg == "--dialects" && has_value) {
+            dialects_option = argv[++i];
+        } else if (arg == "--observatory" && has_value) {
+            observatory_option = argv[++i];
+        } else if (arg == "--dark" && has_value) {
+            dark = argv[++i];
+        } else if (arg == "--flat" && has_value) {
+            flat = argv[++i];
+        } else if (arg == "--bias" && has_value) {
+            bias = argv[++i];
+        } else if (arg == "--note" && has_value) {
+            note = argv[++i];
+        } else if (arg == "--accept") {
+            accept = true;
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica select: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else {
+            inputs.push_back(arg);
+        }
+    }
+    const bool any = !dark.empty() || !flat.empty() || !bias.empty();
+    if (inputs.empty() || (!any && !accept)) {
+        std::cerr
+            << "Usage: objectica select [--dark <m>|none] [--flat <m>|none] "
+               "[--bias <m>|none]\n"
+               "           [--accept] [--note <text>] <folder or light "
+               "frame>...\n"
+               "  Chooses the calibration frames for every sequence found "
+               "among the frames\n"
+               "  given, and stores the choice.\n"
+               "  --accept   for each kind not given, take the best "
+               "registered master\n"
+               "             that fits, as 'objectica sequences --suggest' "
+               "shows it\n"
+               "  A kind neither given nor accepted is stored as none.\n"
+               "  Options: --store <file>, --observatory <file>, "
+               "--dialects <table>\n";
+        return EXIT_FAILURE;
+    }
+
+    using namespace objectica;
+    const Dialect_table table =
+        load_dialect_table(find_dialect_table(dialects_option));
+    const std::string obs_path = find_observatory(observatory_option);
+    const Observatory obs =
+        obs_path.empty() ? Observatory() : load_observatory(obs_path);
+    const std::string store_path = find_store(store_option);
+    Calibration_store store = load_calibration_store(store_path);
+
+    int skipped = 0;
+    std::vector<std::string> errors;
+    const std::vector<Sequence> sequences =
+        load_sequences(inputs, table, obs, skipped, errors);
+    if (sequences.empty()) {
+        std::cerr << "objectica select: no light frames found\n";
+        return EXIT_FAILURE;
+    }
+
+    // A named master must be a file that exists; a typo stored as a choice
+    // would only surface later, at calibration.
+    struct Kind_choice {
+        const char *name;
+        Frame_type kind;
+        const std::string *given;
+    };
+    const Kind_choice kinds[3] = {
+        {"dark", Frame_type::MasterDark, &dark},
+        {"flat", Frame_type::MasterFlat, &flat},
+        {"bias", Frame_type::MasterBias, &bias}};
+    std::string fixed[3];
+    for (int k = 0; k < 3; ++k) {
+        const std::string &given = *kinds[k].given;
+        if (given.empty() || given == "none") {
+            continue;
+        }
+        fixed[k] =
+            std::filesystem::absolute(given).lexically_normal().string();
+        if (!readable(fixed[k])) {
+            std::cerr << "objectica select: cannot read " << fixed[k]
+                      << "\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    for (const Sequence &seq : sequences) {
+        Selection sel;
+        sel.key = seq.key;
+        sel.chosen_at = now_utc();
+        sel.note = note;
+        bool from_suggestion = false;
+        std::string *targets[3] = {&sel.dark, &sel.flat, &sel.bias};
+        std::printf("%s (%zu frames)\n", sequence_label(seq.key).c_str(),
+            seq.frames.size());
+        for (int k = 0; k < 3; ++k) {
+            const std::string &given = *kinds[k].given;
+            std::string how;
+            if (!fixed[k].empty()) {
+                *targets[k] = fixed[k];
+                how = "as given";
+            } else if (given == "none") {
+                how = "none, as given";
+            } else if (accept) {
+                const std::vector<Suggestion> found =
+                    suggest(kinds[k].kind, seq, store);
+                if (!found.empty()) {
+                    *targets[k] = found.front().master->path;
+                    from_suggestion = true;
+                    how = "accepted suggestion";
+                    for (const std::string &r : found.front().reasons) {
+                        how += "; " + r;
+                    }
+                } else {
+                    how = "none: no registered master fits";
+                }
+            } else {
+                how = "none";
+            }
+            std::printf("  %-5s %s\n        %s\n", kinds[k].name,
+                targets[k]->empty() ? "-" : targets[k]->c_str(),
+                how.c_str());
+        }
+        sel.chosen_by = from_suggestion ?
+            (any ? "observer, with accepted suggestions" :
+            "accepted suggestion") : "observer";
+        store.set_selection(sel);
+    }
+    save_calibration_store(store_path, store);
+    std::printf("\nstored for %zu sequence%s in %s\n", sequences.size(),
+        sequences.size() == 1 ? "" : "s", store_path.c_str());
+    return EXIT_SUCCESS;
+}
+
 // Builds a master dark, flat or bias from raw calibration frames.
 int
 cmd_master(int argc, char **argv)
@@ -569,15 +1016,20 @@ cmd_master(int argc, char **argv)
 int
 cmd_sequences(int argc, char **argv)
 {
-    std::string dialects_option, observatory_option;
+    std::string dialects_option, observatory_option, store_option;
     std::vector<std::string> inputs;
     bool show_warnings = false;
+    bool show_suggestions = false;
     for (int i = 0; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--dialects" && i + 1 < argc) {
             dialects_option = argv[++i];
         } else if (arg == "--observatory" && i + 1 < argc) {
             observatory_option = argv[++i];
+        } else if (arg == "--store" && i + 1 < argc) {
+            store_option = argv[++i];
+        } else if (arg == "--suggest") {
+            show_suggestions = true;
         } else if (arg == "--warnings") {
             show_warnings = true;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -589,9 +1041,12 @@ cmd_sequences(int argc, char **argv)
         }
     }
     if (inputs.empty()) {
-        std::cerr << "Usage: objectica sequences [--warnings] "
-                     "[--observatory <file>]\n"
-                     "           [--dialects <table>] <folder or file>...\n";
+        std::cerr << "Usage: objectica sequences [--suggest] [--warnings]\n"
+                     "           [--store <file>] [--observatory <file>] "
+                     "[--dialects <table>]\n"
+                     "           <folder or file>...\n"
+                     "  --suggest   show the registered masters that fit "
+                     "each sequence, and why\n";
         return EXIT_FAILURE;
     }
 
@@ -602,45 +1057,20 @@ cmd_sequences(int argc, char **argv)
     const Observatory obs =
         obs_path.empty() ? Observatory() : load_observatory(obs_path);
 
-    const std::vector<std::string> files = gather_fits(inputs);
-
-    // Headers only, read on every core when the FITS library allows it.
-    std::vector<Sequence_frame> frames(files.size());
-    std::vector<char> failed(files.size(), 0);
-    std::vector<std::string> errors;
-    std::mutex errors_lock;
-    const unsigned threads = fits_reading_is_thread_safe() ? 0 : 1;
-    parallel_ranges(static_cast<long>(files.size()), threads,
-        [&](long begin, long end) {
-            for (long i = begin; i < end; ++i) {
-                const std::size_t n = static_cast<std::size_t>(i);
-                try {
-                    const Fits_frame frame = read_frame(files[n], false);
-                    frames[n] = describe_frame(files[n], frame.header,
-                        frame.image.width, frame.image.height, table, obs);
-                } catch (const std::exception &e) {
-                    failed[n] = 1;
-                    std::lock_guard<std::mutex> hold(errors_lock);
-                    errors.push_back(e.what());
-                }
-            }
-        });
-    std::vector<Sequence_frame> readable;
-    for (std::size_t i = 0; i < frames.size(); ++i) {
-        if (!failed[i]) {
-            readable.push_back(std::move(frames[i]));
-        }
-    }
-
+    const std::string store_path = find_store(store_option);
+    const Calibration_store store = load_calibration_store(store_path);
     int skipped = 0;
+    std::vector<std::string> errors;
     const std::vector<Sequence> sequences =
-        build_sequences(std::move(readable), skipped);
+        load_sequences(inputs, table, obs, skipped, errors);
 
-    std::printf("%-20s %-10s %-16s %-10s %7s %5s %6s  %-19s %6s %7s  %s\n",
-        "rig", "night", "field", "filter", "exp s", "gain", "frames",
-        "first mid-exposure", "hours", "suspect", "rig from");
+    std::printf("%-20s %-10s %-16s %-10s %7s %5s %6s  %-19s %6s %7s  %-12s "
+        "%s\n", "rig", "night", "field", "filter", "exp s", "gain",
+        "frames", "first mid-exposure", "hours", "suspect", "rig from",
+        "calibration");
     long total_frames = 0;
     int total_suspect = 0;
+    int held = 0;
     for (const Sequence &seq : sequences) {
         double seconds = 0.0;
         for (const Sequence_frame &f : seq.frames) {
@@ -651,13 +1081,40 @@ cmd_sequences(int argc, char **argv)
             format_utc(*first.timing.mid_exposure, 0) : "-";
         const std::string gain = seq.key.gain < 0.0 ? "-" :
             trimmed_number(seq.key.gain);
+        const Resolved_calibration cal = resolve_calibration(seq, store);
+        if (cal.status == Resolved_calibration::Status::Held) {
+            ++held;
+        }
         std::printf("%-20s %-10s %-16s %-10s %7s %5s %6zu  %-19s %6.2f %7d"
-            "  %s\n", seq.key.rig.c_str(), seq.key.night.c_str(),
+            "  %-12s %s\n", seq.key.rig.c_str(), seq.key.night.c_str(),
             seq.key.field.c_str(), seq.key.filter.c_str(),
             trimmed_number(seq.key.exposure_s).c_str(), gain.c_str(),
             seq.frames.size(), start.c_str(), seconds / 3600.0,
             seq.timing_suspect + seq.without_time,
-            rig_source_name(first.rig.source));
+            rig_source_name(first.rig.source),
+            calibration_status_name(cal.status));
+        if (show_suggestions) {
+            const Frame_type kinds[3] = {Frame_type::MasterDark,
+                Frame_type::MasterFlat, Frame_type::MasterBias};
+            for (Frame_type kind : kinds) {
+                const std::vector<Suggestion> found =
+                    suggest(kind, seq, store);
+                if (found.empty()) {
+                    std::printf("    %-5s no registered master fits\n",
+                        master_kind_name(kind));
+                    continue;
+                }
+                std::printf("    %-5s %s", master_kind_name(kind),
+                    found.front().master->path.c_str());
+                if (found.size() > 1) {
+                    std::printf("  (best of %zu)", found.size());
+                }
+                std::printf("\n");
+                for (const std::string &r : found.front().reasons) {
+                    std::printf("          %s\n", r.c_str());
+                }
+            }
+        }
         if (show_warnings) {
             std::size_t shown = 0;
             for (const auto &w : seq.warnings) {
@@ -677,6 +1134,8 @@ cmd_sequences(int argc, char **argv)
         "missing timing; %d frames of other kinds left out; %zu files "
         "unreadable\n", sequences.size(), total_frames, total_suspect,
         skipped, errors.size());
+    std::printf("%d sequence%s held for a person: no calibration chosen and "
+        "no rig default gives one\n", held, held == 1 ? "" : "s");
     for (std::size_t i = 0; i < errors.size() && i < 5; ++i) {
         std::fprintf(stderr, "unreadable: %s\n", errors[i].c_str());
     }
@@ -687,15 +1146,17 @@ cmd_sequences(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
-// Calibrates one light frame with the masters named on the command line.
-// Choosing masters is the observer's decision; nothing here picks them
-// unasked. --from-wbpp is an aid for testing and for importing past choices:
-// it takes the masters PixInsight's WBPP script used for the same frame.
+// Calibrates one light frame. The masters are, in order: those named on the
+// command line; otherwise those stored for the frame's sequence (the
+// observer's selection, or the rig's defaults). A sequence with neither is
+// held, and the command stops. --from-wbpp is an aid for testing and for
+// importing past choices: it takes the masters PixInsight's WBPP script used
+// for the same frame.
 int
 cmd_calibrate(int argc, char **argv)
 {
     std::string dialects_option, observatory_option, output, light_path;
-    std::string dark_option, flat_option, bias_option;
+    std::string dark_option, flat_option, bias_option, store_option;
     std::vector<std::string> wbpp_dirs;
     bool plan_only = false;
     bool from_wbpp = false;
@@ -708,6 +1169,8 @@ cmd_calibrate(int argc, char **argv)
             observatory_option = argv[++i];
         } else if (arg == "--wbpp" && has_value) {
             wbpp_dirs.push_back(argv[++i]);
+        } else if (arg == "--store" && has_value) {
+            store_option = argv[++i];
         } else if (arg == "--dark" && has_value) {
             dark_option = argv[++i];
         } else if (arg == "--flat" && has_value) {
@@ -738,8 +1201,14 @@ cmd_calibrate(int argc, char **argv)
                "           [--from-wbpp [--wbpp <dir>]...]\n"
                "           [--observatory <file>] [--dialects <table>] "
                "<light>\n"
-               "  --dark, --flat, --bias   the master frames to apply; you "
-               "choose them\n"
+               "  With no masters named, the ones stored for the frame's "
+               "sequence are used\n"
+               "  (see 'objectica select' and 'objectica defaults'). If "
+               "none are stored the\n"
+               "  sequence is held and nothing is written.\n"
+               "  --dark, --flat, --bias   the master frames to apply, "
+               "overriding what\n"
+               "                           is stored\n"
                "  --from-wbpp   instead, take the masters PixInsight's WBPP "
                "script used\n"
                "                for this frame, read from its logs\n"
@@ -759,19 +1228,63 @@ cmd_calibrate(int argc, char **argv)
                      "not both\n";
         return EXIT_FAILURE;
     }
-    if (!named && !from_wbpp) {
-        // Writing an uncalibrated frame under a calibrated name would be
-        // worse than stopping.
-        std::cerr << "objectica calibrate: no masters chosen; give --dark "
-                     "and --flat (or --bias),\n  or --from-wbpp to reuse "
-                     "the ones PixInsight's WBPP used\n";
-        return EXIT_FAILURE;
-    }
-
     std::string dark_path = dark_option;
     std::string flat_path = flat_option;
     std::string bias_path = bias_option;
     std::string reason = "named on the command line";
+    if (!named && !from_wbpp) {
+        // What is stored for this frame's sequence. The header is read
+        // twice in this path; it is small.
+        const Dialect_table lookup_table =
+            load_dialect_table(find_dialect_table(dialects_option));
+        const std::string lookup_obs = find_observatory(observatory_option);
+        const Observatory obs = lookup_obs.empty() ? Observatory() :
+            load_observatory(lookup_obs);
+        const std::string store_path = find_store(store_option);
+        const Calibration_store store = load_calibration_store(store_path);
+        int skipped = 0;
+        std::vector<std::string> errors;
+        const std::vector<Sequence> found = load_sequences({light_path},
+            lookup_table, obs, skipped, errors);
+        if (!errors.empty()) {
+            throw std::runtime_error(errors.front());
+        }
+        if (found.empty()) {
+            std::cerr << "objectica calibrate: " << light_path
+                      << " is not a light frame\n";
+            return EXIT_FAILURE;
+        }
+        const Sequence &seq = found.front();
+        const Resolved_calibration cal = resolve_calibration(seq, store);
+        std::printf("%-18s%s\n", "sequence",
+            sequence_label(seq.key).c_str());
+        std::printf("%-18s%s\n", "calibration",
+            calibration_status_name(cal.status));
+        for (const std::string &n : cal.notes) {
+            std::printf("%-18s%s\n", "", n.c_str());
+        }
+        if (cal.status == Resolved_calibration::Status::Held) {
+            // Writing an uncalibrated frame under a calibrated name would
+            // be worse than stopping.
+            std::cerr << "objectica calibrate: this sequence is held: no "
+                         "calibration has been chosen for it.\n  Choose "
+                         "with 'objectica select', set the rig's defaults "
+                         "with\n  'objectica defaults', or name masters "
+                         "here with --dark and --flat\n";
+            return EXIT_FAILURE;
+        }
+        if (cal.status == Resolved_calibration::Status::Uncalibrated) {
+            std::cerr << "objectica calibrate: the rig is set to process "
+                         "this sequence uncalibrated;\n  there is nothing "
+                         "to apply and nothing was written\n";
+            return EXIT_FAILURE;
+        }
+        dark_path = cal.dark;
+        flat_path = cal.flat;
+        bias_path = cal.bias;
+        reason = std::string("stored for the sequence (") + cal.chosen_by +
+            ")";
+    }
     if (from_wbpp) {
         const std::string obs_path = find_observatory(observatory_option);
         if (!obs_path.empty()) {
@@ -916,12 +1429,18 @@ const Command k_commands[] = {
         cmd_info},
     {"frame", "show what one frame's header says, and where each fact came "
         "from", cmd_frame},
-    {"sequences", "list the sequences among the light frames in a folder",
+    {"sequences", "list the sequences among the light frames in a folder, "
+        "and whether\n            calibration has been chosen for each",
         cmd_sequences},
+    {"masters", "register, list or remove the master frames Objectica may "
+        "use", cmd_masters},
+    {"select", "choose the calibration frames for a sequence", cmd_select},
+    {"defaults", "set what a rig uses when you have not chosen",
+        cmd_defaults},
     {"master", "build a master dark, flat or bias from raw calibration "
         "frames", cmd_master},
-    {"calibrate", "subtract a master dark and divide by a master flat that "
-        "you choose", cmd_calibrate},
+    {"calibrate", "apply the chosen master dark and flat to a light frame",
+        cmd_calibrate},
 };
 
 void

@@ -1,0 +1,112 @@
+# ---------------------------------------------------------------------------
+# Author:        David Gilinsky
+# File:          tests/selection_workflow.cmake
+# Purpose:       Runs the objectica program through the path a user takes:
+#                build masters, register them, see the sequence held, be
+#                refused calibration, choose, calibrate, then set rig
+#                defaults. Every step's result is checked.
+# Created:       2026-12-10
+# Last Modified: 2026-12-10
+# Version:       0.1.0
+# License:       GPL-3.0-or-later
+# ---------------------------------------------------------------------------
+file(REMOVE_RECURSE ${WORK})
+file(MAKE_DIRECTORY ${WORK})
+set(STORE ${WORK}/calibration.json)
+# No observatory file: the test must not depend on the user's own.
+set(ENV{OBJECTICA_OBSERVATORY} ${WORK}/observatory.json)
+file(WRITE ${WORK}/observatory.json "{}")
+set(ENV{OBJECTICA_DIALECTS} ${DIALECTS})
+set(ENV{OBJECTICA_CALIBRATION} ${STORE})
+
+# run(<expected exit: 0 or fail> <text the output must contain> args...)
+function(run expect needle)
+    execute_process(COMMAND ${ARGN}
+        RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    set(all "${out}${err}")
+    if(expect STREQUAL "0" AND NOT code EQUAL 0)
+        message(FATAL_ERROR "expected success: ${ARGN}\n${all}")
+    endif()
+    if(expect STREQUAL "fail" AND code EQUAL 0)
+        message(FATAL_ERROR "expected failure: ${ARGN}\n${all}")
+    endif()
+    string(FIND "${all}" "${needle}" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR
+            "output lacks '${needle}': ${ARGN}\n${all}")
+    endif()
+endfunction()
+
+run(0 "" ${MAKE_FRAMES} ${WORK})
+
+# Masters. A flat needs its subtraction stated.
+run(0 "12 dark frames" ${OBJECTICA} master -o ${WORK}/mdark.fits ${WORK}/dark)
+run(fail "for flats give --subtract"
+    ${OBJECTICA} master -o ${WORK}/mflat.fits ${WORK}/flat)
+run(0 "12 flat frames"
+    ${OBJECTICA} master -o ${WORK}/mflat.fits --no-subtract ${WORK}/flat)
+run(fail "must all be" ${OBJECTICA} master -o ${WORK}/bad.fits
+    ${WORK}/dark ${WORK}/flat)
+
+# Registering. A light frame is not a master.
+run(fail "not a master"
+    ${OBJECTICA} masters add ${WORK}/light/light_00.fits)
+run(0 "registered dark master" ${OBJECTICA} masters add ${WORK}/mdark.fits)
+run(0 "registered flat master" ${OBJECTICA} masters add ${WORK}/mflat.fits)
+run(0 "2 masters" ${OBJECTICA} masters list)
+
+# Nothing chosen yet: the sequence is held and calibration is refused, even
+# though masters that fit are registered.
+run(0 "1 sequence held" ${OBJECTICA} sequences ${WORK}/light)
+run(0 "exposure 60 matches" ${OBJECTICA} sequences --suggest ${WORK}/light)
+run(fail "this sequence is held" ${OBJECTICA} calibrate
+    -o ${WORK}/cal.fits ${WORK}/light/light_00.fits)
+if(EXISTS ${WORK}/cal.fits)
+    message(FATAL_ERROR "a held sequence must write nothing")
+endif()
+
+# Masters named on the command line are used without anything stored.
+run(0 "named on the command line" ${OBJECTICA} calibrate
+    --dark ${WORK}/mdark.fits -o ${WORK}/cal_named.fits
+    ${WORK}/light/light_00.fits)
+
+# Choosing: a master that does not exist is refused; accepting takes the
+# suggestions; the sequence is then no longer held and calibrates.
+run(fail "cannot read" ${OBJECTICA} select --dark ${WORK}/nope.fits
+    ${WORK}/light)
+run(0 "accepted suggestion" ${OBJECTICA} select --accept --note "test"
+    ${WORK}/light)
+run(0 "0 sequences held" ${OBJECTICA} sequences ${WORK}/light)
+run(0 "selected" ${OBJECTICA} sequences ${WORK}/light)
+run(0 "stored for the sequence" ${OBJECTICA} calibrate
+    -o ${WORK}/cal.fits ${WORK}/light/light_01.fits)
+if(NOT EXISTS ${WORK}/cal.fits)
+    message(FATAL_ERROR "calibrate did not write its output")
+endif()
+# The calibrated file keeps the light frame's header.
+run(0 "Test Camera" ${OBJECTICA} frame ${WORK}/cal.fits)
+
+# Choosing again replaces the choice: dark only, no flat.
+run(0 "none, as given" ${OBJECTICA} select --dark ${WORK}/mdark.fits
+    --flat none ${WORK}/light)
+run(0 "master flat       none" ${OBJECTICA} calibrate --plan
+    ${WORK}/light/light_01.fits)
+
+# Rig defaults, for a sequence with no selection. With no observatory file
+# the rig is "unknown".
+file(REMOVE ${STORE})
+run(0 "registered" ${OBJECTICA} masters add ${WORK}/mdark.fits
+    ${WORK}/mflat.fits)
+run(fail "Usage" ${OBJECTICA} defaults unknown --dark sometimes)
+run(0 "hold for a person" ${OBJECTICA} defaults unknown --dark match
+    --flat match)
+run(0 "rig default" ${OBJECTICA} sequences ${WORK}/light)
+run(0 "best match by the rig's default" ${OBJECTICA} calibrate --plan
+    ${WORK}/light/light_02.fits)
+run(0 "process uncalibrated" ${OBJECTICA} defaults unknown --dark unset
+    --flat unset --unselected uncalibrated)
+run(0 "uncalibrated" ${OBJECTICA} sequences ${WORK}/light)
+run(fail "nothing was written" ${OBJECTICA} calibrate
+    -o ${WORK}/cal_u.fits ${WORK}/light/light_02.fits)
+
+file(REMOVE_RECURSE ${WORK})
