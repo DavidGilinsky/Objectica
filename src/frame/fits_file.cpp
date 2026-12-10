@@ -214,6 +214,12 @@ read_fits(const std::string &path, bool with_pixels)
     return frame;
 }
 
+bool
+fits_reading_is_thread_safe()
+{
+    return fits_is_reentrant() != 0;
+}
+
 Fits_frame
 read_frame(const std::string &path, bool with_pixels)
 {

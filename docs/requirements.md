@@ -356,6 +356,12 @@ hours each on the 185 mm telescope; the deepest has 692 frames and 42.7 hours
 over 9 nights. Each field is 1.6 by 1.1 degrees (**derived:** 9576 x 6388
 pixels at 0.60 arcseconds).
 
+Grouping the same 6223 frames into sequences on 2026-12-10, by rig, night,
+field, filter and camera settings, gave 93 sequences: 84 on the 185 mm
+telescope and 9 across the 3 smaller rigs. Reading all 6223 headers took 1.2
+seconds on 80 cores. Every rig name came from the archive folder, and none
+disagreed with Objectica's own match rules.
+
 ### 4.2 Calibration records and masters
 
 Choosing calibration frames is the observer's decision, made per imaging
@@ -505,7 +511,13 @@ beyond both.
 - R-106 (should): apply dark, flat and bias calibration from master frames,
   with a bad-pixel map.
 - R-107 (should): group frames into sets by field, rig and night without being
-  told.
+  told. Frames with different exposure, gain, offset, binning, size or filter
+  form different sets, since they need different calibration frames.
+- R-115 (should): take a frame's rig name from where it has already been
+  decided (the folder a filing tool such as nightwatcher-ingest put the frame
+  in, its log, or StarBase) before applying Objectica's own match rules, so
+  that a rig is defined in one place. Report when the sources disagree, and
+  when a rig named elsewhere has no settings in Objectica.
 - R-109 (must): the observer selects which calibration frames apply to which
   imaging sequence, in the web interface and on the command line. The
   selection is stored with the sequence and recorded with every measurement

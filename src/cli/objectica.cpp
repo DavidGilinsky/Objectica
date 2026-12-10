@@ -9,11 +9,14 @@
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
+#include <mutex>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -26,6 +29,8 @@
 #include "fits_file.hpp"
 #include "objectica/version.hpp"
 #include "observatory.hpp"
+#include "parallel.hpp"
+#include "sequence.hpp"
 #include "utc_time.hpp"
 #include "wbpp_log.hpp"
 
@@ -262,11 +267,16 @@ cmd_frame(int argc, char **argv)
         return EXIT_SUCCESS;
     }
     const Observatory obs = load_observatory(obs_path);
-    const Rig *rig =
-        match_rig(obs, meta, frame.image.width, frame.image.height);
     std::printf("%-18s%s\n", "observatory", obs_path.c_str());
-    std::printf("%-18s%s\n", "rig", rig != nullptr ? rig->name.c_str() :
-        "no rig matched");
+    const Rig_identity identity = identify_rig(obs, meta, frame.image.width,
+        frame.image.height, read_archive_path(obs.archive, path));
+    const Rig *rig = identity.settings;
+    std::printf("%-18s%s  [%s]\n", "rig", identity.name.empty() ?
+        "no rig named" : identity.name.c_str(),
+        rig_source_name(identity.source));
+    for (const std::string &w : identity.warnings) {
+        std::printf("%-18s%s\n", "rig warning", w.c_str());
+    }
 
     const Site_result site = resolve_site(meta, obs, rig);
     std::printf("%-18s%s\n", "site",
@@ -291,6 +301,167 @@ cmd_frame(int argc, char **argv)
         timing.suspect ? "SUSPECT" : "ok");
     for (const std::string &r : timing.reasons) {
         std::printf("%-18s%s\n", "timing reason", r.c_str());
+    }
+    return EXIT_SUCCESS;
+}
+
+bool
+is_fits_name(const std::filesystem::path &p)
+{
+    std::string ext = p.extension().string();
+    for (char &c : ext) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return ext == ".fits" || ext == ".fit" || ext == ".fts";
+}
+
+std::string
+trimmed_number(double v)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%g", v);
+    return buf;
+}
+
+// Lists the sequences found among the light frames under the given folders
+// and files: which frames belong together, and so what calibration frames
+// will have to be chosen for.
+int
+cmd_sequences(int argc, char **argv)
+{
+    namespace fs = std::filesystem;
+    std::string dialects_option, observatory_option;
+    std::vector<std::string> inputs;
+    bool show_warnings = false;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--dialects" && i + 1 < argc) {
+            dialects_option = argv[++i];
+        } else if (arg == "--observatory" && i + 1 < argc) {
+            observatory_option = argv[++i];
+        } else if (arg == "--warnings") {
+            show_warnings = true;
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica sequences: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else {
+            inputs.push_back(arg);
+        }
+    }
+    if (inputs.empty()) {
+        std::cerr << "Usage: objectica sequences [--warnings] "
+                     "[--observatory <file>]\n"
+                     "           [--dialects <table>] <folder or file>...\n";
+        return EXIT_FAILURE;
+    }
+
+    using namespace objectica;
+    const Dialect_table table =
+        load_dialect_table(find_dialect_table(dialects_option));
+    const std::string obs_path = find_observatory(observatory_option);
+    const Observatory obs =
+        obs_path.empty() ? Observatory() : load_observatory(obs_path);
+
+    std::vector<std::string> files;
+    for (const std::string &input : inputs) {
+        std::error_code ec;
+        if (fs::is_directory(input, ec)) {
+            for (fs::recursive_directory_iterator it(input,
+                fs::directory_options::skip_permission_denied, ec), end;
+                it != end; it.increment(ec)) {
+                if (ec) {
+                    break;
+                }
+                if (it->is_regular_file(ec) && is_fits_name(it->path())) {
+                    files.push_back(it->path().string());
+                }
+            }
+        } else {
+            files.push_back(input);
+        }
+    }
+    std::sort(files.begin(), files.end());
+
+    // Headers only, read on every core when the FITS library allows it.
+    std::vector<Sequence_frame> frames(files.size());
+    std::vector<char> failed(files.size(), 0);
+    std::vector<std::string> errors;
+    std::mutex errors_lock;
+    const unsigned threads = fits_reading_is_thread_safe() ? 0 : 1;
+    parallel_ranges(static_cast<long>(files.size()), threads,
+        [&](long begin, long end) {
+            for (long i = begin; i < end; ++i) {
+                const std::size_t n = static_cast<std::size_t>(i);
+                try {
+                    const Fits_frame frame = read_frame(files[n], false);
+                    frames[n] = describe_frame(files[n], frame.header,
+                        frame.image.width, frame.image.height, table, obs);
+                } catch (const std::exception &e) {
+                    failed[n] = 1;
+                    std::lock_guard<std::mutex> hold(errors_lock);
+                    errors.push_back(e.what());
+                }
+            }
+        });
+    std::vector<Sequence_frame> readable;
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        if (!failed[i]) {
+            readable.push_back(std::move(frames[i]));
+        }
+    }
+
+    int skipped = 0;
+    const std::vector<Sequence> sequences =
+        build_sequences(std::move(readable), skipped);
+
+    std::printf("%-20s %-10s %-16s %-10s %7s %5s %6s  %-19s %6s %7s  %s\n",
+        "rig", "night", "field", "filter", "exp s", "gain", "frames",
+        "first mid-exposure", "hours", "suspect", "rig from");
+    long total_frames = 0;
+    int total_suspect = 0;
+    for (const Sequence &seq : sequences) {
+        double seconds = 0.0;
+        for (const Sequence_frame &f : seq.frames) {
+            seconds += f.meta.exposure_s.value_or(0.0);
+        }
+        const Sequence_frame &first = seq.frames.front();
+        const std::string start = first.timing.mid_exposure ?
+            format_utc(*first.timing.mid_exposure, 0) : "-";
+        const std::string gain = seq.key.gain < 0.0 ? "-" :
+            trimmed_number(seq.key.gain);
+        std::printf("%-20s %-10s %-16s %-10s %7s %5s %6zu  %-19s %6.2f %7d"
+            "  %s\n", seq.key.rig.c_str(), seq.key.night.c_str(),
+            seq.key.field.c_str(), seq.key.filter.c_str(),
+            trimmed_number(seq.key.exposure_s).c_str(), gain.c_str(),
+            seq.frames.size(), start.c_str(), seconds / 3600.0,
+            seq.timing_suspect + seq.without_time,
+            rig_source_name(first.rig.source));
+        if (show_warnings) {
+            std::size_t shown = 0;
+            for (const auto &w : seq.warnings) {
+                if (shown++ == 5) {
+                    std::printf("    ... and %zu more kinds of warning\n",
+                        seq.warnings.size() - 5);
+                    break;
+                }
+                std::printf("    %d frame%s: %s\n", w.second,
+                    w.second == 1 ? "" : "s", w.first.c_str());
+            }
+        }
+        total_frames += static_cast<long>(seq.frames.size());
+        total_suspect += seq.timing_suspect + seq.without_time;
+    }
+    std::printf("\n%zu sequences, %ld light frames, %d with suspect or "
+        "missing timing; %d frames of other kinds left out; %zu files "
+        "unreadable\n", sequences.size(), total_frames, total_suspect,
+        skipped, errors.size());
+    for (std::size_t i = 0; i < errors.size() && i < 5; ++i) {
+        std::fprintf(stderr, "unreadable: %s\n", errors[i].c_str());
+    }
+    if (obs_path.empty()) {
+        std::printf("no observatory file: rigs, sites and time rules are "
+            "not applied\n");
     }
     return EXIT_SUCCESS;
 }
@@ -530,6 +701,8 @@ const Command k_commands[] = {
         cmd_info},
     {"frame", "show what one frame's header says, and where each fact came "
         "from", cmd_frame},
+    {"sequences", "list the sequences among the light frames in a folder",
+        cmd_sequences},
     {"calibrate", "subtract a master dark and divide by a master flat that "
         "you choose", cmd_calibrate},
 };

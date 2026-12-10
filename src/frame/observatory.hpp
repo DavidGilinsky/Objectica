@@ -69,7 +69,19 @@ struct Rig {
     Time_rule time;
 };
 
+// How the observer's archive names its folders, so that facts a filing tool
+// has already decided (above all the rig) can be read back from a path.
+struct Archive_layout {
+    // Folders under which the layout applies.
+    std::vector<std::string> roots;
+    // One entry per folder level below a root. "{rig}", "{object}",
+    // "{night}" and "{filter}" capture that level's name; "{}" skips a
+    // level; anything else must match the name exactly.
+    std::vector<std::string> levels;
+};
+
 struct Observatory {
+    Archive_layout archive;
     std::vector<Site> sites;
     std::vector<Rig> rigs;
     // Optional. Folders holding PixInsight WBPP work. Their logs say which
@@ -84,6 +96,47 @@ Observatory parse_observatory(const std::string &json_text);
 Observatory load_observatory(const std::string &path);
 
 const Site *find_site(const Observatory &obs, const std::string &name);
+const Rig *find_rig(const Observatory &obs, const std::string &name);
+
+// What a frame's place in the archive says about it. Empty fields were not
+// captured. `in_archive` is false when the path is under no root or does
+// not fit the layout, in which case every field is empty.
+struct Path_facts {
+    bool in_archive = false;
+    std::string rig;
+    std::string object;
+    std::string night;
+    std::string filter;
+};
+
+Path_facts read_archive_path(const Archive_layout &layout,
+    const std::string &path);
+
+// Where a frame's rig name came from.
+enum class Rig_source {
+    None,          // no rig could be named
+    ArchivePath,   // the folder the filing tool put the frame in
+    MatchRules     // this file's own match conditions
+};
+
+struct Rig_identity {
+    std::string name;             // empty when source is None
+    Rig_source source = Rig_source::None;
+    // The entry in the observatory file carrying this rig's settings (time
+    // rule and so on). Null when the name has no entry here.
+    const Rig *settings = nullptr;
+    std::vector<std::string> warnings;
+};
+
+// Names the rig of a frame. A name already assigned by the filing tool
+// (read from the archive path) is trusted first, so the rig is defined in
+// one place; this file's match rules are the fallback. When both give a
+// name and they differ, the archive's stands and the difference is
+// reported. A name with no settings entry is reported too.
+Rig_identity identify_rig(const Observatory &obs, const Frame_meta &meta,
+    long width, long height, const Path_facts &path_facts);
+
+const char *rig_source_name(Rig_source source);
 
 // The first rig whose conditions the frame meets, or null. A rig with no
 // conditions set matches nothing, so an empty entry cannot claim every frame.
