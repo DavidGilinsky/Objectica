@@ -5,7 +5,7 @@
                  summary, requirements summary, and current status.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.1.1
+  Version:       0.1.2
   License:       GPL-3.0-or-later
 -->
 
@@ -22,8 +22,10 @@ worldwide and computes orbits from them.
 **Milestone 1 of 10, in progress: frames.** The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
 whichever capture program wrote it (N.I.N.A., TheSky, ASIAir or PixInsight),
-with the keyword each fact came from. Calibration and everything after it are
-not built. Everything under "Planned features" describes what is planned, as
+with the keyword each fact came from. Given the observer's own observatory
+file, it also names the rig and site, computes the mid-exposure time by that
+rig's stated rule, and marks frames whose timing is suspect. Calibration and
+everything after it are not built. Everything under "Planned features" describes what is planned, as
 of 2026-12-10. The two documents behind this page are drafts and have not had
 an independent review:
 
@@ -273,6 +275,11 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ./build/objectica frame some_frame.fits
 ```
+
+Sites, rigs and time rules are yours to supply. Copy
+[config/observatory.example.json](config/observatory.example.json) to
+`~/.config/objectica/observatory.json` and replace its invented values.
+Without that file the `frame` command still reports the header.
 
 Later milestones add WCSLIB, Eigen, libcurl, libxml2 and MariaDB
 Connector/C, plus ASSIST and REBOUND for orbit integration. CUDA will be

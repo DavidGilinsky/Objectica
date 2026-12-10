@@ -14,12 +14,14 @@
 #include <exception>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "bayer.hpp"
 #include "build_info.hpp"
 #include "dialect.hpp"
 #include "fits_file.hpp"
 #include "objectica/version.hpp"
+#include "observatory.hpp"
 #include "utc_time.hpp"
 
 namespace {
@@ -70,6 +72,49 @@ find_dialect_table(const std::string &from_option)
     return candidates[0];
 }
 
+bool
+readable(const std::string &path)
+{
+    std::FILE *f = std::fopen(path.c_str(), "r");
+    if (f == nullptr) {
+        return false;
+    }
+    std::fclose(f);
+    return true;
+}
+
+// Where the observer's own file is: the command line, the
+// OBJECTICA_OBSERVATORY environment variable, the user's configuration
+// directory, then /etc. Empty when there is none, which is not an error:
+// the frame command then reports the header alone.
+std::string
+find_observatory(const std::string &from_option)
+{
+    if (!from_option.empty()) {
+        return from_option;
+    }
+    const char *env = std::getenv("OBJECTICA_OBSERVATORY");
+    if (env != nullptr && *env != '\0') {
+        return env;
+    }
+    std::vector<std::string> candidates;
+    const char *xdg = std::getenv("XDG_CONFIG_HOME");
+    const char *home = std::getenv("HOME");
+    if (xdg != nullptr && *xdg != '\0') {
+        candidates.push_back(std::string(xdg) + "/objectica/observatory.json");
+    } else if (home != nullptr && *home != '\0') {
+        candidates.push_back(std::string(home) +
+            "/.config/objectica/observatory.json");
+    }
+    candidates.push_back("/etc/objectica/observatory.json");
+    for (const std::string &path : candidates) {
+        if (readable(path)) {
+            return path;
+        }
+    }
+    return "";
+}
+
 void
 print_row(const char *label, const std::string &value,
     const objectica::Frame_meta &meta, const char *field)
@@ -110,11 +155,14 @@ int
 cmd_frame(int argc, char **argv)
 {
     std::string dialects_option;
+    std::string observatory_option;
     std::string path;
     for (int i = 0; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--dialects" && i + 1 < argc) {
             dialects_option = argv[++i];
+        } else if (arg == "--observatory" && i + 1 < argc) {
+            observatory_option = argv[++i];
         } else if (!arg.empty() && arg[0] == '-') {
             std::cerr << "objectica frame: unknown option '" << arg << "'\n";
             return EXIT_FAILURE;
@@ -126,7 +174,8 @@ cmd_frame(int argc, char **argv)
         }
     }
     if (path.empty()) {
-        std::cerr << "Usage: objectica frame [--dialects <table>] <file>\n";
+        std::cerr << "Usage: objectica frame [--dialects <table>] "
+                     "[--observatory <file>] <file>\n";
         return EXIT_FAILURE;
     }
 
@@ -197,6 +246,46 @@ cmd_frame(int argc, char **argv)
     }
     for (const std::string &w : meta.warnings) {
         std::printf("%-18s%s\n", "warning", w.c_str());
+    }
+
+    // What the observer's own file adds: which rig, which site, and the
+    // mid-exposure time by that rig's stated rule.
+    const std::string obs_path = find_observatory(observatory_option);
+    if (obs_path.empty()) {
+        std::printf("%-18s%s\n", "observatory",
+            "not configured; see config/observatory.example.json");
+        return EXIT_SUCCESS;
+    }
+    const Observatory obs = load_observatory(obs_path);
+    const Rig *rig =
+        match_rig(obs, meta, frame.image.width, frame.image.height);
+    std::printf("%-18s%s\n", "observatory", obs_path.c_str());
+    std::printf("%-18s%s\n", "rig", rig != nullptr ? rig->name.c_str() :
+        "no rig matched");
+
+    const Site_result site = resolve_site(meta, obs, rig);
+    std::printf("%-18s%s\n", "site",
+        site.site != nullptr ? site.site->name.c_str() : "unknown");
+    for (const std::string &n : site.notes) {
+        std::printf("%-18s%s\n", "site note", n.c_str());
+    }
+    for (const std::string &w : site.warnings) {
+        std::printf("%-18s%s\n", "site warning", w.c_str());
+    }
+
+    const Frame_timing timing = resolve_timing(meta, rig);
+    std::printf("%-18s%s\n", "mid-exposure",
+        timing.mid_exposure ? format_utc(*timing.mid_exposure, 6).c_str() :
+        "-");
+    std::printf("%-18s%s\n", "time rule", timing.rule.c_str());
+    if (rig != nullptr) {
+        std::printf("%-18s%s\n", "clock",
+            clock_kind_name(rig->time.clock));
+    }
+    std::printf("%-18s%s\n", "timing",
+        timing.suspect ? "SUSPECT" : "ok");
+    for (const std::string &r : timing.reasons) {
+        std::printf("%-18s%s\n", "timing reason", r.c_str());
     }
     return EXIT_SUCCESS;
 }

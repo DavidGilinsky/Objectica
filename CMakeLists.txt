@@ -83,6 +83,7 @@ add_library(obj_frame STATIC
     src/frame/bayer.cpp
     src/frame/dialect.cpp
     src/frame/fits_file.cpp
+    src/frame/observatory.cpp
     src/frame/utc_time.cpp)
 target_include_directories(obj_frame PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/frame)
@@ -100,7 +101,8 @@ target_compile_definitions(objectica PRIVATE
     OBJ_SOURCE_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
 
 install(TARGETS objectica RUNTIME DESTINATION bin)
-install(FILES config/dialects.json DESTINATION share/objectica)
+install(FILES config/dialects.json config/observatory.example.json
+    DESTINATION share/objectica)
 
 # ---- Tests ----
 if(OBJ_BUILD_TESTS)
@@ -120,7 +122,7 @@ if(OBJ_BUILD_TESTS)
         obj_warnings obj_httplib obj_json Threads::Threads)
     add_test(NAME third_party_test COMMAND third_party_test)
 
-    foreach(name utc_time angle bayer fits_file dialect)
+    foreach(name utc_time angle bayer fits_file dialect observatory)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -132,6 +134,8 @@ if(OBJ_BUILD_TESTS)
     # a file made for the purpose.
     set_tests_properties(dialect_test PROPERTIES ENVIRONMENT
         "OBJ_TEST_DIALECTS=${CMAKE_CURRENT_SOURCE_DIR}/config/dialects.json")
+    set_tests_properties(observatory_test PROPERTIES ENVIRONMENT
+        "OBJ_TEST_OBSERVATORY=${CMAKE_CURRENT_SOURCE_DIR}/config/observatory.example.json")
 
     # The program itself, run as a user would run it.
     add_test(NAME cli_version COMMAND objectica --version)

@@ -1,0 +1,384 @@
+// ---------------------------------------------------------------------------
+// Author:        David Gilinsky
+// File:          src/frame/observatory.cpp
+// Purpose:       Loading the observatory file, matching frames to rigs, and
+//                applying each rig's time rule and site check.
+// Created:       2026-12-10
+// Last Modified: 2026-12-10
+// Version:       0.1.0
+// License:       GPL-3.0-or-later
+// ---------------------------------------------------------------------------
+#include "observatory.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+
+#include "json.hpp"
+
+namespace objectica {
+
+namespace {
+
+using Json = nlohmann::json;
+
+std::vector<std::string>
+string_list(const Json &obj, const char *key)
+{
+    std::vector<std::string> out;
+    if (obj.contains(key)) {
+        for (const Json &item : obj.at(key)) {
+            out.push_back(item.get<std::string>());
+        }
+    }
+    return out;
+}
+
+std::optional<double>
+optional_number(const Json &obj, const char *key)
+{
+    if (obj.contains(key) && !obj.at(key).is_null()) {
+        return obj.at(key).get<double>();
+    }
+    return std::nullopt;
+}
+
+Time_rule
+parse_time_rule(const Json &obj)
+{
+    Time_rule rule;
+    const std::string source = obj.value("source", "start_plus_half");
+    if (source == "start_plus_half") {
+        rule.source = Time_source::StartPlusHalf;
+    } else if (source == "program_midpoint") {
+        rule.source = Time_source::ProgramMidpoint;
+    } else {
+        throw std::runtime_error("time source '" + source +
+            "' must be start_plus_half or program_midpoint");
+    }
+    const std::string clock = obj.value("clock", "unknown");
+    if (clock == "unknown") {
+        rule.clock = Clock_kind::Unknown;
+    } else if (clock == "network") {
+        rule.clock = Clock_kind::Network;
+    } else if (clock == "gps") {
+        rule.clock = Clock_kind::Gps;
+    } else if (clock == "gps_pps") {
+        rule.clock = Clock_kind::GpsPps;
+    } else {
+        throw std::runtime_error("clock '" + clock +
+            "' must be unknown, network, gps or gps_pps");
+    }
+    rule.delay_s = obj.value("delay_s", 0.0);
+    rule.random_uncertainty_s = optional_number(obj, "random_uncertainty_s");
+    rule.systematic_uncertainty_s =
+        optional_number(obj, "systematic_uncertainty_s");
+    rule.usual_midpoint_gap_s = optional_number(obj, "usual_midpoint_gap_s");
+    rule.midpoint_gap_tolerance_s =
+        obj.value("midpoint_gap_tolerance_s", 0.2);
+    if (rule.midpoint_gap_tolerance_s < 0.0) {
+        throw std::runtime_error("midpoint_gap_tolerance_s is negative");
+    }
+    return rule;
+}
+
+bool
+contains_any(const std::optional<std::string> &value,
+    const std::vector<std::string> &parts)
+{
+    if (!value) {
+        return false;
+    }
+    for (const std::string &part : parts) {
+        if (value->find(part) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string
+seconds_text(double v)
+{
+    char buf[48];
+    std::snprintf(buf, sizeof buf, "%+.3f s", v);
+    return buf;
+}
+
+}  // namespace
+
+Observatory
+parse_observatory(const std::string &json_text)
+{
+    Json root;
+    try {
+        root = Json::parse(json_text);
+    } catch (const Json::parse_error &e) {
+        throw std::runtime_error(std::string("observatory: ") + e.what());
+    }
+    Observatory obs;
+    try {
+        if (root.contains("sites")) {
+            for (const Json &s : root.at("sites")) {
+                Site site;
+                site.name = s.at("name").get<std::string>();
+                site.latitude_deg = s.at("latitude_deg").get<double>();
+                site.longitude_deg = s.at("longitude_deg").get<double>();
+                site.elevation_m = s.at("elevation_m").get<double>();
+                site.match_tolerance_deg =
+                    s.value("match_tolerance_deg", 0.05);
+                if (std::fabs(site.latitude_deg) > 90.0 ||
+                    std::fabs(site.longitude_deg) > 180.0) {
+                    throw std::runtime_error("site '" + site.name +
+                        "': latitude must be within 90 and longitude within "
+                        "180 degrees, east positive");
+                }
+                if (find_site(obs, site.name) != nullptr) {
+                    throw std::runtime_error("site '" + site.name +
+                        "' is defined twice");
+                }
+                obs.sites.push_back(site);
+            }
+        }
+        if (root.contains("rigs")) {
+            for (const Json &r : root.at("rigs")) {
+                Rig rig;
+                rig.name = r.at("name").get<std::string>();
+                rig.site = r.value("site", "");
+                if (!rig.site.empty() &&
+                    find_site(obs, rig.site) == nullptr) {
+                    throw std::runtime_error("rig '" + rig.name +
+                        "' names site '" + rig.site +
+                        "', which is not defined");
+                }
+                if (r.contains("match")) {
+                    const Json &m = r.at("match");
+                    rig.instrument_any = string_list(m, "instrument_any");
+                    rig.telescope_any = string_list(m, "telescope_any");
+                    if (m.contains("width")) {
+                        rig.width = m.at("width").get<long>();
+                    }
+                    if (m.contains("height")) {
+                        rig.height = m.at("height").get<long>();
+                    }
+                    rig.focal_min_mm = optional_number(m, "focal_min_mm");
+                    rig.focal_max_mm = optional_number(m, "focal_max_mm");
+                }
+                if (r.contains("time")) {
+                    try {
+                        rig.time = parse_time_rule(r.at("time"));
+                    } catch (const std::runtime_error &e) {
+                        throw std::runtime_error("rig '" + rig.name + "': " +
+                            e.what());
+                    }
+                }
+                obs.rigs.push_back(std::move(rig));
+            }
+        }
+    } catch (const Json::exception &e) {
+        throw std::runtime_error(std::string("observatory: ") + e.what());
+    }
+    return obs;
+}
+
+Observatory
+load_observatory(const std::string &path)
+{
+    std::ifstream in(path);
+    if (!in) {
+        throw std::runtime_error(path + ": cannot open observatory file");
+    }
+    std::ostringstream text;
+    text << in.rdbuf();
+    try {
+        return parse_observatory(text.str());
+    } catch (const std::runtime_error &e) {
+        throw std::runtime_error(path + ": " + e.what());
+    }
+}
+
+const Site *
+find_site(const Observatory &obs, const std::string &name)
+{
+    for (const Site &s : obs.sites) {
+        if (s.name == name) {
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
+const Rig *
+match_rig(const Observatory &obs, const Frame_meta &meta, long width,
+    long height)
+{
+    for (const Rig &rig : obs.rigs) {
+        int conditions = 0;
+        bool ok = true;
+        if (!rig.instrument_any.empty()) {
+            ++conditions;
+            ok = ok && contains_any(meta.instrument, rig.instrument_any);
+        }
+        if (!rig.telescope_any.empty()) {
+            ++conditions;
+            ok = ok && contains_any(meta.telescope, rig.telescope_any);
+        }
+        if (rig.width) {
+            ++conditions;
+            ok = ok && *rig.width == width;
+        }
+        if (rig.height) {
+            ++conditions;
+            ok = ok && *rig.height == height;
+        }
+        if (rig.focal_min_mm) {
+            ++conditions;
+            ok = ok && meta.focal_length_mm &&
+                *meta.focal_length_mm >= *rig.focal_min_mm;
+        }
+        if (rig.focal_max_mm) {
+            ++conditions;
+            ok = ok && meta.focal_length_mm &&
+                *meta.focal_length_mm <= *rig.focal_max_mm;
+        }
+        if (conditions > 0 && ok) {
+            return &rig;
+        }
+    }
+    return nullptr;
+}
+
+Frame_timing
+resolve_timing(const Frame_meta &meta, const Rig *rig)
+{
+    Frame_timing out;
+    // A reference, not a copy: copying the rule makes GCC 13 warn, wrongly,
+    // that its optional members may be uninitialized.
+    static const Time_rule k_default_rule;
+    const Time_rule &rule = rig != nullptr ? rig->time : k_default_rule;
+
+    std::optional<Utc_time> start_plus_half;
+    if (meta.date_obs && meta.exposure_s && *meta.exposure_s > 0.0) {
+        start_plus_half =
+            add_seconds(*meta.date_obs, *meta.exposure_s / 2.0);
+    }
+    if (start_plus_half && meta.date_avg) {
+        out.midpoint_gap_s =
+            seconds_between(*start_plus_half, *meta.date_avg);
+    }
+
+    std::optional<Utc_time> base;
+    if (rule.source == Time_source::ProgramMidpoint) {
+        out.rule = "program midpoint (DATE-AVG)";
+        base = meta.date_avg;
+        if (!base) {
+            out.reasons.push_back(
+                "the rule needs DATE-AVG, which the header lacks");
+        }
+    } else {
+        out.rule = "start plus half the exposure";
+        base = start_plus_half;
+        if (!base) {
+            out.reasons.push_back("the rule needs DATE-OBS and a positive "
+                "exposure, which the header lacks");
+        }
+    }
+    if (rule.delay_s != 0.0) {
+        out.rule += ", delay " + seconds_text(rule.delay_s);
+    }
+    if (base) {
+        out.mid_exposure = add_seconds(*base, rule.delay_s);
+    }
+
+    if (rig == nullptr) {
+        out.rule += " (no rig matched; default rule)";
+        out.reasons.push_back(
+            "no rig matched, so no time rule has been stated for this frame");
+    }
+    if (rule.usual_midpoint_gap_s && out.midpoint_gap_s) {
+        const double off = *out.midpoint_gap_s - *rule.usual_midpoint_gap_s;
+        if (std::fabs(off) > rule.midpoint_gap_tolerance_s) {
+            out.reasons.push_back("the 2 midpoints differ by " +
+                seconds_text(*out.midpoint_gap_s) + ", usual for this rig " +
+                seconds_text(*rule.usual_midpoint_gap_s));
+        }
+    }
+    out.suspect = !out.reasons.empty();
+    return out;
+}
+
+Site_result
+resolve_site(const Frame_meta &meta, const Observatory &obs, const Rig *rig)
+{
+    Site_result out;
+    const Site *rig_site =
+        rig != nullptr && !rig->site.empty() ? find_site(obs, rig->site)
+                                             : nullptr;
+    const bool has_position = meta.site_lat_deg && meta.site_long_deg;
+
+    if (has_position) {
+        // Which configured site, if any, the header's position falls on.
+        const Site *at = nullptr;
+        for (const Site &s : obs.sites) {
+            if (std::fabs(*meta.site_lat_deg - s.latitude_deg) <=
+                s.match_tolerance_deg &&
+                std::fabs(*meta.site_long_deg - s.longitude_deg) <=
+                s.match_tolerance_deg) {
+                at = &s;
+                break;
+            }
+        }
+        if (rig_site != nullptr && at == rig_site) {
+            out.site = rig_site;
+            out.notes.push_back("header position agrees with the rig's site");
+        } else if (rig_site != nullptr) {
+            out.warnings.push_back("header position is not at the rig's "
+                "site '" + rig_site->name + "'" +
+                (at != nullptr ? "; it is at '" + at->name + "'" : "") +
+                "; site left unknown");
+        } else if (at != nullptr) {
+            out.site = at;
+            out.notes.push_back("site taken from the header position");
+        } else {
+            out.warnings.push_back(
+                "header position matches no configured site");
+        }
+        // Elevation is compared only once the site is settled.
+        if (out.site != nullptr && meta.site_elev_m &&
+            std::fabs(*meta.site_elev_m - out.site->elevation_m) > 10.0) {
+            char buf[120];
+            std::snprintf(buf, sizeof buf, "header elevation %.1f m differs "
+                "from the configured %.1f m; the configured value is used",
+                *meta.site_elev_m, out.site->elevation_m);
+            out.warnings.push_back(buf);
+        }
+    } else if (rig_site != nullptr) {
+        out.site = rig_site;
+        out.notes.push_back(
+            "header has no position; the rig's site is taken on trust");
+    } else {
+        out.warnings.push_back(
+            "header has no position and the rig has no fixed site");
+    }
+    return out;
+}
+
+const char *
+clock_kind_name(Clock_kind kind)
+{
+    switch (kind) {
+    case Clock_kind::Network:
+        return "network";
+    case Clock_kind::Gps:
+        return "gps";
+    case Clock_kind::GpsPps:
+        return "gps_pps";
+    case Clock_kind::Unknown:
+        break;
+    }
+    return "unknown";
+}
+
+}  // namespace objectica
