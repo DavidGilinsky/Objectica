@@ -225,6 +225,15 @@ That is enough for status and not enough for review, which needs images. So:
   set, stage, counts of known objects and candidates, report status.
 - Review happens in Objectica's own web interface on its own port, the way
   AirWatcher and StarBase serve theirs. The status tab links to it.
+- **Rig names come from ingest.** nightwatcher-ingest decides each frame's rig
+  and files the frame in a folder named for it. Objectica reads the name back
+  from the path, through a layout the observer describes once, and only falls
+  back to its own match rules for frames outside the archive. A rig is thus
+  defined in one place. What Objectica keeps per rig is only what no other
+  tool holds: the time rule, how the clock is kept, and default calibration
+  frames, stored under the same name. Reading the name from the ingest log
+  or from StarBase, for archives whose folders do not carry it, is planned
+  and not built.
 - **Triggering**: nightwatcher-ingest already runs configured commands on each
   filed frame. A hook calling `objectica notify <path>` tells the daemon a
   frame arrived; the daemon decides when a frame set is complete (no new frame

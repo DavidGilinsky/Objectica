@@ -5,7 +5,7 @@
                  summary, requirements summary, and current status.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.1.4
+  Version:       0.1.5
   License:       GPL-3.0-or-later
 -->
 
@@ -26,6 +26,12 @@ with the keyword each fact came from. Given the observer's own observatory
 file, it also names the rig and site, computes the mid-exposure time by that
 rig's stated rule, and marks frames whose timing is suspect.
 
+The `objectica sequences` command groups the light frames in a folder into
+sequences: the frames of one field, taken with one rig on one night with one
+set of camera settings. If a filing tool such as nightwatcher-ingest already
+sorts frames into folders named for the rig, Objectica takes the rig name
+from there, so each rig is defined once.
+
 The `objectica calibrate` command subtracts a master dark and divides by a
 master flat that you choose. As a test, it was run with the masters
 PixInsight had used for one frame: the result agreed with PixInsight's own
@@ -38,7 +44,7 @@ an independent review:
 
 - [docs/requirements.md](docs/requirements.md): what the MPC asks of a
   submission, the feature set of the Windows program Astrometrica, what the
-  professional surveys already cover, and 77 numbered requirements.
+  professional surveys already cover, and 78 numbered requirements.
 - [docs/architecture.md](docs/architecture.md): components, data flow,
   technology choices, the decisions made so far, and a build order of 10
   milestones.

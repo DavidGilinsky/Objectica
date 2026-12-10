@@ -79,6 +79,10 @@ struct Fits_frame {
 // and CFITSIO's reason.
 Fits_frame read_fits(const std::string &path, bool with_pixels);
 
+// True when FITS files may be read from several threads at once, which
+// depends on how the CFITSIO library on this machine was built.
+bool fits_reading_is_thread_safe();
+
 // Reads a frame of either supported kind, chosen by the file name: ".xisf"
 // is read as XISF, anything else as FITS.
 Fits_frame read_frame(const std::string &path, bool with_pixels);

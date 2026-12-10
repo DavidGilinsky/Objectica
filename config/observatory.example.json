@@ -1,5 +1,10 @@
 {
   "_about": "Example observatory file for Objectica. Author: David Gilinsky. License: GPL-3.0-or-later. Created 2026-12-10, version 0.1.0. Copy it to ~/.config/objectica/observatory.json or /etc/objectica/observatory.json and replace every value with your own; the place and equipment below are invented. Longitude is east positive, so sites in the Americas are negative. Elevation is meters above mean sea level, not the height above the ellipsoid that some GPS receivers report.",
+  "archive_about": "Optional. If a filing tool such as nightwatcher-ingest already sorts your frames into folders named for the rig, say how here and Objectica takes the rig name from the folder, so each rig is defined in one place. levels lists the folder levels below a root: {rig}, {object}, {night} and {filter} capture a level's name, {} skips one. The rig name captured must equal the name of a rig below, which holds the settings only Objectica needs.",
+  "archive": {
+    "roots": ["/data/astro/lights"],
+    "levels": ["{object}", "{rig}", "{night}", "{filter}"]
+  },
   "wbpp_log_dirs_about": "Optional, for people who also process in PixInsight. Folders of WBPP work whose logs say which master dark and flat that script used for each light frame. Objectica reads them only when asked to reuse those choices (calibrate --from-wbpp). Leave empty otherwise; you choose calibration frames yourself.",
   "wbpp_log_dirs": [],
   "sites": [

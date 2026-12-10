@@ -121,6 +121,15 @@ parse_observatory(const std::string &json_text)
     Observatory obs;
     try {
         obs.wbpp_log_dirs = string_list(root, "wbpp_log_dirs");
+        if (root.contains("archive")) {
+            const Json &a = root.at("archive");
+            obs.archive.roots = string_list(a, "roots");
+            obs.archive.levels = string_list(a, "levels");
+            if (obs.archive.roots.empty() != obs.archive.levels.empty()) {
+                throw std::runtime_error(
+                    "archive needs both roots and levels, or neither");
+            }
+        }
         if (root.contains("sites")) {
             for (const Json &s : root.at("sites")) {
                 Site site;
@@ -209,6 +218,112 @@ find_site(const Observatory &obs, const std::string &name)
         }
     }
     return nullptr;
+}
+
+const Rig *
+find_rig(const Observatory &obs, const std::string &name)
+{
+    for (const Rig &r : obs.rigs) {
+        if (r.name == name) {
+            return &r;
+        }
+    }
+    return nullptr;
+}
+
+Path_facts
+read_archive_path(const Archive_layout &layout, const std::string &path)
+{
+    Path_facts none;
+    for (std::string root : layout.roots) {
+        while (root.size() > 1 && root.back() == '/') {
+            root.pop_back();
+        }
+        if (path.size() <= root.size() + 1 ||
+            path.compare(0, root.size(), root) != 0 ||
+            path[root.size()] != '/') {
+            continue;
+        }
+        // Folder names between the root and the file name.
+        std::vector<std::string> folders;
+        std::string current;
+        for (std::size_t i = root.size() + 1; i < path.size(); ++i) {
+            if (path[i] == '/') {
+                folders.push_back(current);
+                current.clear();
+            } else {
+                current.push_back(path[i]);
+            }
+        }
+        if (folders.size() < layout.levels.size()) {
+            continue;
+        }
+        Path_facts facts;
+        bool fits = true;
+        for (std::size_t i = 0; i < layout.levels.size() && fits; ++i) {
+            const std::string &level = layout.levels[i];
+            const std::string &name = folders[i];
+            if (level == "{rig}") {
+                facts.rig = name;
+            } else if (level == "{object}") {
+                facts.object = name;
+            } else if (level == "{night}") {
+                facts.night = name;
+            } else if (level == "{filter}") {
+                facts.filter = name;
+            } else if (level != "{}") {
+                fits = level == name;
+            }
+        }
+        if (fits) {
+            facts.in_archive = true;
+            return facts;
+        }
+    }
+    return none;
+}
+
+Rig_identity
+identify_rig(const Observatory &obs, const Frame_meta &meta, long width,
+    long height, const Path_facts &path_facts)
+{
+    Rig_identity id;
+    const Rig *matched = match_rig(obs, meta, width, height);
+    if (!path_facts.rig.empty()) {
+        id.name = path_facts.rig;
+        id.source = Rig_source::ArchivePath;
+        id.settings = find_rig(obs, id.name);
+        if (id.settings == nullptr) {
+            id.warnings.push_back("the archive files this frame under rig '" +
+                id.name + "', which has no entry in the observatory file");
+        }
+        if (matched != nullptr && matched->name != id.name) {
+            id.warnings.push_back("the archive says rig '" + id.name +
+                "' but the match rules say '" + matched->name +
+                "'; the archive's name is used");
+        }
+        return id;
+    }
+    if (matched != nullptr) {
+        id.name = matched->name;
+        id.source = Rig_source::MatchRules;
+        id.settings = matched;
+    }
+    return id;
+}
+
+const char *
+rig_source_name(Rig_source source)
+{
+    switch (source) {
+    case Rig_source::ArchivePath:
+        return "archive path";
+    case Rig_source::MatchRules:
+        return "match rules";
+    case Rig_source::None:
+        break;
+    }
+    return "none";
 }
 
 const Rig *

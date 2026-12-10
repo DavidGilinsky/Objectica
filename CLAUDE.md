@@ -25,9 +25,15 @@ Calibration frames are chosen by the observer, per sequence (requirement
 R-109); Objectica never applies a master nobody chose. The WBPP log reader in
 `obj_calib` is a test reference and an optional import (`--from-wbpp`), not
 the way masters are normally found: many sequences never go through
-PixInsight. Still to come in M1: frame set grouping (sequences), stored
-calibration selections with rig defaults and suggestions, building masters
-from raw calibration frames, and a bad-pixel map with hot pixel repair.
+PixInsight.
+
+`objectica sequences <folder>` groups light frames into sequences (one field,
+rig, night, filter and set of camera settings). A frame's rig name is taken
+first from the archive path, as nightwatcher-ingest filed it, through the
+`archive` layout in the observatory file; Objectica's own match rules are the
+fallback. Still to come in M1: stored calibration selections per sequence
+with rig defaults and suggestions, building masters from raw calibration
+frames, and a bad-pixel map with hot pixel repair.
 
 The observatory file is searched for at `--observatory`, then
 `$OBJECTICA_OBSERVATORY`, then `~/.config/objectica/observatory.json`, then
@@ -53,7 +59,7 @@ CI adds `-DCMAKE_CXX_FLAGS=-Werror`. Keep the build free of warnings.
 src/core/     what every library needs: build information, parallel_ranges
 src/frame/    FITS and XISF input, FITS output, dialect table, observatory
               file, time and angle parsing, Bayer planes
-src/calib/    WBPP log reader, calibration arithmetic
+src/calib/    sequence grouping, calibration arithmetic, WBPP log reader
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values
