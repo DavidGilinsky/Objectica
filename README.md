@@ -1,10 +1,11 @@
 <!--
   Author:        David Gilinsky
   File:          README.md
-  Purpose:       Project overview and current status.
+  Purpose:       Project overview: goals, planned features, architecture
+                 summary, requirements summary, and current status.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.0.1
+  Version:       0.0.6
   License:       GPL-3.0-or-later
 -->
 
@@ -13,29 +14,255 @@
 A Linux pipeline that finds and measures solar system objects (asteroids,
 comets, near-Earth objects) in a set of image frames, and reports the
 measurements in the form the [Minor Planet Center](https://minorplanetcenter.net/)
-accepts.
-
-The goals:
-
-- Cover the functionality of the Windows package Astrometrica: plate solving
-  against a reference catalog, photometry, moving object detection, track and
-  stack, known object identification, and MPC report generation.
-- Run unattended, from frames arriving on disk through to a report ready for
-  review.
-- Use every core available, and a GPU when one is present, with a CPU path that
-  gives the same results when one is not.
-- Fit alongside the [NightWatcher2](https://github.com/DavidGilinsky/NightWatcher2)
-  collection of observatory tools.
+(MPC) accepts. The MPC is the clearinghouse that collects such measurements
+worldwide and computes orbits from them.
 
 ## Status
 
-Research and planning. There is no code yet. The MPC requirements and the
-Astrometrica feature set are being documented first; the architecture
-description follows from those.
+**Design stage. No code exists yet.** Everything below describes what is
+planned, as of 2026-12-10. The two documents behind this page are drafts and
+have not had an independent review:
+
+- [docs/requirements.md](docs/requirements.md): what the MPC asks of a
+  submission, the feature set of the Windows program Astrometrica, what the
+  professional surveys already cover, and 70 numbered requirements.
+- [docs/architecture.md](docs/architecture.md): components, data flow,
+  technology choices, the decisions made so far, and a build order of 10
+  milestones.
+
+## Goals
+
+- Cover what Astrometrica does: plate solving against a reference star
+  catalog, photometry, moving object detection, track and stack, known object
+  identification, and MPC report generation.
+- Run unattended, from frames arriving on disk through to a report waiting for
+  a person's approval.
+- Use every core available, and a GPU when one is present, with a CPU path
+  that agrees with it within a stated tolerance.
+- Fit alongside the [NightWatcher2](https://github.com/DavidGilinsky/NightWatcher2)
+  observatory tools and [StarBase](https://github.com/DavidGilinsky/StarBase),
+  while still running without them.
+
+The first concrete goal is an MPC observatory code for the author's site, which
+does not have one. Every measurement sent to the MPC must name its site by such
+a code, and a new site earns it with a qualifying report (see below).
+
+## Planned features
+
+### Frames
+
+- FITS input in integer and floating point, including compressed files.
+- One-shot color cameras: each frame is split into its 4 color planes without
+  interpolation, and measurement uses the 2 green planes. Astrometrica cannot
+  read such frames at all.
+- Header keywords mapped through a table per capture program (N.I.N.A.,
+  TheSky, ASIAir), held as data so it can be extended without a rebuild.
+- An explicit rule per rig for deriving the mid-exposure time, recorded with
+  every measurement.
+- Dark, flat and bias calibration from master frames, with a bad-pixel map.
+
+### Astrometry and photometry
+
+- Source detection with a fitted profile for each source, including sources
+  trailed by motion during the exposure.
+- Plate solving (working out exactly where on the sky each pixel points)
+  against a local copy of the Gaia DR3 star catalog, with proper motion applied
+  to the date of the frame.
+- A starting guess for the solver gathered from several places in a fixed
+  order: the frame's header, Objectica's earlier solutions for the same rig and
+  field, the StarBase index, and NightWatcher2. When none works, a search with
+  no guess using astrometry.net.
+- A brightness scale fitted per frame against catalog stars.
+- An uncertainty for every position and brightness, tested against the errors
+  actually obtained on asteroids with well-known orbits. The MPC rejects
+  measurements whose errors exceed what the observer claimed.
+
+### Finding objects
+
+Four detection paths, built in this order:
+
+1. **Known objects.** Predict where every catalogued minor planet and comet
+   falls in the frames from the MPC's orbit files, and measure there.
+2. **Tracklet linking.** Link detections that move in a straight line at
+   constant speed across any number of frames. Astrometrica's equivalent works
+   on 3 to 6 frames.
+3. **Track and stack, and synthetic tracking.** Shift and add frames along a
+   motion so a faint object becomes measurable; with a GPU, do this for a whole
+   grid of motions to find objects with no prior knowledge of them.
+4. **Streaks.** Detect objects fast enough to leave a line in one exposure,
+   and flag artificial satellite trails.
+
+### Orbits
+
+- For a single night's run of positions, the range of orbits that could
+  explain it. This rejects candidates that fit no possible orbit and gives
+  the patch of sky to search the next night.
+- For several nights, a full orbit fit with elements, uncertainty and
+  residuals, by running Find_Orb as a separate program. Find_Orb is optional
+  and stays off until the person installing Objectica enables it in the
+  settings, where its author's usage terms are shown and acknowledged.
+- Linking of the site's own detections from different nights, tested by
+  whether one orbit fits them.
+- An orbit fit is never treated as proof that a detection is real. The MPC
+  computes the official orbits; these are for vetting and for planning.
+
+### Session planning
+
+- A ranked target list for a site and night: when each object is observable,
+  its predicted brightness against what the rig reaches, its motion, and the
+  longest exposure that will not trail it.
+- Targets drawn from objects the site has measured before, its own unconfirmed
+  candidates, the MPC's confirmation page, and the near-Earth asteroids that
+  qualify for the observatory code application. Optionally also from outside
+  ranking services such as the Catalina Sky Survey's NEOfixer.
+- How faint each rig reaches is learned from the pipeline's own results and
+  the night's sky brightness, not typed in as a fixed number.
+- Fields already in the image archive can be reprocessed as a search of their
+  own, which costs no telescope time.
+- A map of the site's own sky coverage, seeded from the existing archive, and
+  a second map from the pointing records surveys publish through the MPC.
+- A score for candidate search fields. It is an estimate: the research behind
+  the requirements found no support for frequent new discoveries with a small
+  telescope, since professional surveys now reach far fainter along the
+  ecliptic. Follow-up work and reprocessing the archive come first.
+- Plans exported as a plain list and as a CSV for N.I.N.A.'s Target Scheduler.
+
+### Review and reporting
+
+- Nothing is sent without a person's explicit approval. Each candidate is
+  shown with its evidence: blinking cutouts, profile fit, per-frame
+  measurements, motion fit, and nearby known objects.
+- Image annotation: every known minor planet and comet in a plate-solved field
+  is marked and labeled with its designation, and optionally its predicted
+  magnitude and motion. Reference stars, detections and candidates are marked
+  in their own colors, each kind switchable. Annotated views can be blinked
+  and exported.
+- Reports in ADES, the current IAU format, in both its XML and its
+  pipe-separated encodings, validated against the IAU schema before anything
+  else is done with them. The older 80-column format as an export.
+- The MPC's tracklet rules enforced mechanically: no single isolated
+  positions, no near-duplicates, no frame used in more than 1 stack.
+- Upload over HTTPS, followed by polling for the outcome. A returned
+  submission ID confirms receipt only. Every report goes to the MPC's test
+  endpoint first. Live submission is off until enabled in the settings, and
+  then needs a separate approval for each report.
+
+### Operation
+
+- Every stage runs from the command line with no display.
+- A daemon that watches for new frame sets, queues them, and keeps the local
+  orbit and catalog data current.
+- A web interface for review, served by the daemon.
+- A settings page where each outside service (JPL, NEOfixer, the MPC's
+  planning form, Find_Orb) is switched on separately. All are off by default,
+  and none is needed for the pipeline to work.
+- A data page that lists each external data set the pipeline needs, shows
+  whether it is installed and how large it is, and downloads it on request.
+  The largest are JPL's planetary files (766 MB for the 2 that are needed),
+  the MPC's orbit catalog (about 325 MB) and the Gaia star catalog extract.
+  The same function is available from the command line.
+- Nothing personal is built in. Contact addresses that a service asks for,
+  site coordinates, observatory codes and credentials are entered per
+  installation and stored with its settings. The source code and this
+  repository contain none, so anyone can install Objectica and identify
+  themselves to those services.
+- A Debian package with a systemd unit.
+
+## Architecture in brief
+
+```
+  frames ──► frame set ──► calibrate ──► extract ──► plate solve ──► photometry
+                                                          │
+                                                          ▼
+   orbit files ──► known objects │ tracklets │ stacking (GPU) │ streaks
+                                                          │
+                                                          ▼
+              candidates ──► identify ──► score ──► review by a person
+                                                          │
+                                                          ▼
+                    ADES report ──► validate ──► submit ──► poll status
+```
+
+Three programs over one core:
+
+- **`libobjectica`**: the functional core as a set of small static libraries,
+  one per job (frame input, calibration, extraction, reference catalog, hints,
+  plate solving, photometry, orbits, orbit fitting, detection, vetting,
+  planning, reporting, MPC access, computation, storage, API).
+- **`objectica`**: the command-line program, one subcommand per stage and a
+  `run` that chains them.
+- **`objecticad`**: the daemon, with the review interface and a REST API.
+
+Each stage reads the outputs of earlier stages from disk or database and
+writes its own, so a stage can be re-run alone and an interrupted job resumes
+where it stopped.
+
+**Parallelism** works at 3 levels: across frames, across tiles within a frame,
+and across motion hypotheses in synthetic tracking. The GPU is optional
+throughout. Each accelerated operation is declared once and implemented for
+both CPU and GPU, and the tests compare the two.
+
+**Beside the other tools.** Objectica registers with NightWatcher2 as a
+companion tool, which gives it a live status tab there. Image review happens in
+Objectica's own web interface. A hook in
+[nightwatcher-ingest](https://github.com/DavidGilinsky/nightwatcher-ingest)
+tells the daemon when a frame has been filed. StarBase supplies pointing and
+site hints, frame grouping, and calibration frame matching. All of these are
+optional and read-only.
+
+### Decisions made
+
+All as of 2026-12-10. The reasoning for each is in the architecture document,
+section 13.
+
+| Question | Decision |
+|---|---|
+| GPU interface | CUDA first, behind an interface that allows a second back end later |
+| Plate solver | Written here, hinted, against a local Gaia DR3 copy; astrometry.net as a separate program when no hint works |
+| One-shot color frames | Split into color planes without interpolation; measure on green, calibrated against Gaia G |
+| Database | A separate `objectica` MariaDB database, plus one status table in the NightWatcher database |
+| Report format | ADES first; the 80-column format as an export |
+| Source extraction | Written here in full; the SEP library serves only as a reference in the tests |
+| Positions of known objects | Two-body motion to screen the catalog, then precise integration with ASSIST and REBOUND for objects near the field |
+| Submission | Every report goes to the MPC's test endpoint; live submission is off until enabled, then needs approval per report |
+| Orbit fitting | Find_Orb, run as a separate program, enabled per installation after its terms are acknowledged |
+| External data files | Not shipped in the package; downloaded from the data page or the command line, with size shown first. A stage that lacks a file stops and names it |
+| First goal | An MPC observatory code for the author's site, which shapes the build order |
+| Search-field scoring | Built last, because its value is the least certain |
+| Outside services | Each is a setting in the web interface, off by default; contact addresses are entered per installation and never hard-coded |
+
+No design choice is open. What remains are questions of fact: how faint this
+telescope reaches in a long stack, which header time is the true middle of an
+exposure, and several that only the MPC can answer (listed in the
+requirements, section 7).
+
+## The observatory code
+
+The MPC's conditions for a new site's qualifying report, summarized from its
+documentation as retrieved on 2026-12-10:
+
+- At least 10 numbered near-Earth asteroids, each fainter than magnitude 16.
+- Each on 2 separate nights, with 3 to 5 positions per night.
+- In ADES format, under the placeholder code `XXX`.
+- No comets, natural satellites or unnumbered objects.
+
+None of this needs a search for unknown objects. It needs accurate positions,
+accurate time and realistic uncertainties for objects whose orbits are already
+known, so the build order reaches that first: frame input, then plate solving
+and photometry, then known-object measurement and ADES output, then the review
+and submission steps.
+
+After that, in order: moving object detection with single-night orbit ranges,
+synthetic tracking and reprocessing of the archive, the daemon and packaging,
+full orbit fits with the general follow-up planner, then streaks, comets and
+satellite checks. Scoring of search fields comes last, because its value is
+the least certain.
 
 ## Language and build
 
-C++17 and CMake, on Linux.
+C++17 and CMake on Linux, with CFITSIO, WCSLIB, Eigen, libcurl, libxml2 and
+MariaDB Connector/C, plus ASSIST and REBOUND for orbit integration. CUDA is
+optional at build time. External data files are fetched after installation.
 
 ## License
 
