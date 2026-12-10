@@ -5,7 +5,7 @@
                  summary, requirements summary, and current status.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.1.2
+  Version:       0.1.4
   License:       GPL-3.0-or-later
 -->
 
@@ -24,14 +24,21 @@ reads a FITS frame and reports what its header says in one vocabulary,
 whichever capture program wrote it (N.I.N.A., TheSky, ASIAir or PixInsight),
 with the keyword each fact came from. Given the observer's own observatory
 file, it also names the rig and site, computes the mid-exposure time by that
-rig's stated rule, and marks frames whose timing is suspect. Calibration and
-everything after it are not built. Everything under "Planned features" describes what is planned, as
+rig's stated rule, and marks frames whose timing is suspect.
+
+The `objectica calibrate` command subtracts a master dark and divides by a
+master flat that you choose. As a test, it was run with the masters
+PixInsight had used for one frame: the result agreed with PixInsight's own
+calibrated copy to 0.08 camera units of scatter after a common factor of
+1.00145, for 99.28% of pixels. The requirements, section 4.2, give the rest.
+Building masters, choosing them per sequence, hot pixel repair and everything
+after are not built. Everything under "Planned features" describes what is planned, as
 of 2026-12-10. The two documents behind this page are drafts and have not had
 an independent review:
 
 - [docs/requirements.md](docs/requirements.md): what the MPC asks of a
   submission, the feature set of the Windows program Astrometrica, what the
-  professional surveys already cover, and 71 numbered requirements.
+  professional surveys already cover, and 77 numbered requirements.
 - [docs/architecture.md](docs/architecture.md): components, data flow,
   technology choices, the decisions made so far, and a build order of 10
   milestones.
@@ -65,7 +72,12 @@ a code, and a new site earns it with a qualifying report (see below).
   TheSky, ASIAir), held as data so it can be extended without a rebuild.
 - An explicit rule per rig for deriving the mid-exposure time, recorded with
   every measurement.
-- Dark, flat and bias calibration from master frames, with a bad-pixel map.
+- Dark, flat and bias calibration, with a bad-pixel map. Master frames are
+  built from your raw calibration frames, so no other program is needed.
+- You choose which calibration frames apply to which imaging sequence.
+  Objectica can suggest matches with reasons, and a rig can carry defaults
+  for unattended runs, but it never applies a master nobody chose. Choices
+  made in PixInsight's WBPP can be imported as suggestions.
 
 ### Astrometry and photometry
 
@@ -266,8 +278,8 @@ the least certain.
 
 ## Building
 
-What exists today needs a C++17 compiler, CMake 3.16 or later, pkg-config and
-CFITSIO (`libcfitsio-dev` on Debian and Ubuntu):
+What exists today needs a C++17 compiler, CMake 3.16 or later, pkg-config,
+CFITSIO and libxml2 (`libcfitsio-dev` and `libxml2-dev` on Debian and Ubuntu):
 
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -281,7 +293,7 @@ Sites, rigs and time rules are yours to supply. Copy
 `~/.config/objectica/observatory.json` and replace its invented values.
 Without that file the `frame` command still reports the header.
 
-Later milestones add WCSLIB, Eigen, libcurl, libxml2 and MariaDB
+Later milestones add WCSLIB, Eigen, libcurl and MariaDB
 Connector/C, plus ASSIST and REBOUND for orbit integration. CUDA will be
 optional at build time. External data files are fetched after installation.
 

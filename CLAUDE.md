@@ -14,8 +14,20 @@ the dialect table in `config/dialects.json`, parses times and angles, and
 extracts Bayer color planes. It also loads the observer's own observatory
 file (sites, rigs, each rig's time rule), matches a frame to its rig, applies
 the time rule, flags suspect timing, and checks the site. `objectica frame
-<file>` shows all of it. Still to come in M1: calibration with masters, and
-frame set grouping.
+<file>` shows all of it.
+
+`obj_calib` applies masters to a light frame: dark subtraction and flat
+division normalized per color. `obj_frame` reads XISF masters and writes
+float FITS. `objectica calibrate` does one frame with masters named on the
+command line.
+
+Calibration frames are chosen by the observer, per sequence (requirement
+R-109); Objectica never applies a master nobody chose. The WBPP log reader in
+`obj_calib` is a test reference and an optional import (`--from-wbpp`), not
+the way masters are normally found: many sequences never go through
+PixInsight. Still to come in M1: frame set grouping (sequences), stored
+calibration selections with rig defaults and suggestions, building masters
+from raw calibration frames, and a bad-pixel map with hot pixel repair.
 
 The observatory file is searched for at `--observatory`, then
 `$OBJECTICA_OBSERVATORY`, then `~/.config/objectica/observatory.json`, then
@@ -38,8 +50,10 @@ CI adds `-DCMAKE_CXX_FLAGS=-Werror`. Keep the build free of warnings.
 ## Layout
 
 ```
-src/core/     what every library needs (build information; later config, logging)
-src/frame/    FITS input, dialect table, time and angle parsing, Bayer planes
+src/core/     what every library needs: build information, parallel_ranges
+src/frame/    FITS and XISF input, FITS output, dialect table, observatory
+              file, time and angle parsing, Bayer planes
+src/calib/    WBPP log reader, calibration arithmetic
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values

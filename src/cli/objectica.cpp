@@ -8,21 +8,26 @@
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "bayer.hpp"
 #include "build_info.hpp"
+#include "calibrate.hpp"
 #include "dialect.hpp"
 #include "fits_file.hpp"
 #include "objectica/version.hpp"
 #include "observatory.hpp"
 #include "utc_time.hpp"
+#include "wbpp_log.hpp"
 
 namespace {
 
@@ -182,7 +187,7 @@ cmd_frame(int argc, char **argv)
     using namespace objectica;
     const Dialect_table table =
         load_dialect_table(find_dialect_table(dialects_option));
-    const Fits_frame frame = read_fits(path, false);
+    const Fits_frame frame = read_frame(path, false);
     const Frame_meta meta = resolve_frame_meta(frame.header, table);
 
     std::printf("%-18s%s\n", "file", path.c_str());
@@ -290,12 +295,243 @@ cmd_frame(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+std::string
+or_none(const std::string &path)
+{
+    return path.empty() ? "none" : path;
+}
+
+// Calibrates one light frame with the masters named on the command line.
+// Choosing masters is the observer's decision; nothing here picks them
+// unasked. --from-wbpp is an aid for testing and for importing past choices:
+// it takes the masters PixInsight's WBPP script used for the same frame.
+int
+cmd_calibrate(int argc, char **argv)
+{
+    std::string dialects_option, observatory_option, output, light_path;
+    std::string dark_option, flat_option, bias_option;
+    std::vector<std::string> wbpp_dirs;
+    bool plan_only = false;
+    bool from_wbpp = false;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "--dialects" && has_value) {
+            dialects_option = argv[++i];
+        } else if (arg == "--observatory" && has_value) {
+            observatory_option = argv[++i];
+        } else if (arg == "--wbpp" && has_value) {
+            wbpp_dirs.push_back(argv[++i]);
+        } else if (arg == "--dark" && has_value) {
+            dark_option = argv[++i];
+        } else if (arg == "--flat" && has_value) {
+            flat_option = argv[++i];
+        } else if (arg == "--bias" && has_value) {
+            bias_option = argv[++i];
+        } else if ((arg == "-o" || arg == "--output") && has_value) {
+            output = argv[++i];
+        } else if (arg == "--plan") {
+            plan_only = true;
+        } else if (arg == "--from-wbpp") {
+            from_wbpp = true;
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica calibrate: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else if (light_path.empty()) {
+            light_path = arg;
+        } else {
+            std::cerr << "objectica calibrate: takes one light frame\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (light_path.empty() || (!plan_only && output.empty())) {
+        std::cerr
+            << "Usage: objectica calibrate [--plan | -o <out.fits>]\n"
+               "           [--dark <f>] [--flat <f>] [--bias <f>]\n"
+               "           [--from-wbpp [--wbpp <dir>]...]\n"
+               "           [--observatory <file>] [--dialects <table>] "
+               "<light>\n"
+               "  --dark, --flat, --bias   the master frames to apply; you "
+               "choose them\n"
+               "  --from-wbpp   instead, take the masters PixInsight's WBPP "
+               "script used\n"
+               "                for this frame, read from its logs\n"
+               "  --wbpp        a folder of WBPP work to read logs from; "
+               "adds to the\n"
+               "                folders named in the observatory file\n"
+               "  --plan        show which masters would be used; write "
+               "nothing\n";
+        return EXIT_FAILURE;
+    }
+
+    using namespace objectica;
+    const bool named =
+        !dark_option.empty() || !flat_option.empty() || !bias_option.empty();
+    if (named && from_wbpp) {
+        std::cerr << "objectica calibrate: give masters or --from-wbpp, "
+                     "not both\n";
+        return EXIT_FAILURE;
+    }
+    if (!named && !from_wbpp) {
+        // Writing an uncalibrated frame under a calibrated name would be
+        // worse than stopping.
+        std::cerr << "objectica calibrate: no masters chosen; give --dark "
+                     "and --flat (or --bias),\n  or --from-wbpp to reuse "
+                     "the ones PixInsight's WBPP used\n";
+        return EXIT_FAILURE;
+    }
+
+    std::string dark_path = dark_option;
+    std::string flat_path = flat_option;
+    std::string bias_path = bias_option;
+    std::string reason = "named on the command line";
+    if (from_wbpp) {
+        const std::string obs_path = find_observatory(observatory_option);
+        if (!obs_path.empty()) {
+            for (const std::string &dir :
+                load_observatory(obs_path).wbpp_log_dirs) {
+                wbpp_dirs.push_back(dir);
+            }
+        }
+        if (wbpp_dirs.empty()) {
+            std::cerr << "objectica calibrate: --from-wbpp needs a folder: "
+                         "give --wbpp <dir>,\n  or list wbpp_log_dirs in "
+                         "the observatory file\n";
+            return EXIT_FAILURE;
+        }
+        Wbpp_index index;
+        std::vector<std::string> unreadable;
+        int logs = 0;
+        for (const std::string &dir : wbpp_dirs) {
+            logs += index.add_directory(dir, unreadable);
+        }
+        for (const std::string &p : unreadable) {
+            std::fprintf(stderr, "warning: cannot read log %s\n", p.c_str());
+        }
+        std::printf("%-18s%d, naming %zu light frames\n", "wbpp logs read",
+            logs, index.light_count());
+        const auto choice = index.find(light_path);
+        if (!choice) {
+            // No silent fallback to an uncalibrated frame.
+            std::cerr << "objectica calibrate: no WBPP log names "
+                      << light_path << ";\n  choose masters with --dark "
+                         "and --flat\n";
+            return EXIT_FAILURE;
+        }
+        dark_path = choice->master_dark;
+        flat_path = choice->master_flat;
+        bias_path = choice->master_bias;
+        reason = "WBPP run of " + choice->run_time;
+        std::printf("%-18s%s\n", "from log", choice->log_path.c_str());
+        std::printf("%-18s%d%s\n", "runs naming it", choice->runs,
+            choice->earlier_runs_differ ?
+            "; an earlier run used different masters, the latest is used" :
+            "");
+    }
+    std::printf("%-18s%s\n", "chosen by", reason.c_str());
+    std::printf("%-18s%s\n", "master dark", or_none(dark_path).c_str());
+    std::printf("%-18s%s\n", "master flat", or_none(flat_path).c_str());
+    std::printf("%-18s%s\n", "master bias", or_none(bias_path).c_str());
+    if (plan_only) {
+        return EXIT_SUCCESS;
+    }
+
+    const Dialect_table table =
+        load_dialect_table(find_dialect_table(dialects_option));
+    const Fits_frame light = read_frame(light_path, true);
+    const Frame_meta meta = resolve_frame_meta(light.header, table);
+    if (meta.frame_type != Frame_type::Light) {
+        std::fprintf(stderr, "warning: %s is a %s frame, not a light\n",
+            light_path.c_str(), frame_type_name(meta.frame_type));
+    }
+    if (light.adu_scale != 1.0) {
+        throw std::runtime_error(light_path +
+            ": the light is not in camera units");
+    }
+
+    Fits_frame dark_frame, flat_frame, bias_frame;
+    Master dark, flat, bias;
+    if (!dark_path.empty()) {
+        dark_frame = read_frame(dark_path, true);
+        dark.image = &dark_frame.image;
+        dark.adu_scale = dark_frame.adu_scale;
+        // A dark of another exposure length subtracts the wrong dark
+        // current. Stop: there is no dark scaling here.
+        const auto dark_exp = dark_frame.header.number("EXPTIME");
+        if (dark_exp && meta.exposure_s &&
+            std::fabs(*dark_exp - *meta.exposure_s) > 0.5) {
+            char msg[160];
+            std::snprintf(msg, sizeof msg, "the master dark is %.2f s but "
+                "the light is %.2f s", *dark_exp, *meta.exposure_s);
+            throw std::runtime_error(msg);
+        }
+    } else if (!bias_path.empty()) {
+        bias_frame = read_frame(bias_path, true);
+        bias.image = &bias_frame.image;
+        bias.adu_scale = bias_frame.adu_scale;
+    }
+    if (!flat_path.empty()) {
+        flat_frame = read_frame(flat_path, true);
+        flat.image = &flat_frame.image;
+        flat.adu_scale = flat_frame.adu_scale;
+    }
+
+    Calibration_options options;
+    bool by_color = false;
+    if (meta.bayer_pattern) {
+        const auto layout = make_cfa_layout(*meta.bayer_pattern,
+            meta.bayer_x_offset, meta.bayer_y_offset, meta.bottom_up,
+            light.image.height);
+        if (!layout) {
+            throw std::runtime_error(light_path + ": color mosaic pattern '" +
+                *meta.bayer_pattern + "' is not usable");
+        }
+        options.flat_group = cfa_groups(layout->cell);
+        by_color = true;
+    }
+    const Calibration_result result =
+        calibrate(light.image, bias, dark, flat, options);
+
+    std::vector<Card> extra;
+    Card type;
+    type.key = "OBJCALIB";
+    type.value = "T";
+    type.comment = "calibrated by objectica " OBJECTICA_VERSION;
+    extra.push_back(type);
+    std::vector<std::string> history;
+    history.push_back("objectica calibrate " OBJECTICA_VERSION ": " + reason);
+    history.push_back("master dark: " + or_none(dark_path));
+    history.push_back("master flat: " + or_none(flat_path));
+    history.push_back("master bias: " + or_none(dark_path.empty() ?
+        bias_path : std::string()));
+    history.push_back(by_color ?
+        "flat normalized per color of the mosaic" :
+        "flat normalized as a whole");
+    write_fits_float(output, result.image, light.header, extra, history);
+
+    const double pixels =
+        static_cast<double>(light.image.width) * light.image.height;
+    std::printf("%-18s%s\n", "written", output.c_str());
+    if (flat.image != nullptr) {
+        std::printf("%-18s%.5f %.5f %.5f %.5f (%s)\n", "flat means",
+            result.flat_means[0], result.flat_means[1], result.flat_means[2],
+            result.flat_means[3], by_color ? "per color" : "whole frame");
+    }
+    std::printf("%-18s%ld (%.4f%%)\n", "below zero", result.negative_pixels,
+        100.0 * static_cast<double>(result.negative_pixels) / pixels);
+    std::printf("%-18s%ld\n", "flat too low", result.flat_floor_pixels);
+    return EXIT_SUCCESS;
+}
+
 // One row per subcommand. Pipeline stages are added here as they are built.
 const Command k_commands[] = {
     {"info", "show version, compiler, and what this build can use",
         cmd_info},
     {"frame", "show what one frame's header says, and where each fact came "
         "from", cmd_frame},
+    {"calibrate", "subtract a master dark and divide by a master flat that "
+        "you choose", cmd_calibrate},
 };
 
 void
@@ -307,7 +543,7 @@ print_help(std::ostream &out)
         << "Commands:\n";
     for (const Command &c : k_commands) {
         std::string name = c.name;
-        name.resize(8, ' ');
+        name.resize(std::max<std::size_t>(name.size() + 1, 12), ' ');
         out << "  " << name << c.summary << '\n';
     }
 }

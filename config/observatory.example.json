@@ -1,5 +1,7 @@
 {
   "_about": "Example observatory file for Objectica. Author: David Gilinsky. License: GPL-3.0-or-later. Created 2026-12-10, version 0.1.0. Copy it to ~/.config/objectica/observatory.json or /etc/objectica/observatory.json and replace every value with your own; the place and equipment below are invented. Longitude is east positive, so sites in the Americas are negative. Elevation is meters above mean sea level, not the height above the ellipsoid that some GPS receivers report.",
+  "wbpp_log_dirs_about": "Optional, for people who also process in PixInsight. Folders of WBPP work whose logs say which master dark and flat that script used for each light frame. Objectica reads them only when asked to reuse those choices (calibrate --from-wbpp). Leave empty otherwise; you choose calibration frames yourself.",
+  "wbpp_log_dirs": [],
   "sites": [
     {
       "name": "Example Ridge",

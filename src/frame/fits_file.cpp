@@ -1,7 +1,8 @@
 // ---------------------------------------------------------------------------
 // Author:        David Gilinsky
 // File:          src/frame/fits_file.cpp
-// Purpose:       Implementation of Header and read_fits over CFITSIO.
+// Purpose:       Implementation of Header, read_fits and write_fits_float
+//                over CFITSIO, and the reader dispatch by file name.
 // Created:       2026-12-10
 // Last Modified: 2026-12-10
 // Version:       0.1.0
@@ -9,10 +10,13 @@
 // ---------------------------------------------------------------------------
 #include "fits_file.hpp"
 
+#include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
 
 #include <fitsio.h>
+
+#include "xisf_file.hpp"
 
 namespace objectica {
 
@@ -175,11 +179,14 @@ read_fits(const std::string &path, bool with_pixels)
         char key[FLEN_KEYWORD];
         char value[FLEN_VALUE];
         char comment[FLEN_COMMENT];
-        if (fits_read_keyn(f, i, key, value, comment, &status)) {
+        char record[FLEN_CARD];
+        if (fits_read_keyn(f, i, key, value, comment, &status) ||
+            fits_read_record(f, i, record, &status)) {
             fail(path, status);
         }
         Card card;
         card.key = key;
+        card.raw = record;
         card.comment = trim(comment);
         const std::string raw = trim(value);
         if (!raw.empty() && raw[0] == '\'') {
@@ -205,6 +212,108 @@ read_fits(const std::string &path, bool with_pixels)
         }
     }
     return frame;
+}
+
+Fits_frame
+read_frame(const std::string &path, bool with_pixels)
+{
+    const std::string ext = ".xisf";
+    if (path.size() >= ext.size() &&
+        path.compare(path.size() - ext.size(), ext.size(), ext) == 0) {
+        return read_xisf(path, with_pixels);
+    }
+    return read_fits(path, with_pixels);
+}
+
+namespace {
+
+// Cards that describe how the pixels are stored. The writer makes its own.
+bool
+is_structural(const std::string &key)
+{
+    static const char *k_keys[] = {"SIMPLE", "BITPIX", "NAXIS", "NAXIS1",
+        "NAXIS2", "NAXIS3", "EXTEND", "BZERO", "BSCALE", "PCOUNT", "GCOUNT",
+        "XTENSION", "END"};
+    for (const char *k : k_keys) {
+        if (key == k) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void
+write_card(fitsfile *f, const Card &card, int *status)
+{
+    if (!card.raw.empty()) {
+        fits_write_record(f, card.raw.c_str(), status);
+        return;
+    }
+    const char *comment = card.comment.empty() ? nullptr :
+        card.comment.c_str();
+    if (card.key == "HISTORY") {
+        fits_write_history(f, card.comment.c_str(), status);
+    } else if (card.key == "COMMENT" || card.key.empty()) {
+        fits_write_comment(f, card.comment.c_str(), status);
+    } else if (card.is_string) {
+        fits_update_key_str(f, card.key.c_str(), card.value.c_str(), comment,
+            status);
+    } else {
+        char *end = nullptr;
+        double v = std::strtod(card.value.c_str(), &end);
+        if (!card.value.empty() &&
+            end == card.value.c_str() + card.value.size()) {
+            fits_update_key(f, TDOUBLE, card.key.c_str(), &v, comment,
+                status);
+        } else {
+            int flag = card.value == "T";
+            fits_update_key(f, TLOGICAL, card.key.c_str(), &flag, comment,
+                status);
+        }
+    }
+}
+
+}  // namespace
+
+void
+write_fits_float(const std::string &path, const Image &image,
+    const Header &copy_from, const std::vector<Card> &extra,
+    const std::vector<std::string> &history)
+{
+    std::remove(path.c_str());
+    int status = 0;
+    File_guard guard;
+    if (fits_create_diskfile(&guard.file, path.c_str(), &status)) {
+        fail(path, status);
+    }
+    fitsfile *f = guard.file;
+    long naxes[2] = {image.width, image.height};
+    fits_create_img(f, FLOAT_IMG, 2, naxes, &status);
+    for (const Card &card : copy_from.cards()) {
+        if (!is_structural(card.key)) {
+            write_card(f, card, &status);
+        }
+    }
+    for (Card card : extra) {
+        card.raw.clear();
+        write_card(f, card, &status);
+    }
+    for (const std::string &line : history) {
+        fits_write_history(f, line.c_str(), &status);
+    }
+    long first[2] = {1, 1};
+    // CFITSIO takes a non-const buffer but does not change it.
+    fits_write_pix(f, TFLOAT, first,
+        static_cast<long long>(image.width) * image.height,
+        const_cast<float *>(image.pixels.data()), &status);
+    if (status != 0) {
+        fail(path, status);
+    }
+    fitsfile *closing = guard.file;
+    guard.file = nullptr;
+    if (fits_close_file(closing, &status)) {
+        fail(path, status);
+    }
 }
 
 }  // namespace objectica

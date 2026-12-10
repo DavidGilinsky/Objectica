@@ -356,6 +356,58 @@ hours each on the 185 mm telescope; the deepest has 692 frames and 42.7 hours
 over 9 nights. Each field is 1.6 by 1.1 degrees (**derived:** 9576 x 6388
 pixels at 0.60 arcseconds).
 
+### 4.2 Calibration records and masters
+
+Choosing calibration frames is the observer's decision, made per imaging
+sequence (section 6.1). Many sequences will be taken only for object detection
+and never pass through any other program. Where the observer has also
+processed frames in PixInsight, though, that processing leaves a record of
+which master frames were used for which light frames. Objectica uses that
+record for 2 things only: as a reference to test its own calibration against,
+and as something a person may choose to import. Measured on 2026-12-10:
+
+- 20 logs from PixInsight's WBPP script name the master dark, flat and bias
+  used for 2041 of the 6223 light frames in the archive (32.8%; **derived:**
+  2041 / 6223). The other 4182 have no such record and need another way to
+  find their masters.
+- 842 of those 2041 frames appear in more than 1 run, and for 285 the runs
+  used different masters.
+- The 19 master frames the logs point to all still exist. All 51 master
+  darks, flats and biases found under the work folder are XISF files (the
+  PixInsight format) holding one uncompressed 32-bit float image with values
+  from 0 to 1.
+- A hot-pixel comparison showed the masters share the row order of the raw
+  frames as stored, and a master dark's median of 0.00767 corresponds to 503
+  camera units when multiplied by 65535, the bias level expected at this
+  camera's offset setting.
+
+Objectica's calibration of 1 frame was compared with PixInsight's calibrated
+copy of the same frame, over all 61 million pixels:
+
+| Measure | Result |
+|---|---|
+| Ratio PixInsight / Objectica at sky level, by mosaic position | 1.00156, 1.00143, 1.00143, 1.00139 |
+| Scatter of the difference after removing 1 common factor of 1.00145 | 0.08 camera units, against a sky level of about 3400 |
+| Pixels within 0.5 camera units | 99.28% |
+| Pixels differing by more than 10 camera units | 0.62% |
+
+What explains the differences, and what does not:
+
+- The equal ratios for the 2 green positions appeared only once Objectica
+  normalized the flat per color, with both greens sharing 1 mean, as
+  PixInsight evidently does. Normalizing each of the 4 positions separately
+  left the greens 0.09% apart.
+- The common factor of 0.145% means PixInsight's flat scaling is not the
+  plain mean of each color. Its rule was not identified. **Open.** A uniform
+  factor is absorbed by the per-frame brightness scale and moves no star.
+- Of the pixels differing by more than 10 units, 28% are hot pixels in the
+  master dark, which PixInsight repaired and Objectica does not yet. 94% of
+  all hot pixels differ. The remaining 275 thousand pixels are brighter in
+  PixInsight's copy by a median of about 180 units and are not explained.
+  **Open.**
+
+This is 1 frame on 1 rig.
+
 ## 5. What the professional surveys already cover
 
 Planning where to search needs a picture of who has already looked, and how
@@ -454,6 +506,25 @@ beyond both.
   with a bad-pixel map.
 - R-107 (should): group frames into sets by field, rig and night without being
   told.
+- R-109 (must): the observer selects which calibration frames apply to which
+  imaging sequence, in the web interface and on the command line. The
+  selection is stored with the sequence and recorded with every measurement
+  made from it.
+- R-110 (should): read PixInsight's XISF master frames directly.
+- R-111 (must): build master dark, flat and bias frames from raw calibration
+  frames, so that calibration needs no other program.
+- R-112 (should): suggest calibration frames for a sequence by matching
+  camera, image size, binning, gain, offset, exposure, sensor temperature,
+  filter and date, giving each suggestion a stated reason. A suggestion is
+  applied only when the observer accepts it or has set it as a rig's default.
+- R-113 (should): let the observer set default calibration frames per rig, so
+  an unattended run (R-602) has a selection without anyone present. What
+  happens to a sequence with neither a selection nor a default is a setting
+  per rig: hold it for a person, or process it uncalibrated and say so on
+  every result.
+- R-114 (may): import calibration choices from PixInsight WBPP logs as
+  suggestions, taking the latest run when runs disagree and saying that they
+  did.
 
 ### 6.2 Astrometry and photometry
 
