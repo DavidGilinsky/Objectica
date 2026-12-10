@@ -302,7 +302,7 @@ written by N.I.N.A. and 1 by TheSky:
 | Exposure | 120 to 300 seconds | A main-belt asteroid moves several pixels during one exposure and will be slightly trailed |
 | Coordinates in header | None. The N.I.N.A. frames carry approximate `RA` and `DEC`; the TheSky frame carries neither | Objectica must plate solve, sometimes with no hint |
 | Time | `DATE-OBS` in all 3; `DATE-AVG` only from N.I.N.A. | In one frame `DATE-AVG` is 0.67 s later than `DATE-OBS` plus half of `EXPTIME` (**derived** from those 3 header values). Which one is the true midpoint is **open** |
-| Site longitude | N.I.N.A. writes `-110.986`; TheSky writes `+110 59 09.60` | The sign convention differs by capture program |
+| Site longitude | N.I.N.A. writes a negative decimal value for this western site; TheSky writes the same longitude as a positive value in degrees, minutes and seconds | The sign convention differs by capture program |
 
 A sample of 3 frames from 1 camera does not describe the whole archive. The
 archive also holds frames from at least 3 other rig names.
