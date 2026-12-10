@@ -26,7 +26,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake
+          sudo apt-get install -y build-essential cmake pkg-config libcfitsio-dev
 
       # -Werror here and not in CMakeLists.txt: a new compiler's new warning
       # should fail CI, not break a user's build from source.

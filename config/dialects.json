@@ -1,0 +1,67 @@
+{
+  "_about": "Which FITS keywords each capture program uses for the facts Objectica needs. Author: David Gilinsky. License: GPL-3.0-or-later. Created 2026-12-10, version 0.1.0. Edit freely: this is data, read at run time. For each field the keywords are tried in order and the first one present wins; the others are still read and a disagreement is reported. A dialect applies when a header keyword's value starts with the given prefix, and its entries replace the defaults field by field.",
+  "default_fields": {
+    "frame_type": ["IMAGETYP", "FRAME"],
+    "exposure_s": ["EXPTIME", "EXPOSURE"],
+    "date_obs": ["DATE-OBS"],
+    "date_avg": ["DATE-AVG"],
+    "instrument": ["INSTRUME"],
+    "telescope": ["TELESCOP"],
+    "object": ["OBJECT"],
+    "filter": ["FILTER"],
+    "gain": ["GAIN", "GAINRAW"],
+    "offset": ["OFFSET"],
+    "ccd_temp_c": ["CCD-TEMP"],
+    "focal_length_mm": ["FOCALLEN"],
+    "pixel_size_um": ["XPIXSZ"],
+    "binning": ["XBINNING"],
+    "ra": ["RA", "OBJCTRA"],
+    "dec": ["DEC", "OBJCTDEC"],
+    "site_lat": ["SITELAT", "OBSGEO-B", "LAT-OBS"],
+    "site_long": ["SITELONG", "OBSGEO-L", "LONG-OBS"],
+    "site_elev_m": ["SITEELEV", "OBSGEO-H", "ALT-OBS"],
+    "bayer_pattern": ["BAYERPAT", "COLORTYP"],
+    "bayer_x_offset": ["XBAYROFF"],
+    "bayer_y_offset": ["YBAYROFF"],
+    "row_order": ["ROWORDER"],
+    "pier_side": ["PIERSIDE"]
+  },
+  "default_frame_types": {
+    "light": "light",
+    "light frame": "light",
+    "dark": "dark",
+    "dark frame": "dark",
+    "flat": "flat",
+    "flat field": "flat",
+    "flat frame": "flat",
+    "bias": "bias",
+    "bias frame": "bias",
+    "darkflat": "flat_dark",
+    "flatdark": "flat_dark",
+    "master dark": "master_dark",
+    "master flat": "master_flat",
+    "master bias": "master_bias"
+  },
+  "dialects": [
+    {
+      "name": "nina",
+      "match": [{"keyword": "SWCREATE", "prefix": "N.I.N.A."}]
+    },
+    {
+      "name": "thesky",
+      "match": [{"keyword": "SWCREATE", "prefix": "TheSky"}],
+      "fields": {
+        "site_long": ["OBSGEO-L", {"keyword": "SITELONG", "west_positive": true}],
+        "site_lat": ["OBSGEO-B", "SITELAT"]
+      }
+    },
+    {
+      "name": "asiair",
+      "match": [{"keyword": "CREATOR", "prefix": "ZWO"}]
+    },
+    {
+      "name": "pixinsight",
+      "match": [{"keyword": "PROGRAM", "prefix": "PixInsight"}]
+    }
+  ]
+}

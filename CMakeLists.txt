@@ -71,11 +71,36 @@ target_compile_definitions(obj_core PRIVATE
     OBJ_BUILD_TYPE="$<CONFIG>")
 target_link_libraries(obj_core PUBLIC obj_warnings Threads::Threads)
 
+# ---- Frame library ----
+# Reading frames and making sense of their headers: FITS input, the dialect
+# table, time and angle parsing, and color plane extraction.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(CFITSIO REQUIRED IMPORTED_TARGET cfitsio)
+message(STATUS "CFITSIO: ${CFITSIO_VERSION}")
+
+add_library(obj_frame STATIC
+    src/frame/angle.cpp
+    src/frame/bayer.cpp
+    src/frame/dialect.cpp
+    src/frame/fits_file.cpp
+    src/frame/utc_time.cpp)
+target_include_directories(obj_frame PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/frame)
+target_link_libraries(obj_frame
+    PUBLIC obj_warnings
+    PRIVATE obj_json PkgConfig::CFITSIO)
+
 # ---- Command-line program ----
 add_executable(objectica src/cli/objectica.cpp)
-target_link_libraries(objectica PRIVATE obj_core)
+target_link_libraries(objectica PRIVATE obj_core obj_frame)
+# Where the program looks for its data files: the installed copy first, then
+# the source tree, so a build run in place works without installing.
+target_compile_definitions(objectica PRIVATE
+    OBJ_INSTALL_DATA_DIR="${CMAKE_INSTALL_PREFIX}/share/objectica"
+    OBJ_SOURCE_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
 
 install(TARGETS objectica RUNTIME DESTINATION bin)
+install(FILES config/dialects.json DESTINATION share/objectica)
 
 # ---- Tests ----
 if(OBJ_BUILD_TESTS)
@@ -95,6 +120,19 @@ if(OBJ_BUILD_TESTS)
         obj_warnings obj_httplib obj_json Threads::Threads)
     add_test(NAME third_party_test COMMAND third_party_test)
 
+    foreach(name utc_time angle bayer fits_file dialect)
+        add_executable(${name}_test tests/${name}_test.cpp)
+        target_include_directories(${name}_test PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+        target_link_libraries(${name}_test PRIVATE
+            obj_frame PkgConfig::CFITSIO)
+        add_test(NAME ${name}_test COMMAND ${name}_test)
+    endforeach()
+    # The shipped dialect table must load, and the frame command must work on
+    # a file made for the purpose.
+    set_tests_properties(dialect_test PROPERTIES ENVIRONMENT
+        "OBJ_TEST_DIALECTS=${CMAKE_CURRENT_SOURCE_DIR}/config/dialects.json")
+
     # The program itself, run as a user would run it.
     add_test(NAME cli_version COMMAND objectica --version)
     set_tests_properties(cli_version PROPERTIES
@@ -109,4 +147,7 @@ if(OBJ_BUILD_TESTS)
     set_tests_properties(cli_no_command PROPERTIES WILL_FAIL TRUE)
     add_test(NAME cli_unknown_command COMMAND objectica no-such-command)
     set_tests_properties(cli_unknown_command PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME cli_frame_missing_file
+        COMMAND objectica frame /no/such/file.fits)
+    set_tests_properties(cli_frame_missing_file PROPERTIES WILL_FAIL TRUE)
 endif()

@@ -8,9 +8,12 @@ of David Gilinsky, GPL-3.0-or-later. Read [README.md](README.md) first, then
 
 ## State
 
-Milestone 0 (scaffold) is built: the CMake skeleton, `obj_core`, the
-`objectica` program with `--version`, `--help` and `info`, the test harness,
-and CI. No astronomy code exists yet. The build order is in the architecture,
+Milestone 0 (scaffold) is done. Milestone 1 (frames and calibration) is in
+progress: `obj_frame` reads FITS through CFITSIO, resolves headers through
+the dialect table in `config/dialects.json`, parses times and angles, and
+extracts Bayer color planes; `objectica frame <file>` shows the result. Still
+to come in M1: per-rig time rules and site checks from configuration,
+calibration with masters, and frame set grouping. The build order is in the architecture,
 section 12; the decisions already made are in section 13 and are not to be
 reopened without David saying so.
 
@@ -28,7 +31,9 @@ CI adds `-DCMAKE_CXX_FLAGS=-Werror`. Keep the build free of warnings.
 
 ```
 src/core/     what every library needs (build information; later config, logging)
+src/frame/    FITS input, dialect table, time and angle parsing, Bayer planes
 src/cli/      the objectica program; one row in k_commands per subcommand
+config/       data files read at run time (the dialect table)
 src/<name>/   one directory per library in the architecture's component table
 include/      public headers and the generated version header template
 tests/        one <name>_test.cpp per unit; test_util.hpp is the framework
@@ -57,8 +62,10 @@ David's global `~/.claude/CLAUDE.md` applies in full. What is specific here:
 - **Indentation** is 4 spaces, no tabs, with 80 columns as the target.
 - **File header** on every source file: Author, File, Purpose, Created, Last
   Modified, Version, License.
-- **Tests** use `tests/test_util.hpp` and nothing else. A test that needs real
-  frames skips itself when they are absent, so CI stays self-contained.
+- **Tests** use `tests/test_util.hpp` and nothing else. FITS files for tests
+  are written by `tests/fits_fixture.hpp` with invented values; a test that
+  needs real frames skips itself when they are absent, so CI stays
+  self-contained. Never put the real site's coordinates in a test.
 - **Nothing personal in the repository**: no site coordinates, observatory
   code, contact address or credential in source, tests or defaults
   (requirement R-813).
