@@ -11,9 +11,17 @@ of David Gilinsky, GPL-3.0-or-later. Read [README.md](README.md) first, then
 Milestone 0 (scaffold) is done. Milestone 1 (frames and calibration) is in
 progress: `obj_frame` reads FITS through CFITSIO, resolves headers through
 the dialect table in `config/dialects.json`, parses times and angles, and
-extracts Bayer color planes; `objectica frame <file>` shows the result. Still
-to come in M1: per-rig time rules and site checks from configuration,
-calibration with masters, and frame set grouping. The build order is in the architecture,
+extracts Bayer color planes. It also loads the observer's own observatory
+file (sites, rigs, each rig's time rule), matches a frame to its rig, applies
+the time rule, flags suspect timing, and checks the site. `objectica frame
+<file>` shows all of it. Still to come in M1: calibration with masters, and
+frame set grouping.
+
+The observatory file is searched for at `--observatory`, then
+`$OBJECTICA_OBSERVATORY`, then `~/.config/objectica/observatory.json`, then
+`/etc/objectica/observatory.json`. David's own copy is at the third of those,
+outside the repository; `config/observatory.example.json` is the invented
+example that ships. The build order is in the architecture,
 section 12; the decisions already made are in section 13 and are not to be
 reopened without David saying so.
 
@@ -33,7 +41,8 @@ CI adds `-DCMAKE_CXX_FLAGS=-Werror`. Keep the build free of warnings.
 src/core/     what every library needs (build information; later config, logging)
 src/frame/    FITS input, dialect table, time and angle parsing, Bayer planes
 src/cli/      the objectica program; one row in k_commands per subcommand
-config/       data files read at run time (the dialect table)
+config/       data files read at run time: the dialect table, and an example
+              observatory file with invented values
 src/<name>/   one directory per library in the architecture's component table
 include/      public headers and the generated version header template
 tests/        one <name>_test.cpp per unit; test_util.hpp is the framework

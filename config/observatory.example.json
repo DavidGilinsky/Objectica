@@ -1,0 +1,46 @@
+{
+  "_about": "Example observatory file for Objectica. Author: David Gilinsky. License: GPL-3.0-or-later. Created 2026-12-10, version 0.1.0. Copy it to ~/.config/objectica/observatory.json or /etc/objectica/observatory.json and replace every value with your own; the place and equipment below are invented. Longitude is east positive, so sites in the Americas are negative. Elevation is meters above mean sea level, not the height above the ellipsoid that some GPS receivers report.",
+  "sites": [
+    {
+      "name": "Example Ridge",
+      "latitude_deg": 31.5,
+      "longitude_deg": -111.25,
+      "elevation_m": 700.0,
+      "match_tolerance_deg": 0.05
+    }
+  ],
+  "rigs": [
+    {
+      "name": "Refractor-A",
+      "site": "Example Ridge",
+      "match": {
+        "width": 9576,
+        "height": 6388,
+        "focal_min_mm": 1250,
+        "focal_max_mm": 1340
+      },
+      "time": {
+        "_about": "source is start_plus_half (DATE-OBS plus half the exposure) or program_midpoint (DATE-AVG). delay_s is added to the result. clock is unknown, network, gps or gps_pps. usual_midpoint_gap_s is this rig's normal value of DATE-AVG minus (DATE-OBS plus half the exposure); a frame further from it than the tolerance is marked suspect.",
+        "source": "start_plus_half",
+        "delay_s": 0.0,
+        "clock": "network",
+        "random_uncertainty_s": 0.1,
+        "systematic_uncertainty_s": 0.5,
+        "usual_midpoint_gap_s": 0.55,
+        "midpoint_gap_tolerance_s": 0.2
+      }
+    },
+    {
+      "name": "Travel-Scope",
+      "match": {
+        "instrument_any": ["Example Camera 2600"],
+        "focal_min_mm": 400,
+        "focal_max_mm": 560
+      },
+      "time": {
+        "source": "start_plus_half",
+        "clock": "unknown"
+      }
+    }
+  ]
+}

@@ -1,0 +1,267 @@
+// ---------------------------------------------------------------------------
+// Author:        David Gilinsky
+// File:          tests/observatory_test.cpp
+// Purpose:       Tests for the observatory file: parsing and its errors, rig
+//                matching, the 2 time rules with delay, the suspect-timing
+//                checks, and site resolution. All places are invented.
+// Created:       2026-12-10
+// Last Modified: 2026-12-10
+// Version:       0.1.0
+// License:       GPL-3.0-or-later
+// ---------------------------------------------------------------------------
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
+
+#include "observatory.hpp"
+#include "test_util.hpp"
+
+namespace {
+
+using namespace objectica;
+
+const char *k_obs = R"({
+  "sites": [
+    {"name": "Ridge", "latitude_deg": 31.5, "longitude_deg": -111.25,
+     "elevation_m": 700.0},
+    {"name": "Desert", "latitude_deg": 33.0, "longitude_deg": -113.0,
+     "elevation_m": 300.0, "match_tolerance_deg": 0.01}
+  ],
+  "rigs": [
+    {"name": "Big", "site": "Ridge",
+     "match": {"width": 9576, "height": 6388,
+               "focal_min_mm": 1250, "focal_max_mm": 1340},
+     "time": {"source": "start_plus_half", "delay_s": 0.25,
+              "clock": "gps_pps", "usual_midpoint_gap_s": 0.55,
+              "midpoint_gap_tolerance_s": 0.2}},
+    {"name": "Mid", "site": "Ridge",
+     "match": {"instrument_any": ["ASI4400", "ASI2600"]},
+     "time": {"source": "program_midpoint"}},
+    {"name": "Empty"},
+    {"name": "Travel", "match": {"telescope_any": ["Travel"]}}
+  ]
+})";
+
+Frame_meta
+big_frame()
+{
+    Frame_meta m;
+    m.instrument = "ZWO ASI6200MC Pro";
+    m.focal_length_mm = 1295.0;
+    m.exposure_s = 300.0;
+    m.date_obs = parse_utc("2026-01-10T03:00:00.000000");
+    m.date_avg = parse_utc("2026-01-10T03:02:30.550000");
+    m.site_lat_deg = 31.5001;
+    m.site_long_deg = -111.2502;
+    m.site_elev_m = 702.0;
+    return m;
+}
+
+bool
+throws(const std::string &json, const std::string &expect_in_message)
+{
+    try {
+        parse_observatory(json);
+    } catch (const std::runtime_error &e) {
+        return std::string(e.what()).find(expect_in_message) !=
+            std::string::npos;
+    }
+    return false;
+}
+
+bool
+mentions(const std::vector<std::string> &lines, const std::string &part)
+{
+    for (const std::string &l : lines) {
+        if (l.find(part) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+int
+main()
+{
+    const Observatory obs = parse_observatory(k_obs);
+    test::check_eq(obs.sites.size(), std::size_t(2), "2 sites");
+    test::check_eq(obs.rigs.size(), std::size_t(4), "4 rigs");
+    test::check(obs.rigs[0].time.clock == Clock_kind::GpsPps, "clock kind");
+    test::check_eq(std::string(clock_kind_name(Clock_kind::GpsPps)),
+        std::string("gps_pps"), "clock name");
+    test::check(obs.rigs[1].time.source == Time_source::ProgramMidpoint,
+        "time source");
+    test::check(!obs.rigs[1].time.usual_midpoint_gap_s.has_value(),
+        "an unset usual gap stays unset");
+
+    // ---- errors say what is wrong ----
+    test::check(throws("nonsense", "observatory"), "not JSON");
+    test::check(throws(R"({"sites": [{"name": "A"}]})", "observatory"),
+        "site without coordinates");
+    test::check(throws(R"({"sites": [{"name": "A", "latitude_deg": 95,
+        "longitude_deg": 0, "elevation_m": 0}]})", "latitude"),
+        "latitude out of range");
+    test::check(throws(R"({"sites": [
+        {"name": "A", "latitude_deg": 1, "longitude_deg": 1, "elevation_m": 1},
+        {"name": "A", "latitude_deg": 2, "longitude_deg": 2, "elevation_m": 2}
+        ]})", "twice"), "duplicate site");
+    test::check(throws(R"({"rigs": [{"name": "R", "site": "Nowhere"}]})",
+        "Nowhere"), "rig naming an undefined site");
+    test::check(throws(R"({"rigs": [{"name": "R",
+        "time": {"source": "guess"}}]})", "guess"), "bad time source");
+    test::check(throws(R"({"rigs": [{"name": "R",
+        "time": {"clock": "sundial"}}]})", "sundial"), "bad clock");
+    test::check(throws(R"({"rigs": [{"name": "R",
+        "time": {"midpoint_gap_tolerance_s": -1}}]})", "negative"),
+        "negative tolerance");
+    test::check(parse_observatory("{}").rigs.empty(),
+        "an empty file is valid and has no rigs");
+
+    // ---- rig matching ----
+    Frame_meta big = big_frame();
+    const Rig *rig = match_rig(obs, big, 9576, 6388);
+    test::check(rig != nullptr && rig->name == "Big", "matches by size and "
+        "focal length");
+    test::check(match_rig(obs, big, 9576, 6000) == nullptr,
+        "wrong height does not match");
+    big.focal_length_mm = 900.0;
+    test::check(match_rig(obs, big, 9576, 6388) == nullptr,
+        "focal length out of range does not match");
+    big.focal_length_mm.reset();
+    test::check(match_rig(obs, big, 9576, 6388) == nullptr,
+        "a missing focal length fails a focal length condition");
+
+    Frame_meta mid;
+    mid.instrument = "ZWO ASI4400MC Pro";
+    const Rig *mid_rig = match_rig(obs, mid, 8192, 5460);
+    test::check(mid_rig != nullptr && mid_rig->name == "Mid",
+        "matches by instrument substring");
+    Frame_meta nothing;
+    test::check(match_rig(obs, nothing, 100, 100) == nullptr,
+        "a rig with no conditions claims nothing");
+
+    // ---- timing: start plus half, with delay ----
+    big = big_frame();
+    rig = match_rig(obs, big, 9576, 6388);
+    Frame_timing t = resolve_timing(big, rig);
+    test::check(t.mid_exposure.has_value(), "time resolved");
+    test::check_eq(format_utc(*t.mid_exposure, 6),
+        std::string("2026-01-10T03:02:30.250000"),
+        "start + 150 s + 0.25 s delay");
+    test::check(t.midpoint_gap_s && *t.midpoint_gap_s > 0.5499 &&
+        *t.midpoint_gap_s < 0.5501, "gap is 0.55 s");
+    test::check(!t.suspect, "usual gap: not suspect");
+    test::check(t.rule.find("delay") != std::string::npos,
+        "the rule text records the delay");
+
+    // The gap check, either side of the tolerance.
+    big.date_avg = parse_utc("2026-01-10T03:02:30.740000");    // gap 0.74
+    test::check(!resolve_timing(big, rig).suspect,
+        "0.19 s from usual is inside the 0.2 s tolerance");
+    big.date_avg = parse_utc("2026-01-10T03:02:30.760000");    // gap 0.76
+    t = resolve_timing(big, rig);
+    test::check(t.suspect && mentions(t.reasons, "2 midpoints differ"),
+        "0.21 s from usual is suspect, with the reason");
+    // An interrupted exposure: the program's midpoint is far too early.
+    big.date_avg = parse_utc("2026-01-10T03:02:18.271000");
+    test::check(resolve_timing(big, rig).suspect,
+        "a gap of -11.7 s is suspect");
+    // No DATE-AVG: the check cannot be made and nothing is flagged.
+    big.date_avg.reset();
+    t = resolve_timing(big, rig);
+    test::check(!t.suspect && !t.midpoint_gap_s.has_value(),
+        "without DATE-AVG there is no gap and no flag");
+
+    // Missing inputs.
+    big.exposure_s = 0.0;
+    t = resolve_timing(big, rig);
+    test::check(t.suspect && !t.mid_exposure.has_value(),
+        "a zero exposure gives no time and is suspect");
+
+    // ---- timing: program midpoint ----
+    mid.date_obs = parse_utc("2026-10-04T08:36:57.336498");
+    mid.exposure_s = 60.0;
+    t = resolve_timing(mid, mid_rig);
+    test::check(t.suspect && !t.mid_exposure.has_value() &&
+        mentions(t.reasons, "DATE-AVG"),
+        "the rule needs DATE-AVG; without it there is no time, and no "
+        "silent fallback to the other rule");
+    mid.date_avg = parse_utc("2026-10-04T08:37:27.900000");
+    t = resolve_timing(mid, mid_rig);
+    test::check(!t.suspect && t.mid_exposure &&
+        format_utc(*t.mid_exposure, 3) == "2026-10-04T08:37:27.900",
+        "with DATE-AVG the rule uses it");
+
+    // ---- timing: no rig ----
+    t = resolve_timing(big_frame(), nullptr);
+    test::check(t.mid_exposure.has_value() && t.suspect &&
+        mentions(t.reasons, "no rig matched"),
+        "without a rig the default is used and the frame is suspect");
+
+    // ---- site ----
+    big = big_frame();
+    Site_result s = resolve_site(big, obs, rig);
+    test::check(s.site != nullptr && s.site->name == "Ridge" &&
+        s.warnings.empty(), "header agrees with the rig's site");
+
+    big.site_elev_m = 725.0;
+    s = resolve_site(big, obs, rig);
+    test::check(s.site != nullptr && mentions(s.warnings, "elevation"),
+        "an elevation 25 m off is reported; the site still resolves");
+
+    big.site_lat_deg = 33.0;
+    big.site_long_deg = -113.0;
+    s = resolve_site(big, obs, rig);
+    test::check(s.site == nullptr && mentions(s.warnings, "Desert"),
+        "a rig found at another site leaves the site unknown and says "
+        "where it is");
+
+    big.site_lat_deg = 40.0;
+    s = resolve_site(big, obs, rig);
+    test::check(s.site == nullptr && mentions(s.warnings, "not at"),
+        "a position at no configured site is reported");
+
+    big.site_lat_deg.reset();
+    big.site_long_deg.reset();
+    s = resolve_site(big, obs, rig);
+    test::check(s.site != nullptr && mentions(s.notes, "on trust"),
+        "no header position: the rig's site, taken on trust and noted");
+
+    Frame_meta travel;
+    travel.telescope = "Travel Scope 80";
+    const Rig *travel_rig = match_rig(obs, travel, 10, 10);
+    test::check(travel_rig != nullptr && travel_rig->name == "Travel",
+        "matches by telescope substring");
+    s = resolve_site(travel, obs, travel_rig);
+    test::check(s.site == nullptr && !s.warnings.empty(),
+        "a travelling rig with no header position has no site");
+    travel.site_lat_deg = 33.005;
+    travel.site_long_deg = -113.005;
+    s = resolve_site(travel, obs, travel_rig);
+    test::check(s.site != nullptr && s.site->name == "Desert",
+        "a travelling rig takes its site from the header position");
+    travel.site_lat_deg = 33.02;    // outside Desert's 0.01 degree tolerance
+    s = resolve_site(travel, obs, travel_rig);
+    test::check(s.site == nullptr, "each site's own tolerance applies");
+    s = resolve_site(travel, obs, nullptr);
+    test::check(s.site == nullptr, "no rig and no matching site: unknown");
+
+    // ---- the shipped example must load ----
+    const char *path = std::getenv("OBJ_TEST_OBSERVATORY");
+    if (path != nullptr) {
+        const Observatory example = load_observatory(path);
+        test::check(example.sites.size() == 1 && example.rigs.size() == 2,
+            "example file loads with 1 site and 2 rigs");
+    }
+    bool threw = false;
+    try {
+        load_observatory("/no/such/observatory.json");
+    } catch (const std::runtime_error &e) {
+        threw = std::string(e.what()).find("/no/such/observatory.json") !=
+            std::string::npos;
+    }
+    test::check(threw, "a missing file throws and names the path");
+    return test::test_result();
+}
