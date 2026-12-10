@@ -35,10 +35,20 @@ fallback.
 
 `objectica master` builds a master dark, flat or bias from raw calibration
 frames (`src/calib/master.cpp`): strip-wise reading under a memory budget, a
-clipped mean per pixel, checks that the inputs belong together. Still to come
-in M1: stored calibration selections per sequence with rig defaults and
-suggestions (a sequence with neither is held for a person, by David's
-decision), and a bad-pixel map with hot pixel repair.
+clipped mean per pixel, checks that the inputs belong together.
+
+The calibration store (`src/calib/selection.cpp`) holds registered masters,
+defaults per rig, and the selection for each sequence, in one JSON file:
+`--store`, then `$OBJECTICA_CALIBRATION`, then
+`~/.config/objectica/calibration.json`. It moves into the database at
+milestone 4. Commands: `masters`, `select`, `defaults`, and `sequences
+--suggest`. `calibrate` with no masters named uses what is stored for the
+frame's sequence. A sequence with no selection and no rig default is held
+for a person (David's decision) and `calibrate` refuses it. Still to come in
+M1: a bad-pixel map with hot pixel repair.
+
+`tests/selection_workflow.cmake` drives the built program through the whole
+path a user takes; extend it when a command's behavior changes.
 
 The observatory file is searched for at `--observatory`, then
 `$OBJECTICA_OBSERVATORY`, then `~/.config/objectica/observatory.json`, then
@@ -64,8 +74,9 @@ CI adds `-DCMAKE_CXX_FLAGS=-Werror`. Keep the build free of warnings.
 src/core/     what every library needs: build information, parallel_ranges
 src/frame/    FITS and XISF input, FITS output, dialect table, observatory
               file, time and angle parsing, Bayer planes
-src/calib/    sequence grouping, master building, calibration arithmetic,
-              WBPP log reader
+src/calib/    sequence grouping, master building, the calibration store
+              (selections, rig defaults, suggestions), calibration
+              arithmetic, WBPP log reader
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values

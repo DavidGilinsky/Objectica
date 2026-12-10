@@ -5,7 +5,7 @@
                  summary, requirements summary, and current status.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.1.6
+  Version:       0.1.7
   License:       GPL-3.0-or-later
 -->
 
@@ -38,13 +38,30 @@ raw frames, its master dark matched PixInsight's to within 0.5 camera units
 for 98.29% of pixels, and its master flat to a relative scatter of 0.003%.
 Each took about 11 seconds for 100 frames of 61 megapixels.
 
-The `objectica calibrate` command subtracts a master dark and divides by a
-master flat that you choose. As a test, it was run with the masters
+Which master goes with which sequence is yours to decide, and Objectica
+remembers it:
+
+- `objectica masters add` registers master frames, whether built here or
+  elsewhere.
+- `objectica sequences --suggest` shows, for each sequence, the registered
+  masters that fit and why (matching exposure, gain, offset and filter, how
+  close in temperature, how many days apart). A fact a master's header does
+  not state is reported as unverified.
+- `objectica select` stores your choice for a sequence, or accepts the
+  suggestions.
+- `objectica defaults` sets what a rig uses when you have not chosen, for
+  unattended runs.
+
+A sequence with no choice and no rig default is held for a person, and
+`objectica calibrate` refuses it. Objectica never applies a master nobody
+chose.
+
+The `objectica calibrate` command subtracts the chosen master dark and divides
+by the chosen master flat. As a test, it was run with the masters
 PixInsight had used for one frame: the result agreed with PixInsight's own
 calibrated copy to 0.08 camera units of scatter after a common factor of
 1.00145, for 99.28% of pixels. The requirements, section 4.2, give the rest.
-Storing which masters go with which sequence, hot pixel repair and everything
-after are not built. Everything under "Planned features" describes what is planned, as
+Hot pixel repair and everything after are not built. Everything under "Planned features" describes what is planned, as
 of 2026-12-10. The two documents behind this page are drafts and have not had
 an independent review:
 
