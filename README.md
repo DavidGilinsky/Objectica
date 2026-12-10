@@ -5,7 +5,7 @@
                  summary, requirements summary, and current status.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.0.3
+  Version:       0.0.4
   License:       GPL-3.0-or-later
 -->
 
@@ -25,9 +25,10 @@ have not had an independent review:
 
 - [docs/requirements.md](docs/requirements.md): what the MPC asks of a
   submission, the feature set of the Windows program Astrometrica, what the
-  professional surveys already cover, and 65 numbered requirements.
+  professional surveys already cover, and 67 numbered requirements.
 - [docs/architecture.md](docs/architecture.md): components, data flow,
-  technology choices, and the build order.
+  technology choices, the decisions made so far, and a build order of 10
+  milestones.
 
 ## Goals
 
@@ -97,7 +98,9 @@ Four detection paths, built in this order:
   explain it. This rejects candidates that fit no possible orbit and gives
   the patch of sky to search the next night.
 - For several nights, a full orbit fit with elements, uncertainty and
-  residuals, by running Find_Orb as a separate program.
+  residuals, by running Find_Orb as a separate program. Find_Orb is optional
+  and stays off until the person installing Objectica enables it in the
+  settings, where its author's usage terms are shown and acknowledged.
 - Linking of the site's own detections from different nights, tested by
   whether one orbit fits them.
 - An orbit fit is never treated as proof that a detection is real. The MPC
@@ -110,7 +113,12 @@ Four detection paths, built in this order:
   longest exposure that will not trail it.
 - Targets drawn from objects the site has measured before, its own unconfirmed
   candidates, the MPC's confirmation page, and the near-Earth asteroids that
-  qualify for the observatory code application.
+  qualify for the observatory code application. Optionally also from outside
+  ranking services such as the Catalina Sky Survey's NEOfixer.
+- How faint each rig reaches is learned from the pipeline's own results and
+  the night's sky brightness, not typed in as a fixed number.
+- Fields already in the image archive can be reprocessed as a search of their
+  own, which costs no telescope time.
 - A map of the site's own sky coverage, seeded from the existing archive, and
   a second map from the pointing records surveys publish through the MPC.
 - A score for candidate search fields. It is an estimate: the research behind
@@ -143,6 +151,14 @@ Four detection paths, built in this order:
 - A daemon that watches for new frame sets, queues them, and keeps the local
   orbit and catalog data current.
 - A web interface for review, served by the daemon.
+- A settings page where each outside service (JPL, NEOfixer, the MPC's
+  planning form, Find_Orb) is switched on separately. All are off by default,
+  and none is needed for the pipeline to work.
+- Nothing personal is built in. Contact addresses that a service asks for,
+  site coordinates, observatory codes and credentials are entered per
+  installation and stored with its settings. The source code and this
+  repository contain none, so anyone can install Objectica and identify
+  themselves to those services.
 - A Debian package with a systemd unit.
 
 ## Architecture in brief
@@ -196,6 +212,8 @@ optional and read-only.
 | One-shot color frames | Split into color planes without interpolation; measure on green, calibrated against Gaia G |
 | Database | A separate `objectica` MariaDB database, plus one status table in the NightWatcher database |
 | Report format | ADES first; the 80-column format as an export |
+| Orbit fitting | Find_Orb, run as a separate program, enabled per installation after its terms are acknowledged |
+| Outside services | Each is a setting in the web interface, off by default; contact addresses are entered per installation and never hard-coded |
 
 Still open: whether to write the source extractor or link an existing one,
 which code computes precise positions of known objects, how faint this
@@ -216,7 +234,13 @@ None of this needs a search for unknown objects. It needs accurate positions,
 accurate time and realistic uncertainties for objects whose orbits are already
 known, so the build order reaches that first: frame input, then plate solving
 and photometry, then known-object measurement and ADES output, then the review
-and submission steps. Moving object detection and synthetic tracking follow.
+and submission steps.
+
+After that, in order: moving object detection with single-night orbit ranges,
+synthetic tracking and reprocessing of the archive, the daemon and packaging,
+full orbit fits with the general follow-up planner, then streaks, comets and
+satellite checks. Scoring of search fields comes last, because its value is
+the least certain.
 
 ## Language and build
 

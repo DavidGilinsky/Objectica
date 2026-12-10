@@ -309,8 +309,11 @@ What the rest of the system does with the result:
   applies.
 - The review interface shows elements, orbit class and a residual plot.
 
-Find_Orb is an optional dependency. Without it, level 1 and level 3 still
-work and level 2 reports that no fitter is installed.
+Find_Orb is an optional dependency, off until enabled in the settings
+(R-708). The settings page shows its author's usage terms, links to his
+contact page, and records the acknowledgment. Objectica sends him nothing by
+itself. Without Find_Orb, level 1 and level 3 still work and level 2 reports
+that no fitter is enabled.
 
 ## 10. Session planning
 
@@ -369,6 +372,14 @@ telescope time.
 Target Scheduler plugin imports. No import route into the ASIAir was found
 beyond a forum statement that it accepts mosaic plans only, so for that device
 the plain list is entered by hand.
+
+**Outside services.** Each one (NEOfixer, JPL's Horizons and Scout, the MPC's
+planning form) has its own switch in the settings, off by default, and its own
+contact address field where the service asks clients to identify themselves.
+The address is stored with the installation's settings in the database and
+sent only to the service it was entered for. The source code and the
+repository contain none (R-813), so a copy installed elsewhere identifies its
+own operator.
 
 **After the night.** Once the site holds a code, Objectica can report its
 pointings and non-detections to the MPC (R-811), behind the same approval
@@ -442,25 +453,27 @@ Decided on 2026-12-10:
 4. **Database.** A separate `objectica` database, plus one status table in the
    NightWatcher database for the tab.
 
+5. **Orbit fitting.** Find_Orb, run as a separate program (section 9), and
+   enabled per installation in the settings after its author's terms are
+   shown and acknowledged. Its source headers grant GPL-2.0-or-later, while
+   its author's web page adds that use "in or with commercial software" needs
+   his permission. The project's author will also write to him before the
+   integration is released.
+6. **Outside services.** JPL's services may be used. Every outside service is
+   a setting in the web interface, off by default, with its contact address
+   entered per installation and never hard-coded.
+7. **Search-field scoring** stays last in the build order.
+
 Still open, with a recommendation for each:
 
-5. **Source extraction: write it or link SEP.** Recommendation: write it. SEP
+8. **Source extraction: write it or link SEP.** Recommendation: write it. SEP
    (LGPL-3.0, C) is a proven extractor, but trailed-source fitting, Bayer
    planes and the GPU path all need access to the internals.
-6. **Ephemerides: link existing code or write it.** Recommendation: two-body
+9. **Ephemerides: link existing code or write it.** Recommendation: two-body
    motion written here for the fast first cut over all catalogued objects, then
    a perturbed integration for the few that land in the field. For the second
    step the candidate is ASSIST with REBOUND, C libraries under GPL-3.0 that
    the MPC's own tutorials use; they need JPL's planetary ephemeris files.
-7. **Orbit fitting.** Recommendation: run Find_Orb as a separate program
-   (section 9). Its source headers grant GPL-2.0-or-later, while its author's
-   web page adds that use "in or with commercial software" needs his
-   permission. Objectica is not commercial, and running it as a separate
-   program does not combine the code, but a note to the author before
-   depending on it would be courteous.
-8. **Outside services.** JPL's APIs ask automated clients to send a contact
-   address, and NEOfixer wants a site code. Recommendation: every such service
-   is off until configured, and none is required for the pipeline to work.
-9. **Submission.** Recommendation: the default target is the MPC's test
+10. **Submission.** Recommendation: the default target is the MPC's test
    endpoint, and switching to the live one is a deliberate configuration
    change per site.

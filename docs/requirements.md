@@ -512,6 +512,10 @@ beyond both.
   conventional form, orbit class, and residuals against time.
 - R-707 (may): prepare a linkage submission for the MPC when its thresholds
   are met (section 2.7), behind the approval of R-401.
+- R-708 (should): the external orbit fitter is off until the person installing
+  Objectica turns it on in the settings. The settings page shows that
+  program's own usage terms and where to reach its author, and records that
+  they were acknowledged, by whom and when.
 
 ### 6.8 Session planning
 
@@ -547,6 +551,11 @@ beyond both.
 - R-812 (must): call outside services within their published usage terms, and
   send identifying contact details only when the observer has configured them
   for that service.
+- R-813 (must): every outside service is a separate setting in the web
+  interface, off by default, with its own contact address field where the
+  service asks for one. No address, name, site code or credential is compiled
+  into the software or stored in the repository, so that anyone can install
+  Objectica and identify themselves, not its author.
 
 ## 7. Open questions
 
@@ -563,10 +572,10 @@ beyond both.
 7. How faint does this telescope reach in a multi-hour stack? Section 5 rests
    on a published figure for a smaller instrument.
 8. How far north does the Rubin survey reach in practice?
-9. JPL's services ask automated clients to identify themselves with "correct
-   product name, version, and contact information" `[jpl:api]`. Whether to use
-   those services, and under what contact address, is the observer's
-   decision.
+9. Answered 2026-12-10. JPL's services ask automated clients to identify
+   themselves with "correct product name, version, and contact information"
+   `[jpl:api]`. They may be used, with the contact address entered per
+   installation in the settings (R-813).
 
 ## 8. Sources
 
