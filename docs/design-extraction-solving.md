@@ -1,0 +1,496 @@
+<!--
+  Author:        David Gilinsky
+  File:          docs/design-extraction-solving.md
+  Purpose:       Design for review: how milestone 2 finds and measures
+                 sources, obtains reference stars, plate solves a frame and
+                 sets its brightness scale, with the interfaces between
+                 those steps and the decisions still to be made.
+  Created:       2026-12-10
+  Last Modified: 2026-12-10
+  Version:       0.1 (draft for review)
+  License:       GPL-3.0-or-later
+-->
+
+# Design: source extraction and plate solving
+
+Draft for review, as of 2026-12-10. Nothing here is built. It covers milestone
+2 of the [architecture](architecture.md): the `extract`, `refcat`, `hint`,
+`solve` and `phot` libraries. Section 12 lists the decisions that need David's
+answer before code is written.
+
+Where a statement rests on general astrometric practice and not on a source
+saved for this project, it says so. Measurements of real frames were made on
+2026-12-10 on 1 calibrated frame from the 185 mm rig and are marked
+**observed**. Text in quotation marks is copied from a source saved for this
+project and was checked against the saved copy.
+
+## 1. What goes in and what comes out
+
+In, for each light frame of a sequence:
+
+- the calibrated frame, in camera units, with its sky level intact;
+- its bad pixel map, marking pixels that were repaired and are estimates;
+- what the header and the observatory file say: mosaic layout, exposure,
+  mid-exposure time, focal length, pixel size, approximate pointing;
+- the camera's gain in electrons per camera unit.
+
+Out:
+
+- a **source list**: every star-like object found, with position, brightness,
+  shape, and the uncertainty of each;
+- a **plate solution**: the mapping from pixel to sky position, with its
+  distortion terms, its residuals star by star, and its own uncertainty;
+- a **brightness scale**: the zero point that turns measured flux into a
+  magnitude in a stated band, with its scatter;
+- the frame's **limiting magnitude**, which the session planner needs.
+
+Everything later (known-object measurement, tracklet linking, stacking) reads
+these 4 products and never the reasoning behind them, so their content is the
+interface that matters.
+
+## 2. The frame at hand
+
+**Observed** on the test frame (300 s, 9576 x 6388 pixels, 0.60 arcseconds per
+pixel, RGGB mosaic):
+
+| Quantity | Value |
+|---|---|
+| Sky level in the green pixels | about 3800 camera units |
+| Noise per green pixel pair | 88 camera units |
+| Star width (full width at half maximum) | 3.3 arcseconds, which is 5.5 pixels |
+| Stars standing 5 times above the noise | about 7700 |
+| Stars standing 50 times above the noise | about 2000 |
+| Saturated pixels | 4170 |
+
+Two consequences. With 5.5 pixels across a star, the image is finely sampled,
+so there is room to use only the green pixels and still measure well. And
+with thousands of stars per frame, the plate solution is limited by
+systematic effects (distortion, color, catalog errors), not by a shortage of
+reference stars.
+
+## 3. Which pixels are measured
+
+The sensor's green pixels sit on a checkerboard: every other pixel of every
+row, offset by 1 from row to row. They are half of all pixels and carry most
+of the signal.
+
+Three ways to use them were considered:
+
+1. **Split into 2 half-resolution green images and measure each.** Simple,
+   but each image samples the star at 2.8 pixels across, which is coarse, and
+   every star then has 2 positions to reconcile.
+2. **Average the 2 green images into 1.** The 2 are offset from each other by
+   a full pixel diagonally, so averaging blurs the star and biases its center
+   wherever the 2 greens differ in response.
+3. **Fit the star's profile to the green pixels where they are**, at their
+   true positions on the full-resolution grid, skipping the red and blue
+   ones.
+
+The design takes the third. A profile fit does not need its samples on a
+regular grid; it needs each sample's position and value. All green pixels
+contribute, none is interpolated, and there is 1 position per star.
+
+Finding stars is different from measuring them and does want a regular image.
+For that, and only for that, the 2 green images are averaged (way 2). Its
+blur is harmless for deciding that a star is present.
+
+Red and blue pixels are not used for positions. Light of different colors
+focuses and refracts slightly differently, so mixing them would smear the
+measurement by an amount that depends on each star's color. They remain
+available for a color estimate later.
+
+For a monochrome camera the same code runs with every pixel in use.
+
+## 4. Extraction, step by step
+
+### 4.1 Sky background and noise
+
+The frame is divided into cells of 64 x 64 detection-image pixels. In each,
+the sky is the median after values far from it are set aside, and the noise
+is the robust scatter. Both grids are smoothed with a 3 x 3 median, so a cell
+sitting on a galaxy or a bright star does not stand out, then interpolated
+to every pixel. Cells are processed in parallel.
+
+Repaired pixels and saturated pixels are left out of both estimates.
+
+### 4.2 Noise model
+
+Every later uncertainty comes from this. For a pixel with sky-subtracted
+value I, in camera units:
+
+    variance = (measured sky noise)^2 + max(I, 0) / gain
+
+The first term is measured from the frame and so already contains sky, dark
+current and read noise. The second is the extra noise of the star's own
+light. The gain is read from the header (`EGAIN` from N.I.N.A. and the
+ASIAir, `GAINADU` from TheSky). Flat fielding changes the effective gain by
+a few percent across the frame; that is ignored and stated here as a known
+approximation.
+
+### 4.3 Finding sources
+
+1. Smooth the detection image with a kernel matched to the star width. On
+   the first pass the width is a guess; it is measured in step 4.4 and the
+   detection repeated once if the guess was off by more than 20%.
+2. Mark local peaks standing more than a threshold above the smoothed noise.
+   The default threshold is 4 times the noise.
+3. Group connected pixels above a lower threshold into one object, and split
+   an object with 2 peaks separated by a dip.
+4. Flag each candidate that touches the frame edge, contains saturated
+   pixels, or contains repaired pixels.
+
+### 4.4 The frame's star profile
+
+Bright, isolated, unsaturated stars (a few hundred) are each fitted with a
+profile whose width, elongation and orientation are free. Two profile
+families are offered:
+
+- **Moffat**: a core with broader wings, which is how stars seen through the
+  atmosphere usually look (general practice).
+- **Gaussian**: no wings. What Astrometrica uses.
+
+From those fits a smooth description of the profile across the frame is
+built: width, elongation and orientation as low-order polynomials in
+position. A wide field does not have the same star shape in the corners as
+in the center.
+
+### 4.5 Measuring every source
+
+Each source is then fitted with the profile's shape held to the frame's
+description, leaving only position and flux free. Fewer free parameters means
+a better position for a faint star. Bright stars are also fitted with the
+shape free, as a check: where the 2 fits disagree, the source is blended or
+not a star.
+
+The fit minimizes the weighted squared difference between model and pixels,
+with weights from the noise model, by the Levenberg-Marquardt method. The
+curvature of that fit gives the uncertainty of the position in x and y and
+the correlation between them.
+
+Repaired and saturated pixels are excluded from the fit. A source with too
+few good pixels left is flagged and not measured.
+
+**Trailed sources.** A moving object smears along its track during the
+exposure. Its model is the frame's star profile drawn out along a straight
+segment, with 2 more free parameters: the segment's length and direction.
+The position reported is the middle of the segment, which corresponds to
+mid-exposure. Stars are fitted untrailed; the trailed model is used where a
+later stage asks for it, or where an untrailed fit leaves a streak-shaped
+residual.
+
+**Aperture flux** is also measured for every source, as a simple sum inside a
+circle with the sky taken from a ring around it. It is a cross-check on the
+fitted flux and what gets reported to the MPC as `photAp` when the aperture
+value is the one used.
+
+### 4.6 What a source record holds
+
+| Field | Meaning |
+|---|---|
+| `x`, `y` | Position in full-resolution pixels. (0, 0) is the center of the first stored pixel |
+| `sigma_x`, `sigma_y`, `rho` | 1-sigma uncertainty of the position and the correlation between the 2 axes |
+| `flux`, `sigma_flux` | Fitted flux in camera units, and its uncertainty |
+| `aperture_flux`, `aperture_radius` | The cross-check sum and the circle it used |
+| `peak_snr` | Peak height over noise |
+| `fwhm`, `elongation`, `angle` | Shape, from the free fit where one was made, else the frame's description |
+| `trail_length`, `trail_angle` | For a trailed fit; zero otherwise |
+| `chi2` | How well the model fitted |
+| `flags` | Edge, saturated, has repaired pixels, blended, trailed, not measured |
+
+The list is written as a FITS binary table beside the calibrated frame.
+
+## 5. Reference stars
+
+The solver and the photometry need catalog stars for the field: position,
+proper motion, and brightness in 3 bands, from Gaia DR3.
+
+They are reached through one interface, so where the catalog lives is a
+matter of configuration:
+
+    stars = catalog.cone(center, radius, faintest magnitude, date)
+
+It returns each star's position moved by its proper motion to the date of the
+frame, the uncertainty of that position at that date, the 3 magnitudes, the
+Gaia identifier and quality flags. Parallax is not applied; for all but the
+nearest stars it is a few thousandths of an arcsecond (general knowledge).
+
+Which catalog source, and its location on disk, is a setting: in the
+observatory file now, and on the data page of the web interface once that
+exists (requirement R-608).
+
+### What is on this machine
+
+**Observed:** `/astronomy/astro/databases/Gaia-DR3` holds 16 files totaling
+41 GB, named `gdr3-1.0.0-NN.xpsd`. Their headers identify them as PixInsight
+point source database files, version 1.0, created with PixInsight's library.
+Each covers a magnitude range (the 16th covers 21.05 to 25.59 and holds
+43507833 sources), compressed, with a spatial index. The header carries
+"Copyright (c) 2022 Pleiades Astrophoto. All Rights Reserved" alongside the
+Gaia acknowledgement. (That line is quoted from the file's own header, read
+on this machine.)
+
+So the Gaia data here is in PixInsight's own format, and Objectica should not
+read it:
+
+- No public specification of the format was found. PixInsight publishes one
+  for its image format, XISF, and none for this.
+- The format is implemented in PixInsight's class library, whose license
+  (version 3.0, dated 25 November 2026) grants use "for that purpose only",
+  the purpose being PixInsight extensions. It forbids using or linking the
+  code in any application "that is not a PixInsight Extension, or that is
+  designed to run, in whole or in part, without PixInsight", and forbids
+  translating or porting it `[pcl:license]`.
+- Its section 12 allows exceptions by "explicit written permission from the
+  Licensor". Without that, working the layout out from that source is the
+  use the license excludes. The source was not opened for this project.
+
+Three other folders are present (`Gaia-DR3SP` at 64 GB, `APASS` at 3.5 GB,
+`XMARS` at 1.8 GB), in the same family of formats, and are not needed for
+milestone 2.
+
+### Sources Objectica can use
+
+Researched on 2026-12-10. Sizes marked derived were summed from directory
+listings.
+
+| Source | Size on disk | Needs the network when solving | Format | Terms |
+|---|---|---|---|---|
+| **GRAPPA3E**, a compact copy of Gaia EDR3 from the Paris observatory's IMCCE | About 55 GB to download (derived), "around 88Go on disk" unpacked `[grappa:doc]` | No | Documented: 1 file per square degree, 61202 files, records of 52 bytes | "These data and information are free of use" `[grappa:doc]`; Gaia's own terms apply beneath |
+| **ESA's Gaia archive, queried online** | None, beyond a cache | Yes | A documented query service returning plain text; a test query for this project returned stars with position, proper motion and 3 magnitudes `[esa:tap-test]` | ESA's terms; the service is "not designed to support operational dependencies" `[esa:terms]` |
+| ESA's full Gaia DR3 download | 753 GB compressed, in 3386 files (derived) | No | Documented text tables of 152 columns | ESA's terms |
+| ATLAS-REFCAT2 | 47 GB compressed (derived) | No | Documented | CC BY 4.0; positions from the older Gaia DR2 |
+| astrometry.net's index files | Not established | No | Built for solving, from Gaia DR2; not a complete catalog | Not established |
+
+Notes:
+
+- GRAPPA3E holds all 1811709771 sources of Gaia EDR3 with position, proper
+  motion, their uncertainties, and the 3 magnitudes, at epoch 2016.0
+  `[grappa:doc]`. EDR3 is the early release of DR3; that DR3 kept EDR3's
+  positions and these magnitudes unchanged is general knowledge, not checked
+  against a saved source. The MPC's list of catalogs has an entry for it,
+  `Gaia3E`, separate from `Gaia3` `[mpc:valid-ades-values]`.
+- It is organized by declination band, and bands can be fetched singly. A
+  northern site does not need the far southern sky.
+- ESA's license page today labels Gaia data CC BY-NC 3.0 IGO, with commercial
+  use needing ESA's permission `[esa:license]`. That concerns redistributing
+  the data and commercial users. Objectica reads the data on the observer's
+  machine and redistributes none of it.
+- The CDS VizieR service, which Astrometrica uses, was unreachable on the day
+  of the research and so is untested.
+
+Sources for this section, saved on 2026-12-10 with checksums:
+`[pcl:license]` https://gitlab.com/pixinsight/PCL/-/raw/master/LICENSE;
+`[grappa:doc]` the documentation PDF in
+https://ftp.imcce.fr/pub/catalogs/GRAPPA3E/;
+`[esa:terms]` https://www.cosmos.esa.int/web/esdc/terms-and-conditions;
+`[esa:license]` https://www.cosmos.esa.int/web/gaia-users/license;
+`[esa:tap-test]` a query to https://gea.esac.esa.int/tap-server/tap/sync;
+`[mpc:valid-ades-values]` as in the requirements.
+
+## 6. Plate solving
+
+### 6.1 The starting guess
+
+Assembled by the `hint` library from the sources in the architecture,
+section 7: field center with a radius of uncertainty, pixel scale with a
+tolerance, rotation if known, and whether the image is mirrored if known. For
+a frame of a sequence that already has 1 solved frame, the guess is that
+frame's solution, which is nearly exact.
+
+### 6.2 Finding the match
+
+The brightest 50 to 100 measured stars are matched against the brightest
+catalog stars in the guessed area by comparing small groups of stars. The
+shape of a triangle of stars (its side ratios) does not depend on scale,
+rotation or position, so triangles that agree between the 2 lists vote for
+the transformation that maps one onto the other. The transformation with a
+clear majority is taken, then tested by how many of all the measured stars
+land on a catalog star under it. Knowing the pixel scale to about 1% prunes
+most false triangles before they vote.
+
+If no transformation wins, or no guess of the field center exists, the source
+list is handed to astrometry.net's `solve-field` as a separate program, which
+solves from a list of positions with no guess at all. If that is not
+installed or also fails, the frame is reported unsolved. Nothing is assumed.
+
+### 6.3 Refining the solution
+
+1. With the matched stars, fit a linear solution: a tangent-plane projection
+   with scale, rotation and shear.
+2. Match all measured stars to the catalog under it, within a radius that
+   tightens each round.
+3. Fit the distortion: polynomial corrections of selectable order, 2 to 5,
+   in the SIP convention that most astronomy software reads. Stars are
+   weighted by their combined measurement and catalog uncertainty, and stars
+   far from the fit are set aside.
+4. Repeat 2 and 3 until the set of stars stops changing.
+
+The order used is lowered automatically when there are too few stars to
+support it, and the result says which order was used and why.
+
+Atmospheric refraction and the aberration of starlight shift all stars in a
+small field nearly alike, and the remainder varies smoothly, so the fitted
+scale and distortion terms absorb them (general practice). No separate
+correction is applied, and the MPC asks for none.
+
+### 6.4 What a solution holds
+
+| Field | Meaning |
+|---|---|
+| Projection terms | Reference point on the sky and on the frame, the linear matrix, the distortion polynomials and their inverses |
+| `scale`, `rotation`, `mirrored` | In familiar terms, for display and for the next frame's guess |
+| `stars_matched`, `stars_used` | How many catalog stars were found, and how many survived rejection |
+| `order_used` | The distortion order, and why if it was lowered |
+| `rms_ra`, `rms_dec` | Scatter of the reference stars about the fit, in arcseconds |
+| Per-star residuals | For display as vectors, and for spotting patterns the fit has missed |
+| Covariance | The solution's own uncertainty, so the uncertainty it adds at any pixel can be computed |
+| `hint_source` | Which guess led to the solution |
+
+The solution is written into the calibrated frame's header as standard
+keywords (requirement R-207) and kept with the source list.
+
+### 6.5 When a solution is refused
+
+A solution is reported as failed, with the reason, when fewer than a minimum
+number of stars remain, when the scatter exceeds a limit, when the fitted
+pixel scale is outside the tolerance of the guess, or when under half of the
+bright measured stars match anything. A frame without a solution produces no
+measurements.
+
+## 7. Brightness scale
+
+For each matched star the catalog gives Gaia's G, BP and RP magnitudes. The
+frame's zero point is fitted from them:
+
+    catalog magnitude = zero point - 2.5 log10(flux) + color term x (BP - RP)
+
+The color term is needed because the camera's green filter does not pass the
+same light as Gaia's G band, so a red star and a blue star of equal G measure
+differently. Stars far from the fit are set aside. The zero point, the color
+term, their scatter and the number of stars used are kept.
+
+An asteroid's magnitude is then computed at an assumed color near the Sun's,
+since asteroids shine by reflected sunlight (general knowledge), and that
+assumption is recorded with the value.
+
+The limiting magnitude is the magnitude of a star whose fitted flux would be
+5 times its uncertainty at the frame's median sky noise.
+
+## 8. Uncertainties
+
+The position reported for an object has 3 sources of error, which add in
+quadrature:
+
+1. the fit of its own profile (section 4.5);
+2. the plate solution at that spot on the frame (section 6.4);
+3. the catalog's own errors.
+
+Two checks keep these from being optimistic. The MPC rejects measurements
+whose errors exceed what was claimed (requirements, section 2.4).
+
+- **Per frame:** the reference stars' residuals are compared with their
+  predicted uncertainties. If the residuals are systematically larger, a
+  scale factor is computed, applied to every uncertainty from that frame,
+  and reported.
+- **Per rig, over time:** at milestone 3, measured positions of numbered
+  asteroids are compared with their published orbits, and the claimed
+  uncertainties with the errors found (requirement R-205).
+
+## 9. Interfaces
+
+In outline; exact signatures follow the review.
+
+    Background  estimate_background(image, mosaic, bad pixel map, options)
+    Source_list find_sources(detection image, background, options)
+    Psf_field   measure_psf(image, mosaic, bright sources, background)
+    Source_list measure_sources(image, mosaic, sources, psf, background,
+                                bad pixel map, gain)
+
+    class Reference_catalog          // one per kind of catalog source
+        cone(center, radius, faintest, date) -> list of Ref_star
+
+    Solve_hint     gather_hints(frame facts, observatory, earlier solutions)
+    Plate_solution solve(source list, catalog, hint, options)
+    Zero_point     fit_zero_point(source list, plate solution, catalog)
+
+Each function takes plain data and returns plain data. None reads a file or
+a setting itself, so each can be tested on synthetic input.
+
+Commands: `objectica extract <frame>` writes the source list;
+`objectica solve <frame>` runs extraction if needed, solves, fits the zero
+point, and prints the scatter, star counts and limiting magnitude.
+
+## 10. Speed
+
+Extraction of 1 frame is a few thousand independent small fits plus 2 passes
+over the pixels, all of which spread across cores. The plate solve is small.
+The expectation is seconds per frame on this machine, to be measured, not
+assumed. Frames of a sequence are independent and run side by side under the
+memory budget in the architecture. Nothing in milestone 2 needs the GPU.
+
+## 11. Testing
+
+- **Synthetic frames with known answers.** A generator draws stars of chosen
+  position, flux and shape onto a mosaic grid with realistic noise. Measured
+  positions are compared with the truth: their bias must be far below their
+  scatter, and their scatter must match the uncertainty the fit claims. This
+  is run for round, elongated and trailed sources, at several brightnesses,
+  near edges, and across bad pixels.
+- **Against an independent extractor.** On the regression frames, the sources
+  found are compared with those SEP finds, as agreed in the architecture.
+- **Against the catalog.** On real frames, the scatter of reference stars
+  about the solution, and whether residuals show any pattern across the
+  frame.
+- **Against other solvers.** Frames from the ASIAir already carry a plate
+  solution; astrometry.net can solve any frame. Objectica's field center,
+  scale and rotation must agree with both.
+- **Repeatability.** The same stars measured on consecutive frames of a
+  sequence should scatter by no more than their claimed uncertainties.
+
+## 12. Decisions needed
+
+1. **Measure on the green pixels in place** (section 3). Recommended.
+2. **Star profile family.** Recommendation: Moffat, with Gaussian available.
+   Decide after both are tried on real frames in the first build step.
+3. **Reference catalog source.** Recommendation, in 2 steps:
+   - First, ESA's archive queried online, with each field's stars cached on
+     disk. It is the smallest thing to build, needs no download, and lets
+     the solver be developed and tested at once.
+   - Then GRAPPA3E as the local source for normal use: documented format,
+     no network needed at the telescope, fetched by declination band from
+     the data page. Measurements made with it are reported to the MPC under
+     the catalog name `Gaia3E`.
+   - The PixInsight files already on this machine are not used, for the
+     license reasons in section 5, unless Pleiades Astrophoto gives written
+     permission. Asking is David's call.
+4. **Projection code.** Recommendation: write the tangent-plane and SIP
+   arithmetic here, about 300 lines, and leave WCSLIB out of milestone 2. It
+   was listed in the architecture, but only these 2 conventions are needed
+   so far.
+5. **Source list file.** Recommendation: a FITS binary table, readable by
+   every astronomy tool.
+6. **Band reported to the MPC.** Still open in the requirements: Gaia G with
+   a color term, or a conversion to V. The design supports both; the choice
+   needs an answer from the MPC.
+7. **Read noise.** Not needed by the noise model above, which measures total
+   noise from the frame. No decision required unless a later stage wants it
+   separately.
+
+## 13. Build order within milestone 2
+
+Each step is a pull request with tests.
+
+1. Synthetic frame generator, background and noise.
+2. Source finding.
+3. Free-shape fits and the frame's star profile; Moffat against Gaussian on
+   real frames.
+4. Fixed-shape fits for every source, the trailed model, aperture flux, and
+   the source list file.
+5. The reference catalog interface, with ESA's archive online as its first
+   source and a cache on disk.
+5a. GRAPPA3E as the local source, with download by declination band.
+6. Matching and the linear solution.
+7. Distortion, residuals, refusal rules, and writing the solution.
+8. Zero point, color term and limiting magnitude.
+9. The uncertainty check per frame, and the `extract` and `solve` commands
+   complete.
