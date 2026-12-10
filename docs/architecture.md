@@ -73,7 +73,7 @@ resumes at the stage it had reached.
 | Library | Job | Requirements |
 |---|---|---|
 | `frame` | FITS input through CFITSIO; header dialect table (data, not code); the time rule per rig; site check; Bayer plane handling | R-101 to R-105 |
-| `calib` | Master dark, flat and bias; bad-pixel map; frame set grouping | R-106, R-107 |
+| `calib` | Building masters from raw calibration frames; applying dark, flat and bias; bad-pixel map; frame set grouping; calibration selection per sequence (section 5) | R-106, R-107, R-109 to R-114 |
 | `extract` | Background model, detection, separation of blended sources, profile fitting, trailed-source fitting, aperture flux; all written here | R-201, R-208 |
 | `refcat` | Local Gaia DR3 store partitioned by sky cell; proper motion to epoch; online fallback | R-203 |
 | `hint` | Collects pointing, scale and site hints from headers, earlier solutions, StarBase and NightWatcher2 (section 7) | R-105, R-209 |
@@ -183,6 +183,30 @@ GPU after stacking is to be decided from profiles of real frame sets.
   files on schedule without being asked; the JPL files and the star catalog
   are fetched only on request because of their size. Where the files live is
   a setting. A stage that needs a missing file stops and names it (R-609).
+- **Calibration frames are chosen by the observer, per sequence.** A sequence
+  is a frame set: one field, one rig, one night. Its calibration selection
+  (a master dark, a master flat, a master bias, or none of a kind) is stored
+  with it. A selection comes about in one of 3 ways, and the record says
+  which:
+  1. The observer picks masters for the sequence, in the web interface or on
+     the command line.
+  2. The rig has defaults the observer set earlier, for example "this dark
+     library, and the newest flat for this filter". Unattended runs depend on
+     this.
+  3. Objectica suggests masters by matching camera, size, binning, gain,
+     offset, exposure, temperature, filter and date, each with a reason, and
+     the observer accepts.
+
+  A sequence with no selection and no rig default is either held for a person
+  or processed uncalibrated with that marked on every result, according to a
+  per-rig setting. Objectica never applies a master nobody chose.
+- **Masters are built here** from raw dark, flat and bias frames, so a
+  sequence taken only for detection needs no other program. Masters made
+  elsewhere (PixInsight's XISF files, or FITS) can be registered and used as
+  they are.
+- **PixInsight's WBPP logs** are an optional import: they can pre-fill
+  suggestions for frames that were also processed there. They are also the
+  reference the test suite compares Objectica's calibration against.
 - **Provenance**: every measurement row records the frame, software version,
   settings hash, catalog version, time rule and plate solution that produced
   it.
@@ -243,8 +267,9 @@ Notes on the order:
   R-105. This addresses the sign disagreement between capture programs noted
   in the requirements: StarBase stores longitude east-positive by definition.
 - StarBase can supply more than hints. Its queries already answer which frames
-  form a set and which calibration frames belong to them (R-106, R-107), so
-  the `calib` library asks it first and falls back to its own grouping.
+  form a set and which calibration frames match them, so where StarBase is
+  present the `calib` library can take its groupings and offer its matches as
+  suggestions (R-107, R-112). The observer still makes the selection.
 
 Both integrations go through the other tool's HTTP interface where one exists
 for the data needed, and are read-only. StarBase is documented as independent

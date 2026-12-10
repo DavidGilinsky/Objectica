@@ -72,6 +72,10 @@ struct Rig {
 struct Observatory {
     std::vector<Site> sites;
     std::vector<Rig> rigs;
+    // Optional. Folders holding PixInsight WBPP work. Their logs say which
+    // masters that script used for which light frames; Objectica reads them
+    // only when asked to reuse or import those choices.
+    std::vector<std::string> wbpp_log_dirs;
 };
 
 // Throws std::runtime_error saying what is wrong, including a rig that names

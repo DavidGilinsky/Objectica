@@ -1,9 +1,10 @@
 // ---------------------------------------------------------------------------
 // Author:        David Gilinsky
 // File:          src/frame/fits_file.hpp
-// Purpose:       Reading a FITS frame through CFITSIO: every header card of
-//                the first 2-dimensional image, and optionally its pixels as
-//                32-bit floats.
+// Purpose:       Reading and writing FITS frames through CFITSIO: every
+//                header card of the first 2-dimensional image, and
+//                optionally its pixels as 32-bit floats. Also the types every
+//                frame reader shares.
 // Created:       2026-12-10
 // Last Modified: 2026-12-10
 // Version:       0.1.0
@@ -22,6 +23,9 @@ struct Card {
     std::string value;    // quotes removed from string values
     std::string comment;
     bool is_string = false;
+    // The card as it stood in a FITS file, 80 characters or fewer. Empty when
+    // the card did not come from FITS. Used to copy a card unchanged.
+    std::string raw;
 };
 
 // The header as written, in order. Nothing is dropped, so a keyword that no
@@ -63,6 +67,10 @@ struct Image {
 struct Fits_frame {
     Header header;
     Image image;    // width and height always set; pixels only if requested
+    // Multiply a pixel by this to express it in 16-bit camera units (ADU).
+    // 1 for a camera frame. PixInsight masters hold values from 0 to 1, for
+    // which this is 65535.
+    double adu_scale = 1.0;
 };
 
 // Reads the first HDU holding a 2-dimensional image (NAXIS3 = 1 is accepted),
@@ -70,5 +78,17 @@ struct Fits_frame {
 // back scaled by BZERO and BSCALE. Throws std::runtime_error naming the file
 // and CFITSIO's reason.
 Fits_frame read_fits(const std::string &path, bool with_pixels);
+
+// Reads a frame of either supported kind, chosen by the file name: ".xisf"
+// is read as XISF, anything else as FITS.
+Fits_frame read_frame(const std::string &path, bool with_pixels);
+
+// Writes a 32-bit float FITS image. `copy_from` supplies the header: every
+// card except those that describe the pixel layout is carried over as it
+// was. `extra` cards are then added or replaced, and each `history` line is
+// appended. An existing file is replaced. Throws std::runtime_error.
+void write_fits_float(const std::string &path, const Image &image,
+    const Header &copy_from, const std::vector<Card> &extra,
+    const std::vector<std::string> &history);
 
 }  // namespace objectica

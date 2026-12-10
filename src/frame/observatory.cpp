@@ -120,6 +120,7 @@ parse_observatory(const std::string &json_text)
     }
     Observatory obs;
     try {
+        obs.wbpp_log_dirs = string_list(root, "wbpp_log_dirs");
         if (root.contains("sites")) {
             for (const Json &s : root.at("sites")) {
                 Site site;

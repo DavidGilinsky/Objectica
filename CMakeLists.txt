@@ -77,6 +77,9 @@ target_link_libraries(obj_core PUBLIC obj_warnings Threads::Threads)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(CFITSIO REQUIRED IMPORTED_TARGET cfitsio)
 message(STATUS "CFITSIO: ${CFITSIO_VERSION}")
+# libxml2 reads the XML header of XISF files, and later validates ADES.
+pkg_check_modules(LIBXML2 REQUIRED IMPORTED_TARGET libxml-2.0)
+message(STATUS "libxml2: ${LIBXML2_VERSION}")
 
 add_library(obj_frame STATIC
     src/frame/angle.cpp
@@ -84,16 +87,26 @@ add_library(obj_frame STATIC
     src/frame/dialect.cpp
     src/frame/fits_file.cpp
     src/frame/observatory.cpp
-    src/frame/utc_time.cpp)
+    src/frame/utc_time.cpp
+    src/frame/xisf_file.cpp)
 target_include_directories(obj_frame PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/frame)
 target_link_libraries(obj_frame
     PUBLIC obj_warnings
-    PRIVATE obj_json PkgConfig::CFITSIO)
+    PRIVATE obj_json PkgConfig::CFITSIO PkgConfig::LIBXML2)
+
+# ---- Calibration library ----
+# Which masters belong to a light frame, and applying them.
+add_library(obj_calib STATIC
+    src/calib/calibrate.cpp
+    src/calib/wbpp_log.cpp)
+target_include_directories(obj_calib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/calib)
+target_link_libraries(obj_calib PUBLIC obj_core obj_frame)
 
 # ---- Command-line program ----
 add_executable(objectica src/cli/objectica.cpp)
-target_link_libraries(objectica PRIVATE obj_core obj_frame)
+target_link_libraries(objectica PRIVATE obj_core obj_frame obj_calib)
 # Where the program looks for its data files: the installed copy first, then
 # the source tree, so a build run in place works without installing.
 target_compile_definitions(objectica PRIVATE
@@ -122,12 +135,13 @@ if(OBJ_BUILD_TESTS)
         obj_warnings obj_httplib obj_json Threads::Threads)
     add_test(NAME third_party_test COMMAND third_party_test)
 
-    foreach(name utc_time angle bayer fits_file dialect observatory)
+    foreach(name utc_time angle bayer fits_file dialect observatory
+        xisf_file wbpp_log calibrate parallel)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
         target_link_libraries(${name}_test PRIVATE
-            obj_frame PkgConfig::CFITSIO)
+            obj_calib obj_frame PkgConfig::CFITSIO)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()
     # The shipped dialect table must load, and the frame command must work on
@@ -154,4 +168,15 @@ if(OBJ_BUILD_TESTS)
     add_test(NAME cli_frame_missing_file
         COMMAND objectica frame /no/such/file.fits)
     set_tests_properties(cli_frame_missing_file PROPERTIES WILL_FAIL TRUE)
+    # Calibration never picks masters unasked: with none named it must stop,
+    # before it even looks at the light frame.
+    add_test(NAME cli_calibrate_no_masters
+        COMMAND objectica calibrate -o /dev/null /no/such/light.fits)
+    set_tests_properties(cli_calibrate_no_masters PROPERTIES
+        PASS_REGULAR_EXPRESSION "no masters chosen")
+    add_test(NAME cli_calibrate_masters_and_wbpp
+        COMMAND objectica calibrate --from-wbpp --dark d.fits
+            -o /dev/null /no/such/light.fits)
+    set_tests_properties(cli_calibrate_masters_and_wbpp PROPERTIES
+        PASS_REGULAR_EXPRESSION "not both")
 endif()
