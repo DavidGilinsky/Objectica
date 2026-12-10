@@ -1,0 +1,432 @@
+<!--
+  Author:        David Gilinsky
+  File:          docs/requirements.md
+  Purpose:       What Objectica must do: the Minor Planet Center's rules for
+                 submitted measurements, the Astrometrica feature set to match,
+                 and the requirements that follow from both.
+  Created:       2026-12-10
+  Last Modified: 2026-12-10
+  Version:       0.0.1 (draft)
+  License:       GPL-3.0-or-later
+-->
+
+# Objectica requirements
+
+Draft, as of 2026-12-10. Every external fact here was retrieved on
+2026-12-10 and is tied to a saved copy of its source (section 7). Web pages
+change; recheck anything dated before building against it.
+
+How to read the source tags:
+
+- A tag in square brackets, such as `[mpc:observatory-codes]`, names a source
+  listed in section 7.
+- Text inside quotation marks is copied from the source and was machine-checked
+  against the saved copy.
+- **Derived** marks a conclusion or a calculation of ours, with its inputs. It
+  is not something the source says.
+- **Open** marks a question the sources did not answer.
+
+## 1. Scope
+
+Objectica takes a set of image frames of one field and produces measurements of
+the solar system objects in them (position, time, brightness, and the
+uncertainty of each) in the form the Minor Planet Center (MPC) accepts. The MPC
+is the clearinghouse that collects such measurements worldwide and computes
+orbits from them.
+
+Three sources of requirements:
+
+1. The MPC's rules for what a submission must contain and how it is sent
+   (section 2).
+2. The feature set of Astrometrica, the Windows program most amateur observers
+   use for this work today (section 3).
+3. The project goals: Linux, unattended operation, use of every core and of a
+   GPU when present, and a fit alongside the NightWatcher2 tools (sections 4
+   and 5).
+
+## 2. What the Minor Planet Center requires
+
+### 2.1 Report format
+
+The MPC accepts two formats. ADES (Astrometry Data Exchange Standard) is the
+current IAU format and comes in two encodings, XML and PSV (pipe-separated
+text). MPC1992 is the older fixed-width format of 80-column lines.
+
+- The MPC states its preference as "XML, PSV, and 80-column, in that order"
+  `[mpc:ades-format]`.
+- ADES is not yet compulsory for established sites: "The use of the ADES format
+  is not mandatory at the moment" `[mpc:reporting]`.
+- A new site has no choice. The 80-column format "must not be used for new
+  observatory codes" `[mpc:observatory-codes]`.
+- Only ADES carries a per-measurement uncertainty (`rmsRA`, `rmsDec`,
+  `rmsMag`) `[ades:description]`.
+- No retirement date for MPC1992 was found. **Open.**
+
+**Derived:** ADES is the native output; MPC1992 is an export for compatibility.
+
+Fields a pipeline must fill for each optical ADES measurement
+`[ades:description]`, `[mpc:valid-ades-values]`:
+
+| Field | What it holds |
+|---|---|
+| `permID`, `provID` or `trkSub` | The object: its permanent number, its provisional designation, or (for an unidentified object) a label of up to 8 characters that we invent, unique per tracklet |
+| `mode` | Detector type, for example `CCD` or `CMO` (CMOS) |
+| `stn` | The 3-character observatory code |
+| `obsTime` | UTC at mid-exposure, ISO 8601 with a trailing `Z` |
+| `ra`, `dec` | J2000.0 position in decimal degrees |
+| `rmsRA`, `rmsDec`, `rmsCorr` | 1-sigma random uncertainty in arcseconds and the correlation between the two; optional but wanted |
+| `astCat` | Reference star catalog, from a fixed list (`Gaia3` for Gaia DR3) |
+| `mag`, `rmsMag`, `band`, `photCat` | Brightness, its uncertainty, the passband of the reference catalog used, and the photometric catalog |
+| `exp`, `logSNR`, `seeing`, `photAp`, `nStars`, `rmsFit` | Optional quality data: exposure (total exposure for a stack), signal to noise, seeing, aperture radius, reference star count, fit residual |
+| `notes` | Up to 6 single-letter flags, for example `K` for a stacked image |
+
+A value outside the published lists for catalog, band or mode "will cause a
+batch to be rejected" `[mpc:valid-ades-values]`. The lists change, so they must
+be read from the MPC at run time and not compiled in.
+
+Uncertainties must be given to 1 or 2 significant figures: "Submissions with
+more than two significant figures in reported uncertainties may be rejected by
+the MPC" `[ades:description]`.
+
+The ADES version to declare is unsettled. The submission schema permits only
+`2022` `[ades:submit-xsd]`, while the MPC's own sample files still say `2017`
+`[mpc:goodsubmit]`. **Open;** a file sent to the MPC's test endpoint would
+settle it.
+
+### 2.2 How a report is sent
+
+| Route | Address | Carries |
+|---|---|---|
+| HTTPS upload | `https://minorplanetcenter.net/submit_xml` | ADES XML |
+| HTTPS upload | `https://minorplanetcenter.net/submit_psv` | ADES PSV |
+| HTTPS upload | `https://minorplanetcenter.net/submit_obs` | MPC1992 |
+| Test (accepted, never processed) | the same three with `_test` appended | same |
+| Email | not usable for ADES | MPC1992 only |
+
+Source: `[mpc:command-line-submissions]`, `[mpc:reporting]`.
+
+- An upload returns a submission ID. The ID confirms receipt and nothing more;
+  a file with no data in it still gets one `[mpc:submission-tutorial]`.
+- A badly formed batch can be rejected whole with no email sent
+  `[mpc:observatory-codes]`.
+- Two services report what became of a submission: the submission status API
+  and WAMO (short for where are my observations), which accepts "up to ~50k
+  identifiers" per query `[mpc:api-submission-status]`, `[mpc:api-wamo]`.
+- The MPC asks for "not more than 5 requests per second" across its APIs
+  `[mpc:faqs]`.
+- A local validator exists: the `iau-ades` package and the XSD schema it wraps
+  `[ades:readme]`.
+
+**Derived:** the pipeline must validate locally before sending, then poll for
+the outcome. A submission is accepted only when a status query says so.
+
+### 2.3 Observatory code
+
+Every measurement names the site that made it by a 3-character observatory
+code. A site without one must earn it with a qualifying submission
+`[mpc:observatory-codes]`:
+
+- At least "ten numbered Near-Earth Asteroids".
+- "Every object included must be fainter than 16th magnitude."
+- Each object on 2 separate nights, preferably within a week.
+- "Three to five observations of each object from each night". A single
+  isolated position causes the whole batch to be rejected.
+- At least 1 magnitude per object per night.
+- ADES only, with the placeholder code `XXX`, and a header comment giving the
+  site's longitude, latitude and altitude.
+- No comets, no natural satellites, no unnumbered objects.
+
+No numeric residual limit is published. A code "will typically not be assigned
+if your astrometry shows large post-fit residuals" (tags stripped)
+`[mpc:observatory-codes]`. **Open:** what counts as large.
+
+The site has no observatory code (stated by the observer, 2026-12-10), and
+earning one with this software is the project's first goal. **Derived:** the
+first deliverable is therefore accurate measurement of known objects whose
+predicted positions we already have, with enough planning support to collect
+10 qualifying near-Earth asteroids. Search for unknown objects comes after.
+
+### 2.4 Measurement quality
+
+From `[mpc:getting-started]`, `[mpc:reporting]`, `[mpc:discoveries]`:
+
+- Image scale "no greater than 2"/pixel (preferably) or 3"/pixel (at worst)".
+- Reference stars from Gaia DR2 or DR3; "Other acceptable catalogues include
+  UCAC4 and UCAC5".
+- Reported time is mid-exposure in UTC. No numeric clock accuracy requirement
+  was found. **Open.** The guidance is to check the clock every session.
+- No correction for parallax or for light travel time by the observer.
+- Per night, per object: at least 3 positions by one page, at least 2 by
+  another, 3 to 5 by a third. **Derived:** plan for 3 to 5, and never
+  send 1.
+- "Only report final astrometry."
+- Every moving object in the images should be reported, known ones included.
+- The MPC rejects measurements whose residuals are "larger than your reported
+  uncertainty" `[mpc:faqs]`. **Derived:** an optimistic error estimate is as
+  damaging as a bad position.
+- Two measurements from one site "within 5 seconds of each other" and close
+  together on the sky count as near-duplicates `[mpc:near-duplicates]`.
+
+Stacked images (several frames added together along the object's motion so a
+faint object becomes measurable):
+
+- Stacks must be independent: "an image cannot be used in more than one stack"
+  `[mpc:discoveries]`.
+- At least 2 stacks per night, flagged with note `K`; `exp` is the total
+  exposure.
+- The MPC's page on synthetic tracking software says "a significant minority of
+  these unfortunately contain false detections" and asks for "typically 20+"
+  images, dithering, and high confidence thresholds: "Do not submit marginal or
+  noisy detections" `[mpc:tycho-tracker]`.
+
+**Derived:** automatic detection must feed a review step, with the evidence for
+each candidate laid out for a person to judge. Nothing is sent without an
+explicit approval.
+
+### 2.5 Naming and identification
+
+- Known objects are named by number or provisional designation. The packed
+  (fixed-width) forms used in MPC1992 and in the orbit files have encodings for
+  numbers above 619999 and, since 2024, for more than 15500 designations in a
+  half-month `[mpc:packed-designations]`, `[mpc:provisional-designations]`.
+- An unidentified object gets a label we invent (`trkSub`). It must not look
+  like an MPC designation and must not be reused for a different object at the
+  same site `[mpc:reporting]`.
+- Objects on the NEO Confirmation Page (the MPC's list of unconfirmed
+  near-Earth object candidates awaiting follow-up) must be reported under their
+  listed designation `[mpc:neocp-notes]`.
+- The MPC's `digest2` program scores how likely a short run of positions is to
+  belong to a near-Earth object. Candidates scoring about 65 or more are posted
+  for follow-up `[mpc:processing]`. Its README states "Public domain" as its
+  license `[mpc:digest2-readme]`.
+
+### 2.6 Data the pipeline needs from the MPC
+
+| File | Contents | Stated update rate | Size observed 2026-12-10 |
+|---|---|---|---|
+| `MPCORB.DAT` | Orbits of all minor planets | Daily | 324567074 bytes (about 325 MB); 95425755 bytes gzipped |
+| `NEA.txt` | Near-Earth asteroid orbits | A few times a day | not recorded |
+| `DAILY.DAT` | The latest day's orbit changes | Daily | not recorded |
+| `CometEls.txt` | Comet orbits | A few times a month | not downloaded |
+| `ObsCodes.html` | Observatory codes and coordinates | Several times a month | not recorded |
+| `neocp.txt` | Current confirmation page candidates | Many times a night | not recorded |
+
+Sources: `[mpc:data-page]` (an archived copy; the live page refused automated
+download), `[mpc:http-head]`.
+
+No MPC service was found that returns every known object in a patch of sky in
+bulk. **Derived:** identification of known objects has to run locally from
+these files.
+
+## 3. What Astrometrica does
+
+Astrometrica 4.17.1.471 (2026-11-26) is a closed-source 32-bit Windows program
+`[am:download]`, `[am:versions]`. Its documented feature set, grouped by the
+job each feature does:
+
+| Area | What it does | Limits worth noting |
+|---|---|---|
+| Image input | "Reads FITS (8, 16 and 32 bit integer files) and SBIG image files" `[am:main]`. Reads time, exposure, pointing, binning and basic coordinate keywords | No color or Bayer support: the program contains the message "Can not read RGB or 3 dimensional FITS file" `[am:exe]`. Focal length and pixel size come from settings, not the header |
+| Time handling | Header time may be start, middle or end of exposure; a fixed offset and a delay can be applied; the user confirms the time of every image `[am:help-ccd]` | Confirmation is manual |
+| Calibration | 1 dark frame and 1 flat field, applied on load `[am:help-dark]` | No bias, no master building, no bad-pixel map |
+| Detection | A Gaussian profile is fitted at every pixel above a threshold; detections are kept if their width, fit quality and saturation pass `[am:psf-paper]`, `[am:help-program]` | Symmetric Gaussian only |
+| Plate solving | Matches the brightest image stars to the brightest catalog stars, given an approximate center, focal length and rotation; fits linear, quadratic or cubic plate constants `[am:help-program]` | Needs a pointing hint; the matching method is not documented |
+| Catalogs | Gaia DR3, ATLAS-REFCAT 2, UCAC4, PPMXL, CMC-15, online through the VizieR service or from local copies `[am:catalogs]`, `[am:exe]` | |
+| Photometry | Aperture flux with a per-image zero point fitted from reference stars in a chosen band `[am:help-program]` | |
+| Moving object detection | Runs "on a set of three or more images" `[am:help-mod]`; "only available for a minimum of 3 and a maximum of 6 images" `[am:versions]` | No speed or direction settings. The linking method is not documented |
+| Verification | One dialog per candidate: blinking cutout, profile plot, measurements, accept or reject `[am:help-verification]` | Always manual |
+| Track and stack | Shifts and adds images along a motion entered by hand or taken from the orbit file; add, average or median. The result refers to "the mean date and time of all the individual images" `[am:help-tutorial3]` | Motion must be known in advance |
+| Known objects | Overlay of predicted positions from `MPCORB.DAT`; a list of objects "within 1° of the measured position" `[am:help-objectid]` | Positions are computed without planetary perturbations `[am:help-overlay]` |
+| Reporting | ADES PSV since version 4.13.0.451 (2023-08-23); ADES 2022 since 4.16.0.460 `[am:versions]`. A log with the plate solution and per-star residuals; a photometry report | No HTTPS submission is documented |
+| Display | Blink, zoom, magnifier, contrast, invert, markings, residual vectors | |
+| Automation | None found: no command line, scripting or batch mode | |
+
+A parameter-level inventory (every settings field with its default) is in the
+research notes and will move into the configuration reference when that is
+written.
+
+## 4. What the data looks like here
+
+Observed on 2026-12-10 in 3 light frames sampled from the local archive, 2
+written by N.I.N.A. and 1 by TheSky:
+
+| Property | Value | Consequence |
+|---|---|---|
+| Size | 9576 x 6388 pixels (61 megapixels), 16-bit | 245 MB per frame as 32-bit floats (**derived:** 9576 x 6388 x 4 bytes) |
+| Sensor | One-shot color, `BAYERPAT = RGGB` | Each pixel sees 1 of 3 colors. Astrometrica cannot read this |
+| Scale | 0.60 arcseconds per pixel (**derived:** 206.265 x 3.76 um / 1295 mm) | Inside the MPC's 2 arcsecond limit, with room to bin |
+| Exposure | 120 to 300 seconds | A main-belt asteroid moves several pixels during one exposure and will be slightly trailed |
+| Coordinates in header | None. The N.I.N.A. frames carry approximate `RA` and `DEC`; the TheSky frame carries neither | Objectica must plate solve, sometimes with no hint |
+| Time | `DATE-OBS` in all 3; `DATE-AVG` only from N.I.N.A. | In one frame `DATE-AVG` is 0.67 s later than `DATE-OBS` plus half of `EXPTIME` (**derived** from those 3 header values). Which one is the true midpoint is **open** |
+| Site longitude | N.I.N.A. writes `-110.986`; TheSky writes `+110 59 09.60` | The sign convention differs by capture program |
+
+A sample of 3 frames from 1 camera does not describe the whole archive. The
+archive also holds frames from at least 3 other rig names.
+
+## 5. Requirements
+
+Priorities: **must** is needed for a first MPC-acceptable submission, **should**
+is needed for parity with Astrometrica or for unattended use, **may** goes
+beyond both.
+
+### 5.1 Frames and time
+
+- R-101 (must): read FITS in 8, 16 and 32-bit integer and 32 and 64-bit
+  floating point, including compressed FITS.
+- R-102 (must): handle Bayer-mosaic frames without interpolating colors into
+  one another, since interpolation moves star centers.
+- R-103 (must): map header keywords through a per-program dialect table held as
+  data, covering at least N.I.N.A., TheSky and ASIAir.
+- R-104 (must): derive mid-exposure UTC by a rule that is explicit per rig
+  (which keyword, start or middle or end, fixed delay) and record the rule used
+  with every measurement.
+- R-105 (must): hold site coordinates in configuration and check header values
+  against them, reporting a mismatch instead of trusting either silently.
+- R-106 (should): apply dark, flat and bias calibration from master frames,
+  with a bad-pixel map.
+- R-107 (should): group frames into sets by field, rig and night without being
+  told.
+
+### 5.2 Astrometry and photometry
+
+- R-201 (must): detect sources and fit each with a profile model, giving
+  position, flux, width, signal to noise and fit quality.
+- R-202 (must): plate solve with no pointing hint, and faster with one.
+- R-209 (should): gather pointing, image scale and site hints from every
+  source available, in a fixed order of trust: coordinates already in the
+  header, Objectica's own earlier solutions for the same rig and field, the
+  StarBase index, and NightWatcher2. Record which source supplied the hint.
+- R-203 (must): reference positions from Gaia DR3 with proper motion applied to
+  the epoch of the frame, from a local copy, with an online fallback.
+- R-204 (must): fit a distortion model of selectable order with outlier
+  rejection, and report per-star residuals.
+- R-205 (must): produce a 1-sigma uncertainty for every position and magnitude
+  that combines centroid noise with the plate solution's own scatter, and test
+  those uncertainties against the residuals actually obtained on known objects.
+- R-206 (must): fit a photometric zero point per frame in a band the MPC
+  accepts, and record which band and catalog.
+- R-207 (should): write the solution back as standard coordinate keywords.
+- R-208 (should): measure trailed images, since the exposures here trail most
+  moving objects.
+
+### 5.3 Finding objects
+
+- R-301 (must): predict where every known minor planet and comet falls in a
+  frame set from local orbit files, including the effect of the observer's
+  position on the Earth, and measure at those places.
+- R-302 (must): keep the local orbit files current on the MPC's update rate.
+- R-303 (should): link detections across any number of frames into tracklets
+  (runs of positions of one object), rejecting anything stationary. No fixed
+  limit of 6 frames.
+- R-304 (should): stack frames along a given motion (track and stack), with
+  add, average and median.
+- R-305 (may): search a grid of motions with no prior knowledge (synthetic
+  tracking), on a GPU when present.
+- R-306 (may): detect long streaks from fast objects and artificial satellites.
+- R-307 (should): compute positions of known objects with planetary
+  perturbations, so residuals are meaningful.
+- R-308 (may): identify artificial satellites so they are not reported as
+  minor planets.
+
+### 5.4 Review
+
+- R-401 (must): no measurement leaves the machine without an explicit approval
+  by a person.
+- R-402 (must): present each candidate with its evidence: blinking cutouts,
+  profile fit, per-frame measurements, motion fit, nearby known objects.
+- R-403 (should): blink, zoom, contrast, invert and overlay controls equivalent
+  to Astrometrica's.
+- R-404 (should): record who approved what and when, with the software version
+  and settings that produced it.
+
+### 5.5 Reporting and submission
+
+- R-501 (must): write ADES in XML and PSV and validate against the IAU schema
+  before anything else is done with the file.
+- R-502 (must): enforce the tracklet rules of section 2.4 mechanically: no
+  single positions, no near-duplicates, independent stacks, uncertainty
+  precision.
+- R-503 (must): read the MPC's lists of valid catalogs, bands and observatory
+  codes at run time.
+- R-504 (should): export MPC1992.
+- R-505 (should): upload over HTTPS, to the test endpoint by default, and poll
+  for the outcome within the MPC's request limit.
+- R-506 (must): support the observatory code application: pick qualifying
+  near-Earth asteroids for a night, track progress toward 10 objects on 2
+  nights each, and assemble the qualifying report.
+- R-507 (may): score new candidates with `digest2` and handle confirmation page
+  follow-up.
+
+### 5.6 Operation
+
+- R-601 (must): every stage runs from the command line with no display.
+- R-602 (must): a frame set arriving on disk can be processed through to a
+  review-ready report with no interaction.
+- R-603 (must): use all available cores.
+- R-604 (should): use a GPU when present; give results on the CPU that agree
+  within a stated tolerance, checked by the same tests.
+- R-605 (should): a re-run with the same inputs, settings and catalog versions
+  reproduces the same report.
+- R-606 (should): appear in the NightWatcher2 web interface while running, and
+  be triggerable from nightwatcher-ingest.
+- R-607 (should): install from a Debian package with a systemd unit.
+
+## 6. Open questions
+
+1. Answered 2026-12-10: the site holds no observatory code. Section 2.3 sets
+   the first goal.
+2. Which timestamp is the true mid-exposure for each capture program
+   (section 4)?
+3. Which passband should be reported for a one-shot color sensor: the green
+   channel alone calibrated against Gaia G, or something else?
+4. Which ADES version string does the MPC accept today (section 2.1)?
+5. How are corrections to already-accepted measurements submitted? No
+   documented procedure was found.
+6. What residual size does the MPC treat as too large for a new code?
+
+## 7. Sources
+
+All retrieved 2026-12-10. Saved copies with sha256 checksums are kept outside
+the repository; the checksum ledger lists 235 MPC and 215 Astrometrica files.
+MPC documentation pages share the prefix
+`https://docs.minorplanetcenter.net/mpc-ops-docs/`, written `docs:` below.
+
+| Tag | Location |
+|---|---|
+| `[mpc:ades-format]` | docs:observations/ades-format/ |
+| `[mpc:valid-ades-values]` | docs:observations/valid-ades-values/ |
+| `[mpc:reporting]` | docs:astrometry/reporting-observations/ |
+| `[mpc:getting-started]` | docs:astrometry/getting-started/ |
+| `[mpc:discoveries]` | docs:astrometry/discoveries-and-credit/ |
+| `[mpc:processing]` | docs:astrometry/mpc-processing/ |
+| `[mpc:observatory-codes]` | docs:observatory-and-program-codes/observatory-codes/ |
+| `[mpc:command-line-submissions]` | docs:observations/command-line-submissions/ |
+| `[mpc:near-duplicates]` | docs:observations/near-duplicates/ |
+| `[mpc:tycho-tracker]` | docs:observations/tycho-tracker/ |
+| `[mpc:packed-designations]` | docs:designations/packed-designations/ |
+| `[mpc:provisional-designations]` | docs:designations/provisional-designations/ |
+| `[mpc:neocp-notes]` | docs:data-and-services/neocp-notes/ |
+| `[mpc:faqs]` | docs:faqs/ |
+| `[mpc:api-submission-status]` | docs:apis/submission-status/ |
+| `[mpc:api-wamo]` | docs:apis/wamo/ |
+| `[mpc:submission-tutorial]` | MPC documentation site, API submission tutorial notebook; locator unknown beyond the saved file name |
+| `[mpc:goodsubmit]` | https://minorplanetcenter.net/iau/info/goodsubmit.xml.txt and goodsubmit.psv.txt |
+| `[mpc:data-page]` | http://web.archive.org/web/20261205065222/https://minorplanetcenter.net/data |
+| `[mpc:http-head]` | HTTP HEAD responses for the files under https://minorplanetcenter.net/iau/MPCORB/ |
+| `[mpc:digest2-readme]` | https://raw.githubusercontent.com/Smithsonian/mpc-public/main/digest2/README.md |
+| `[ades:description]` | https://raw.githubusercontent.com/IAU-ADES/ADES-Master/master/ADES_Description.pdf (title page "Version 16-Mar-2026") |
+| `[ades:submit-xsd]` | https://raw.githubusercontent.com/IAU-ADES/ADES-Master/master/xsd/submit.xsd |
+| `[ades:readme]` | https://raw.githubusercontent.com/IAU-ADES/ADES-Master/master/README.txt |
+| `[am:main]` | http://www.astrometrica.at/astrometrica.html |
+| `[am:download]` | http://www.astrometrica.at/download.html |
+| `[am:versions]` | http://www.astrometrica.at/versions.html |
+| `[am:catalogs]` | http://www.astrometrica.at/catalogs.html |
+| `[am:psf-paper]` | http://www.astrometrica.at/Papers/PointSources.pdf |
+| `[am:help-*]` | Topics of the help file inside http://www.astrometrica.at/Astrometrica.zip: `ccd` is SettingsCCD, `program` is SettingsPrg, `dark` is LoadDarkFrame, `mod` is MovingObjectDetection, `verification` is Verification, `tutorial3` is Tutorial3, `objectid` is ObjectID, `overlay` is KnownObjectOverlay |
+| `[am:exe]` | Text strings read from the program file in the same archive. The program was not run. A string shows that a message or label exists, not how the program behaves |
+
+What has and has not been checked: the 29 quoted passages in this document
+were machine-checked against the saved copies on 2026-12-10 and all 29 were
+found. Tables of field
+names, column layouts and update rates were read from the sources but not
+checked item by item. No independent review of this document has been done.
