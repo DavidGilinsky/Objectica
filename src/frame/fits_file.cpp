@@ -127,11 +127,15 @@ Header::number(const std::string &key) const
     return v;
 }
 
-Fits_frame
-read_fits(const std::string &path, bool with_pixels)
+namespace {
+
+// Opens `path`, moves to its first 2-dimensional image and reads its header.
+// On return guard.file is open at that image.
+void
+open_image(const std::string &path, File_guard &guard, long &width,
+    long &height, Header &header)
 {
     int status = 0;
-    File_guard guard;
     // The "diskfile" form takes the name literally; the ordinary open would
     // read brackets and plus signs in a file name as instructions.
     if (fits_open_diskfile(&guard.file, path.c_str(), READONLY, &status)) {
@@ -170,7 +174,6 @@ read_fits(const std::string &path, bool with_pixels)
         throw std::runtime_error(path + ": no 2-dimensional image found");
     }
 
-    Fits_frame frame;
     int card_count = 0;
     if (fits_get_hdrspace(f, &card_count, nullptr, &status)) {
         fail(path, status);
@@ -195,23 +198,93 @@ read_fits(const std::string &path, bool with_pixels)
         } else {
             card.value = raw;
         }
-        frame.header.add(std::move(card));
+        header.add(std::move(card));
     }
+    width = naxes[0];
+    height = naxes[1];
+}
 
-    frame.image.width = naxes[0];
-    frame.image.height = naxes[1];
+void
+read_image_rows(const std::string &path, fitsfile *f, long width,
+    long first_row, long count, float *out)
+{
+    int status = 0;
+    long first[3] = {1, first_row + 1, 1};
+    int any_null = 0;
+    if (fits_read_pix(f, TFLOAT, first,
+        static_cast<long long>(width) * count, nullptr, out, &any_null,
+        &status)) {
+        fail(path, status);
+    }
+}
+
+}  // namespace
+
+Fits_frame
+read_fits(const std::string &path, bool with_pixels)
+{
+    File_guard guard;
+    Fits_frame frame;
+    open_image(path, guard, frame.image.width, frame.image.height,
+        frame.header);
     if (with_pixels) {
-        const long long count =
-            static_cast<long long>(naxes[0]) * naxes[1];
-        frame.image.pixels.resize(static_cast<std::size_t>(count));
-        long first[3] = {1, 1, 1};
-        int any_null = 0;
-        if (fits_read_pix(f, TFLOAT, first, count, nullptr,
-            frame.image.pixels.data(), &any_null, &status)) {
-            fail(path, status);
-        }
+        frame.image.pixels.resize(static_cast<std::size_t>(
+            frame.image.width * frame.image.height));
+        read_image_rows(path, guard.file, frame.image.width, 0,
+            frame.image.height, frame.image.pixels.data());
     }
     return frame;
+}
+
+Fits_rows::Fits_rows(const std::string &path) : path_(path)
+{
+    File_guard guard;
+    open_image(path, guard, width_, height_, header_);
+    file_ = guard.file;
+    guard.file = nullptr;
+}
+
+Fits_rows::~Fits_rows()
+{
+    if (file_ != nullptr) {
+        int status = 0;
+        fits_close_file(static_cast<fitsfile *>(file_), &status);
+    }
+}
+
+long
+Fits_rows::width() const
+{
+    return width_;
+}
+
+long
+Fits_rows::height() const
+{
+    return height_;
+}
+
+void
+Fits_rows::read_rows(long first_row, long count, float *out)
+{
+    if (first_row < 0 || count < 0 || first_row + count > height_) {
+        throw std::runtime_error(path_ + ": rows requested outside the "
+            "image");
+    }
+    read_image_rows(path_, static_cast<fitsfile *>(file_), width_, first_row,
+        count, out);
+}
+
+const Header &
+Fits_rows::header() const
+{
+    return header_;
+}
+
+const std::string &
+Fits_rows::path() const
+{
+    return path_;
 }
 
 bool

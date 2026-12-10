@@ -31,9 +31,14 @@ PixInsight.
 rig, night, filter and set of camera settings). A frame's rig name is taken
 first from the archive path, as nightwatcher-ingest filed it, through the
 `archive` layout in the observatory file; Objectica's own match rules are the
-fallback. Still to come in M1: stored calibration selections per sequence
-with rig defaults and suggestions, building masters from raw calibration
-frames, and a bad-pixel map with hot pixel repair.
+fallback.
+
+`objectica master` builds a master dark, flat or bias from raw calibration
+frames (`src/calib/master.cpp`): strip-wise reading under a memory budget, a
+clipped mean per pixel, checks that the inputs belong together. Still to come
+in M1: stored calibration selections per sequence with rig defaults and
+suggestions (a sequence with neither is held for a person, by David's
+decision), and a bad-pixel map with hot pixel repair.
 
 The observatory file is searched for at `--observatory`, then
 `$OBJECTICA_OBSERVATORY`, then `~/.config/objectica/observatory.json`, then
@@ -59,7 +64,8 @@ CI adds `-DCMAKE_CXX_FLAGS=-Werror`. Keep the build free of warnings.
 src/core/     what every library needs: build information, parallel_ranges
 src/frame/    FITS and XISF input, FITS output, dialect table, observatory
               file, time and angle parsing, Bayer planes
-src/calib/    sequence grouping, calibration arithmetic, WBPP log reader
+src/calib/    sequence grouping, master building, calibration arithmetic,
+              WBPP log reader
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values

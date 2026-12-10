@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <mutex>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -27,6 +28,7 @@
 #include "calibrate.hpp"
 #include "dialect.hpp"
 #include "fits_file.hpp"
+#include "master.hpp"
 #include "objectica/version.hpp"
 #include "observatory.hpp"
 #include "parallel.hpp"
@@ -323,13 +325,250 @@ trimmed_number(double v)
     return buf;
 }
 
+std::string
+or_none(const std::string &path)
+{
+    return path.empty() ? "none" : path;
+}
+
+// The FITS files named directly or found under the folders given, sorted.
+std::vector<std::string>
+gather_fits(const std::vector<std::string> &inputs)
+{
+    namespace fs = std::filesystem;
+    std::vector<std::string> files;
+    for (const std::string &input : inputs) {
+        std::error_code ec;
+        if (fs::is_directory(input, ec)) {
+            for (fs::recursive_directory_iterator it(input,
+                fs::directory_options::skip_permission_denied, ec), end;
+                it != end; it.increment(ec)) {
+                if (ec) {
+                    break;
+                }
+                if (it->is_regular_file(ec) && is_fits_name(it->path())) {
+                    files.push_back(it->path().string());
+                }
+            }
+        } else {
+            files.push_back(input);
+        }
+    }
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
+// Builds a master dark, flat or bias from raw calibration frames.
+int
+cmd_master(int argc, char **argv)
+{
+    std::string dialects_option, output, type_option, subtract_path;
+    std::vector<std::string> inputs;
+    bool no_subtract = false;
+    double sigma = 3.0;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "--dialects" && has_value) {
+            dialects_option = argv[++i];
+        } else if ((arg == "-o" || arg == "--output") && has_value) {
+            output = argv[++i];
+        } else if (arg == "--type" && has_value) {
+            type_option = argv[++i];
+        } else if (arg == "--subtract" && has_value) {
+            subtract_path = argv[++i];
+        } else if (arg == "--no-subtract") {
+            no_subtract = true;
+        } else if (arg == "--sigma" && has_value) {
+            sigma = std::atof(argv[++i]);
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica master: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else {
+            inputs.push_back(arg);
+        }
+    }
+    if (inputs.empty() || output.empty() || !(sigma > 0.0)) {
+        std::cerr
+            << "Usage: objectica master -o <master.fits> [--type "
+               "dark|flat|bias]\n"
+               "           [--subtract <master> | --no-subtract] "
+               "[--sigma <k>]\n"
+               "           [--dialects <table>] <folder or file>...\n"
+               "  Combines raw calibration frames of one kind and one set "
+               "of camera\n"
+               "  settings into a master frame.\n"
+               "  --type         the kind expected; without it the frames "
+               "must simply agree\n"
+               "  --subtract     for flats: a master dark of the flats' "
+               "exposure, or a\n"
+               "                 master bias, taken off each flat first\n"
+               "  --no-subtract  for flats: combine them as they are\n"
+               "  --sigma        how far from the middle a value may be "
+               "before it is\n"
+               "                 left out, in robust standard deviations "
+               "[3]\n";
+        return EXIT_FAILURE;
+    }
+
+    using namespace objectica;
+    const Dialect_table table =
+        load_dialect_table(find_dialect_table(dialects_option));
+    const std::vector<std::string> files = gather_fits(inputs);
+    if (files.empty()) {
+        std::cerr << "objectica master: no FITS files found\n";
+        return EXIT_FAILURE;
+    }
+
+    // Open every frame; each stays open so its rows can be read in strips.
+    const bool parallel_io = fits_reading_is_thread_safe();
+    std::vector<std::unique_ptr<Fits_rows>> open(files.size());
+    parallel_ranges(static_cast<long>(files.size()), parallel_io ? 0 : 1,
+        [&](long begin, long end) {
+            for (long i = begin; i < end; ++i) {
+                const std::size_t n = static_cast<std::size_t>(i);
+                open[n] = std::make_unique<Fits_rows>(files[n]);
+            }
+        });
+    std::vector<Frame_meta> metas;
+    std::vector<std::pair<long, long>> sizes;
+    std::vector<Row_source *> sources;
+    for (const auto &f : open) {
+        metas.push_back(resolve_frame_meta(f->header(), table));
+        sizes.emplace_back(f->width(), f->height());
+        sources.push_back(f.get());
+    }
+
+    Frame_type type = metas.front().frame_type;
+    if (!type_option.empty()) {
+        if (type_option == "dark") {
+            type = Frame_type::Dark;
+        } else if (type_option == "flat") {
+            type = Frame_type::Flat;
+        } else if (type_option == "bias") {
+            type = Frame_type::Bias;
+        } else {
+            std::cerr << "objectica master: --type must be dark, flat or "
+                         "bias\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (type != Frame_type::Dark && type != Frame_type::Flat &&
+        type != Frame_type::Bias) {
+        std::cerr << "objectica master: " << files.front() << " is a "
+                  << frame_type_name(type)
+                  << " frame; masters are built from dark, flat or bias "
+                     "frames\n";
+        return EXIT_FAILURE;
+    }
+    const Input_check check = check_master_inputs(metas, sizes, type);
+    std::printf("%-18s%zu %s frames, %ld x %ld\n", "combining",
+        files.size(), frame_type_name(type), sizes.front().first,
+        sizes.front().second);
+    for (const std::string &w : check.warnings) {
+        std::printf("%-18s%s\n", "warning", w.c_str());
+    }
+    if (!check.errors.empty()) {
+        for (const std::string &e : check.errors) {
+            std::fprintf(stderr, "objectica master: %s\n", e.c_str());
+        }
+        return EXIT_FAILURE;
+    }
+
+    Master_options options;
+    options.reject_sigma = sigma;
+    Fits_frame subtract;
+    if (type == Frame_type::Flat) {
+        // A flat still carrying its bias level under-corrects vignetting,
+        // so what to take off is asked for, not assumed.
+        if (subtract_path.empty() && !no_subtract) {
+            std::cerr << "objectica master: for flats give --subtract "
+                         "<master dark of the flats' exposure, or master "
+                         "bias>,\n  or --no-subtract to combine them as "
+                         "they are\n";
+            return EXIT_FAILURE;
+        }
+        if (!subtract_path.empty()) {
+            subtract = read_frame(subtract_path, true);
+            options.subtract = &subtract.image;
+            options.subtract_adu_scale = subtract.adu_scale;
+        }
+        options.normalize = true;
+        if (metas.front().bayer_pattern) {
+            const auto layout = make_cfa_layout(*metas.front().bayer_pattern,
+                metas.front().bayer_x_offset, metas.front().bayer_y_offset,
+                metas.front().bottom_up, sizes.front().second);
+            if (layout) {
+                options.flat_group = cfa_groups(layout->cell);
+            }
+        }
+    } else if (!subtract_path.empty() || no_subtract) {
+        std::cerr << "objectica master: --subtract and --no-subtract apply "
+                     "to flats only\n";
+        return EXIT_FAILURE;
+    }
+
+    const Master_result result = build_master(sources, options, parallel_io);
+
+    const char *label = type == Frame_type::Dark ? "Master Dark" :
+        type == Frame_type::Flat ? "Master Flat" : "Master Bias";
+    std::vector<Card> extra;
+    Card kind;
+    kind.key = "IMAGETYP";
+    kind.value = label;
+    kind.is_string = true;
+    kind.comment = "built by objectica " OBJECTICA_VERSION;
+    extra.push_back(kind);
+    Card ncombine;
+    ncombine.key = "NCOMBINE";
+    ncombine.value = std::to_string(result.frames);
+    ncombine.comment = "frames combined";
+    extra.push_back(ncombine);
+    if (check.has_temp) {
+        Card temp;
+        temp.key = "CCD-TEMP";
+        temp.value = number_text(check.mean_temp_c, 2);
+        temp.comment = "mean sensor temperature of the frames, C";
+        extra.push_back(temp);
+    }
+    const double values = static_cast<double>(result.frames) *
+        static_cast<double>(sizes.front().first) *
+        static_cast<double>(sizes.front().second);
+    char line[200];
+    std::vector<std::string> history;
+    std::snprintf(line, sizeof line, "objectica master %s: %d %s frames, "
+        "values beyond %.2f robust sigma left out", OBJECTICA_VERSION,
+        result.frames, frame_type_name(type), sigma);
+    history.push_back(line);
+    std::snprintf(line, sizeof line, "left out %ld of %.0f values (%.4f%%)",
+        result.rejected_values, values,
+        100.0 * static_cast<double>(result.rejected_values) / values);
+    history.push_back(line);
+    if (type == Frame_type::Flat) {
+        history.push_back("subtracted first: " + or_none(subtract_path));
+        history.push_back("each flat scaled to a mean of 1 per color");
+    }
+    history.push_back("first frame: " +
+        std::filesystem::path(files.front()).filename().string());
+    history.push_back("last frame: " +
+        std::filesystem::path(files.back()).filename().string());
+    write_fits_float(output, result.image, open.front()->header(), extra,
+        history);
+
+    std::printf("%-18s%s\n", "written", output.c_str());
+    std::printf("%-18s%ld of %.0f (%.4f%%)\n", "values left out",
+        result.rejected_values, values,
+        100.0 * static_cast<double>(result.rejected_values) / values);
+    return EXIT_SUCCESS;
+}
+
 // Lists the sequences found among the light frames under the given folders
 // and files: which frames belong together, and so what calibration frames
 // will have to be chosen for.
 int
 cmd_sequences(int argc, char **argv)
 {
-    namespace fs = std::filesystem;
     std::string dialects_option, observatory_option;
     std::vector<std::string> inputs;
     bool show_warnings = false;
@@ -363,25 +602,7 @@ cmd_sequences(int argc, char **argv)
     const Observatory obs =
         obs_path.empty() ? Observatory() : load_observatory(obs_path);
 
-    std::vector<std::string> files;
-    for (const std::string &input : inputs) {
-        std::error_code ec;
-        if (fs::is_directory(input, ec)) {
-            for (fs::recursive_directory_iterator it(input,
-                fs::directory_options::skip_permission_denied, ec), end;
-                it != end; it.increment(ec)) {
-                if (ec) {
-                    break;
-                }
-                if (it->is_regular_file(ec) && is_fits_name(it->path())) {
-                    files.push_back(it->path().string());
-                }
-            }
-        } else {
-            files.push_back(input);
-        }
-    }
-    std::sort(files.begin(), files.end());
+    const std::vector<std::string> files = gather_fits(inputs);
 
     // Headers only, read on every core when the FITS library allows it.
     std::vector<Sequence_frame> frames(files.size());
@@ -464,12 +685,6 @@ cmd_sequences(int argc, char **argv)
             "not applied\n");
     }
     return EXIT_SUCCESS;
-}
-
-std::string
-or_none(const std::string &path)
-{
-    return path.empty() ? "none" : path;
 }
 
 // Calibrates one light frame with the masters named on the command line.
@@ -703,6 +918,8 @@ const Command k_commands[] = {
         "from", cmd_frame},
     {"sequences", "list the sequences among the light frames in a folder",
         cmd_sequences},
+    {"master", "build a master dark, flat or bias from raw calibration "
+        "frames", cmd_master},
     {"calibrate", "subtract a master dark and divide by a master flat that "
         "you choose", cmd_calibrate},
 };
