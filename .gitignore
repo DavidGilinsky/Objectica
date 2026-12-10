@@ -1,0 +1,67 @@
+# ---------------------------------------------------------------------------
+# Author:        David Gilinsky
+# File:          .gitignore
+# Purpose:       Git ignore rules: build output, packaging artifacts, local
+#                secrets, editor state, the research evidence ledger, and
+#                astronomical image and catalog data.
+# Created:       2026-12-10
+# Last Modified: 2026-12-10
+# Version:       0.0.1
+# License:       GPL-3.0-or-later
+# ---------------------------------------------------------------------------
+
+# ---- Build directories ----
+/build/
+/build-*/
+/pkg/
+/out/
+/install/
+obj-*/
+
+# ---- CMake artifacts ----
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+CPackConfig.cmake
+CPackSourceConfig.cmake
+_CPack_Packages/
+install_manifest.txt
+Testing/
+compile_commands.json
+.cmake/
+
+# ---- Compiled output ----
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.deb
+
+# ---- Local secrets and configuration ----
+*.env
+*.pem
+*.key
+
+# ---- Editor and tool state ----
+.qodo/
+.vscode/
+.idea/
+*.swp
+*~
+__pycache__/
+
+# ---- Research evidence ledger ----
+# Raw retrievals of third-party pages (MPC, Astrometrica and others). Kept
+# local: the copies are other people's copyrighted material, and the ledger
+# files record each URL and sha256 so any of it can be fetched again.
+/evidence/
+
+# ---- Astronomical data ----
+*.fits
+*.fit
+*.fts
+*.fz
+*.xisf
+MPCORB.DAT*
