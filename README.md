@@ -5,7 +5,7 @@
                  summary, requirements summary, and current status.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.1.0
+  Version:       0.1.1
   License:       GPL-3.0-or-later
 -->
 
@@ -19,15 +19,17 @@ worldwide and computes orbits from them.
 
 ## Status
 
-**Milestone 0 of 10: the scaffold.** The repository builds, and the
-`objectica` program reports its version and build details. No astronomy code
-exists yet. Everything under "Planned features" describes what is planned, as
+**Milestone 1 of 10, in progress: frames.** The `objectica frame` command
+reads a FITS frame and reports what its header says in one vocabulary,
+whichever capture program wrote it (N.I.N.A., TheSky, ASIAir or PixInsight),
+with the keyword each fact came from. Calibration and everything after it are
+not built. Everything under "Planned features" describes what is planned, as
 of 2026-12-10. The two documents behind this page are drafts and have not had
 an independent review:
 
 - [docs/requirements.md](docs/requirements.md): what the MPC asks of a
   submission, the feature set of the Windows program Astrometrica, what the
-  professional surveys already cover, and 70 numbered requirements.
+  professional surveys already cover, and 71 numbered requirements.
 - [docs/architecture.md](docs/architecture.md): components, data flow,
   technology choices, the decisions made so far, and a build order of 10
   milestones.
@@ -262,16 +264,17 @@ the least certain.
 
 ## Building
 
-What exists today needs only a C++17 compiler and CMake 3.16 or later:
+What exists today needs a C++17 compiler, CMake 3.16 or later, pkg-config and
+CFITSIO (`libcfitsio-dev` on Debian and Ubuntu):
 
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
-./build/objectica info
+./build/objectica frame some_frame.fits
 ```
 
-Later milestones add CFITSIO, WCSLIB, Eigen, libcurl, libxml2 and MariaDB
+Later milestones add WCSLIB, Eigen, libcurl, libxml2 and MariaDB
 Connector/C, plus ASSIST and REBOUND for orbit integration. CUDA will be
 optional at build time. External data files are fetched after installation.
 

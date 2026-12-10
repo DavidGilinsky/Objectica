@@ -301,8 +301,48 @@ written by N.I.N.A. and 1 by TheSky:
 | Scale | 0.60 arcseconds per pixel (**derived:** 206.265 x 3.76 um / 1295 mm) | Inside the MPC's 2 arcsecond limit, with room to bin |
 | Exposure | 120 to 300 seconds | A main-belt asteroid moves several pixels during one exposure and will be slightly trailed |
 | Coordinates in header | None. The N.I.N.A. frames carry approximate `RA` and `DEC`; the TheSky frame carries neither | Objectica must plate solve, sometimes with no hint |
-| Time | `DATE-OBS` in all 3; `DATE-AVG` only from N.I.N.A. | In one frame `DATE-AVG` is 0.67 s later than `DATE-OBS` plus half of `EXPTIME` (**derived** from those 3 header values). Which one is the true midpoint is **open** |
+| Time | `DATE-OBS` in all 3; `DATE-AVG` only from N.I.N.A. | In one frame `DATE-AVG` is 0.67 s later than `DATE-OBS` plus half of `EXPTIME` (**derived** from those 3 header values). The whole archive is measured below |
 | Site longitude | N.I.N.A. writes a negative decimal value for this western site; TheSky writes the same longitude as a positive value in degrees, minutes and seconds | The sign convention differs by capture program |
+
+#### Mid-exposure time in N.I.N.A. frames
+
+Measured on 2026-12-10 with `objectica frame` logic over all 4667 N.I.N.A.
+light frames in the archive that carry `DATE-AVG`. The quantity is `DATE-AVG`
+minus (`DATE-OBS` plus half of `EXPTIME`), in seconds; 0 would mean the 2
+ways of computing the midpoint agree.
+
+| Difference | Frames |
+|---|---|
+| below -1 s | 1 |
+| 0.4 to 0.7 s | 4439 (95.1%; **derived:** 4439 / 4667) |
+| 0.7 to 1.5 s | 88 |
+| above 1.5 s, up to 4.7 s | 139 |
+
+The median is 0.554 s. Darks and flats from the same program sit at 0.50 to
+0.65 s for exposures from 3.6 to 300 s, so the offset does not scale with
+exposure length.
+
+The single frame at -11.7 s was the first after a 32 minute gap, and the next
+frame began 292.7 s after it, less than its stated 300 s exposure
+(**derived** from the 2 `DATE-OBS` values). So `EXPTIME` there is the
+requested exposure, not the one that happened.
+
+Two explanations fit these numbers and they point in opposite directions.
+**Open:**
+
+- `DATE-AVG` is computed from when the exposure really started and ended. Then
+  it is the better midpoint, and it alone is right for an interrupted
+  exposure. The steady 0.55 s would be a real delay between `DATE-OBS` and
+  the shutter opening.
+- `DATE-AVG` is the midpoint between the start and the moment the image
+  arrived at the computer. Then it runs late by half the download time, the
+  steady 0.55 s is half a 1.1 s download, and the 139 frames near 4 s are
+  nights when downloads were slow. `DATE-OBS` plus half the exposure would
+  be right, except for interrupted exposures.
+
+Only a test against an external time reference settles which. Until then the
+difference between the 2 midpoints is itself useful: a frame where it departs
+from the rig's usual value has uncertain timing whichever explanation holds.
 
 A sample of 3 frames from 1 camera does not describe the whole archive. The
 archive also holds frames from at least 3 other rig names.
@@ -403,6 +443,11 @@ beyond both.
 - R-104 (must): derive mid-exposure UTC by a rule that is explicit per rig
   (which keyword, start or middle or end, fixed delay) and record the rule used
   with every measurement.
+- R-108 (must): where a header offers 2 ways to compute the mid-exposure time,
+  compute both, record their difference, and mark the frame's timing as
+  suspect when the difference departs from the rig's usual value by more than
+  a set tolerance. A suspect frame is not measured for an MPC report unless a
+  person overrides it.
 - R-105 (must): hold site coordinates in configuration and check header values
   against them, reporting a mismatch instead of trusting either silently.
 - R-106 (should): apply dark, flat and bias calibration from master frames,
@@ -587,8 +632,8 @@ beyond both.
 
 1. Answered 2026-12-10: the site holds no observatory code. Section 2.3 sets
    the first goal.
-2. Which timestamp is the true mid-exposure for each capture program
-   (section 4)?
+2. Which timestamp is the true mid-exposure for each capture program?
+   Section 4 gives the measurements and the 2 explanations they allow.
 3. Which passband should be reported for a one-shot color sensor: the green
    channel alone calibrated against Gaia G, or something else?
 4. Which ADES version string does the MPC accept today (section 2.1)?
