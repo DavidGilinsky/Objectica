@@ -79,7 +79,12 @@ run(0 "accepted suggestion" ${OBJECTICA} select --accept --note "test"
 run(0 "0 sequences held" ${OBJECTICA} sequences ${WORK}/light)
 run(0 "selected" ${OBJECTICA} sequences ${WORK}/light)
 run(0 "stored for the sequence" ${OBJECTICA} calibrate
-    -o ${WORK}/cal.fits ${WORK}/light/light_01.fits)
+    -o ${WORK}/cal.fits --mask ${WORK}/mask.fits ${WORK}/light/light_01.fits)
+if(NOT EXISTS ${WORK}/mask.fits)
+    message(FATAL_ERROR "calibrate did not write the bad pixel map")
+endif()
+run(0 "not looked for" ${OBJECTICA} calibrate --no-repair
+    -o ${WORK}/cal_raw.fits ${WORK}/light/light_01.fits)
 if(NOT EXISTS ${WORK}/cal.fits)
     message(FATAL_ERROR "calibrate did not write its output")
 endif()

@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "bad_pixels.hpp"
 #include "bayer.hpp"
 #include "build_info.hpp"
 #include "calibrate.hpp"
@@ -1157,6 +1158,9 @@ cmd_calibrate(int argc, char **argv)
 {
     std::string dialects_option, observatory_option, output, light_path;
     std::string dark_option, flat_option, bias_option, store_option;
+    std::string mask_output;
+    bool repair = true;
+    double hot_adu = 100.0;
     std::vector<std::string> wbpp_dirs;
     bool plan_only = false;
     bool from_wbpp = false;
@@ -1181,6 +1185,12 @@ cmd_calibrate(int argc, char **argv)
             output = argv[++i];
         } else if (arg == "--plan") {
             plan_only = true;
+        } else if (arg == "--no-repair") {
+            repair = false;
+        } else if (arg == "--hot-adu" && has_value) {
+            hot_adu = std::atof(argv[++i]);
+        } else if (arg == "--mask" && has_value) {
+            mask_output = argv[++i];
         } else if (arg == "--from-wbpp") {
             from_wbpp = true;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -1194,7 +1204,8 @@ cmd_calibrate(int argc, char **argv)
             return EXIT_FAILURE;
         }
     }
-    if (light_path.empty() || (!plan_only && output.empty())) {
+    if (light_path.empty() || (!plan_only && output.empty()) ||
+        !(hot_adu > 0.0)) {
         std::cerr
             << "Usage: objectica calibrate [--plan | -o <out.fits>]\n"
                "           [--dark <f>] [--flat <f>] [--bias <f>]\n"
@@ -1216,7 +1227,18 @@ cmd_calibrate(int argc, char **argv)
                "adds to the\n"
                "                folders named in the observatory file\n"
                "  --plan        show which masters would be used; write "
-               "nothing\n";
+               "nothing\n"
+               "  Bad pixels (hot in the master dark, or of abnormal "
+               "response in the\n"
+               "  master flat) are replaced from good neighbors of their "
+               "own color.\n"
+               "  --hot-adu <n> how far above its surroundings a master "
+               "dark pixel must\n"
+               "                be, in camera units, to count as hot "
+               "[100]\n"
+               "  --mask <f>    also write the map of bad pixels, as an "
+               "8-bit FITS file\n"
+               "  --no-repair   find no bad pixels and repair none\n";
         return EXIT_FAILURE;
     }
 
@@ -1389,8 +1411,23 @@ cmd_calibrate(int argc, char **argv)
         options.flat_group = cfa_groups(layout->cell);
         by_color = true;
     }
-    const Calibration_result result =
+    Calibration_result result =
         calibrate(light.image, bias, dark, flat, options);
+
+    // Bad pixels, from the same masters that were just applied. The map
+    // belongs to them: it needs no separate choosing.
+    Bad_pixel_map bad;
+    Repair_result repaired;
+    const bool can_repair =
+        repair && (dark.image != nullptr || flat.image != nullptr);
+    if (can_repair) {
+        Bad_pixel_options bad_options;
+        bad_options.hot_adu = hot_adu;
+        bad_options.cfa = by_color;
+        bad = find_bad_pixels(dark.image, dark.adu_scale, flat.image,
+            bad_options);
+        repaired = repair_bad_pixels(result.image, bad, bad_options);
+    }
 
     std::vector<Card> extra;
     Card type;
@@ -1407,7 +1444,40 @@ cmd_calibrate(int argc, char **argv)
     history.push_back(by_color ?
         "flat normalized per color of the mosaic" :
         "flat normalized as a whole");
+    if (can_repair) {
+        char line[200];
+        std::snprintf(line, sizeof line, "bad pixels: %ld hot (over %.0f "
+            "ADU in the dark), %ld low and %ld high response", bad.hot,
+            hot_adu, bad.low_response, bad.high_response);
+        history.push_back(line);
+        std::snprintf(line, sizeof line, "%ld repaired from good neighbors "
+            "of their own color, %ld left as they were", repaired.repaired,
+            repaired.unrepaired);
+        history.push_back(line);
+        Card count;
+        count.key = "NBADPIX";
+        count.value = std::to_string(repaired.repaired);
+        count.comment = "bad pixels repaired";
+        extra.push_back(count);
+    } else {
+        history.push_back("bad pixels: not looked for");
+    }
     write_fits_float(output, result.image, light.header, extra, history);
+    if (!mask_output.empty()) {
+        if (!can_repair) {
+            throw std::runtime_error(
+                "--mask needs bad pixels to have been looked for");
+        }
+        Card source;
+        source.key = "HOTADU";
+        source.value = number_text(hot_adu, 1);
+        source.comment = "hot pixel limit, camera units";
+        write_fits_bytes(mask_output, bad.width, bad.height, bad.flags,
+            {source}, {"objectica bad pixel map " OBJECTICA_VERSION,
+            "1 hot, 2 low response, 4 high response, 8 not repaired",
+            "from master dark: " + or_none(dark_path),
+            "from master flat: " + or_none(flat_path)});
+    }
 
     const double pixels =
         static_cast<double>(light.image.width) * light.image.height;
@@ -1420,6 +1490,19 @@ cmd_calibrate(int argc, char **argv)
     std::printf("%-18s%ld (%.4f%%)\n", "below zero", result.negative_pixels,
         100.0 * static_cast<double>(result.negative_pixels) / pixels);
     std::printf("%-18s%ld\n", "flat too low", result.flat_floor_pixels);
+    if (can_repair) {
+        std::printf("%-18s%ld hot, %ld low response, %ld high response "
+            "(%.4f%% of the frame)\n", "bad pixels", bad.hot,
+            bad.low_response, bad.high_response,
+            100.0 * static_cast<double>(bad.total()) / pixels);
+        std::printf("%-18s%ld repaired, %ld left as they were\n", "",
+            repaired.repaired, repaired.unrepaired);
+        if (!mask_output.empty()) {
+            std::printf("%-18s%s\n", "bad pixel map", mask_output.c_str());
+        }
+    } else {
+        std::printf("%-18s%s\n", "bad pixels", "not looked for");
+    }
     return EXIT_SUCCESS;
 }
 

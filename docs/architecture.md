@@ -221,6 +221,14 @@ GPU after stacking is to be decided from profiles of real frame sets.
   level per color before combining. Masters made
   elsewhere (PixInsight's XISF files, or FITS) can be registered and used as
   they are.
+- **Bad pixels come from the masters in use.** A pixel is marked when the
+  master dark there stands well above its surroundings (hot), or when the
+  master flat there is far from its neighbors of the same color (abnormal
+  response). The map is derived from whichever masters a sequence uses, so
+  it needs no choosing of its own. Marked pixels are replaced by the median
+  of the nearest good pixels of the same color. The map is kept as a file
+  beside the calibrated frame, because a repaired pixel is an estimate and
+  the stages that fit star profiles need to know which pixels those are.
 - **PixInsight's WBPP logs** are an optional import: they can pre-fill
   suggestions for frames that were also processed there. They are also the
   reference the test suite compares Objectica's calibration against.

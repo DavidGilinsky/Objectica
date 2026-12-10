@@ -10,7 +10,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(Objectica
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Detection and measurement of solar system objects for the Minor Planet Center"
     HOMEPAGE_URL "https://github.com/DavidGilinsky/Objectica"
     LANGUAGES C CXX)
@@ -98,6 +98,7 @@ target_link_libraries(obj_frame
 # ---- Calibration library ----
 # Which masters belong to a light frame, and applying them.
 add_library(obj_calib STATIC
+    src/calib/bad_pixels.cpp
     src/calib/calibrate.cpp
     src/calib/master.cpp
     src/calib/selection.cpp
@@ -139,7 +140,8 @@ if(OBJ_BUILD_TESTS)
     add_test(NAME third_party_test COMMAND third_party_test)
 
     foreach(name utc_time angle bayer fits_file dialect observatory
-        xisf_file wbpp_log calibrate parallel sequence master selection)
+        xisf_file wbpp_log calibrate parallel sequence master selection
+        bad_pixels)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)

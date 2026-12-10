@@ -134,4 +134,11 @@ void write_fits_float(const std::string &path, const Image &image,
     const Header &copy_from, const std::vector<Card> &extra,
     const std::vector<std::string> &history);
 
+// Writes an 8-bit FITS image, one byte per pixel, with the given cards and
+// history lines. Used for pixel maps. An existing file is replaced. Throws
+// std::runtime_error.
+void write_fits_bytes(const std::string &path, long width, long height,
+    const std::vector<unsigned char> &bytes, const std::vector<Card> &cards,
+    const std::vector<std::string> &history);
+
 }  // namespace objectica

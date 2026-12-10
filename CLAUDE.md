@@ -8,8 +8,9 @@ of David Gilinsky, GPL-3.0-or-later. Read [README.md](README.md) first, then
 
 ## State
 
-Milestone 0 (scaffold) is done. Milestone 1 (frames and calibration) is in
-progress: `obj_frame` reads FITS through CFITSIO, resolves headers through
+Milestones 0 (scaffold) and 1 (frames and calibration) are done. Milestone 2
+(source extraction, the Gaia reference catalog, plate solving, photometry) is
+next and not started. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
 the dialect table in `config/dialects.json`, parses times and angles, and
 extracts Bayer color planes. It also loads the observer's own observatory
 file (sites, rigs, each rig's time rule), matches a frame to its rig, applies
@@ -44,8 +45,12 @@ defaults per rig, and the selection for each sequence, in one JSON file:
 milestone 4. Commands: `masters`, `select`, `defaults`, and `sequences
 --suggest`. `calibrate` with no masters named uses what is stored for the
 frame's sequence. A sequence with no selection and no rig default is held
-for a person (David's decision) and `calibrate` refuses it. Still to come in
-M1: a bad-pixel map with hot pixel repair.
+for a person (David's decision) and `calibrate` refuses it.
+
+`calibrate` also finds bad pixels from the masters it applies
+(`src/calib/bad_pixels.cpp`: hot in the dark, abnormal response in the flat)
+and repairs them from good neighbors of the same color; `--mask` writes the
+map. Later stages must treat repaired pixels as estimates.
 
 `tests/selection_workflow.cmake` drives the built program through the whole
 path a user takes; extend it when a command's behavior changes.
@@ -76,7 +81,7 @@ src/frame/    FITS and XISF input, FITS output, dialect table, observatory
               file, time and angle parsing, Bayer planes
 src/calib/    sequence grouping, master building, the calibration store
               (selections, rig defaults, suggestions), calibration
-              arithmetic, WBPP log reader
+              arithmetic, bad pixel map and repair, WBPP log reader
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values
