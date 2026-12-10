@@ -14,7 +14,7 @@
 
 Draft proposal, as of 2026-12-10. Nothing here is built. Requirement numbers
 (R-101 and so on) refer to [requirements.md](requirements.md). Section 13
-lists the choices already made and those still open.
+lists the choices made.
 
 The first goal is an MPC observatory code for the site, which has none.
 Section 8 describes what that takes.
@@ -74,18 +74,19 @@ resumes at the stage it had reached.
 |---|---|---|
 | `frame` | FITS input through CFITSIO; header dialect table (data, not code); the time rule per rig; site check; Bayer plane handling | R-101 to R-105 |
 | `calib` | Master dark, flat and bias; bad-pixel map; frame set grouping | R-106, R-107 |
-| `extract` | Background model, detection, profile fitting, trailed-source fitting, aperture flux | R-201, R-208 |
+| `extract` | Background model, detection, separation of blended sources, profile fitting, trailed-source fitting, aperture flux; all written here | R-201, R-208 |
 | `refcat` | Local Gaia DR3 store partitioned by sky cell; proper motion to epoch; online fallback | R-203 |
 | `hint` | Collects pointing, scale and site hints from headers, earlier solutions, StarBase and NightWatcher2 (section 7) | R-105, R-209 |
 | `solve` | Pattern matching with and without a hint; distortion fit; residuals; coordinate keywords | R-202, R-204, R-207 |
 | `phot` | Zero point per frame; band and catalog bookkeeping; uncertainty model | R-205, R-206 |
-| `orbit` | Orbit file readers; designation packing and unpacking; ephemerides; local known-object search | R-301, R-302, R-307 |
+| `orbit` | Orbit file readers; designation packing and unpacking; two-body screening of the catalog, then precise positions through ASSIST and REBOUND; local known-object search | R-301, R-302, R-307 |
 | `orbfit` | Orbits from the site's own measurements: short-arc ranges, full fits, prediction regions, linkage tests (section 9) | R-701 to R-707 |
 | `plan` | Target lists, ranking, the rig depth model, coverage maps, field scoring, plan export (section 10) | R-506, R-801 to R-812 |
 | `detect` | The 4 detection paths of section 3 | R-301, R-303 to R-306 |
 | `vet` | Candidate metrics, cutouts, `digest2` score, satellite check, rule enforcement | R-308, R-502, R-507 |
 | `report` | ADES XML and PSV writers, schema validation, MPC1992 export, logs | R-501, R-503, R-504 |
-| `mpc` | HTTPS submission, status polling, rate limiting, file refresh | R-302, R-505 |
+| `mpc` | HTTPS submission to the test endpoint, live submission behind its 2 locks, status polling, rate limiting | R-505, R-508 |
+| `data` | Download, verification and refresh of external data sets: MPC orbit files, JPL planetary files, the star catalog | R-302, R-608, R-609 |
 | `compute` | Thread pool, tiling, the CPU and GPU back ends (section 4) | R-603, R-604 |
 | `store` | MariaDB access through `libmariadb`; job ledger; audit trail | R-404, R-605 |
 | `api` | REST handlers and static file serving through cpp-httplib; image tiles, cutouts and the annotation layer | R-402, R-403, R-405 to R-408 |
@@ -170,6 +171,18 @@ GPU after stacking is to be decided from profiles of real frame sets.
   measured; a first estimate will come from building one sky region.
 - **Orbit files**: `MPCORB.DAT` (about 325 MB) and the comet file, refreshed on
   the MPC's schedule, indexed at load for fast sky-region queries.
+- **JPL planetary files**: `de440.bsp` (120 MB) and `sb441-n16.bsp` (646 MB),
+  read by the orbit integration. They are too large to ship in the package
+  and do not change, so they are downloaded once.
+- **The data page.** One page in the web interface, mirrored by
+  `objectica data` on the command line, lists every external data set above
+  with its state (installed or missing), size and date, and has a button to
+  download or refresh each (R-608). A download shows its size before it
+  starts and its progress while it runs, resumes if interrupted, and is
+  checked against the size the server reported. The daemon refreshes the MPC
+  files on schedule without being asked; the JPL files and the star catalog
+  are fetched only on request because of their size. Where the files live is
+  a setting. A stage that needs a missing file stops and names it (R-609).
 - **Provenance**: every measurement row records the frame, software version,
   settings hash, catalog version, time rule and plate solution that produced
   it.
@@ -398,15 +411,18 @@ step as measurements.
 | Database | MariaDB Connector/C | LGPL-2.1 | Not Oracle's client, for GPL compatibility |
 | HTTP server, JSON | cpp-httplib, nlohmann/json | MIT | Vendored, as in the sibling projects |
 | GPU | CUDA, behind the `compute` interface | proprietary toolkit, optional at build time | See section 13, item 1 |
+| Precise orbit integration | ASSIST with REBOUND | GPL-3.0 | C libraries; need 766 MB of JPL planetary data files |
+| Reference extractor, tests only | SEP | LGPL-3.0 | Not linked into the programs |
 | NEO scoring | `digest2` | public domain per its README | Linked as a library or run as a program |
 | Satellite orbits | Bill Gray's `sat_code` | MIT | For R-308 |
 | Tests | CTest with a small bundled framework | | Plus recorded real frames as regression data |
 
-Only the `digest2` and `sat_code` licenses in this table were checked against
-saved sources on 2026-12-10. The rest are stated from general knowledge and
+Only the `digest2`, `sat_code`, SEP, ASSIST and REBOUND licenses in this table
+were checked against saved sources on 2026-12-10. The rest are stated from
+general knowledge and
 will be verified before the first release. The licenses given in the text for
-heliolinx, KBMOD, fast-synthetic-tracking, SEP and astrometry.net were checked
-the same way.
+heliolinx, KBMOD, fast-synthetic-tracking and astrometry.net were checked the
+same way.
 
 Naming follows Sun's cstyle with capitalized typedefs for user programs
 (`typedef struct node Node;`), 4-space indentation, and an 80-column target.
@@ -421,9 +437,9 @@ Each milestone ends with something usable from the command line.
 |---|---|---|
 | M0 | Repository, CMake scaffold, CI, these documents | |
 | M1 | `frame`, `calib`: read any frame in the archive, resolve its time, site and Bayer layout, calibrate it | Everything else reads frames |
-| M2 | `extract`, `refcat`, `hint`, `solve`, `phot`: a plate-solved, photometrically calibrated frame with residuals | Astrometrica's "data reduction". Accuracy is measurable against Gaia from this point |
-| M3 | `orbit`, path A, `report`, the target planner: measure known objects and write a validated ADES file | The first complete path from frames to a report |
-| M4 | `store`, `api`, review interface, `mpc` submission, the progress ledger and residual check of section 8 | The approval gate has to exist before anything can be sent. The observatory code application goes out at the end of this milestone |
+| M2 | `extract` (written in full, checked against SEP), `refcat`, `hint`, `solve`, `phot`: a plate-solved, photometrically calibrated frame with residuals | Astrometrica's "data reduction". Accuracy is measurable against Gaia from this point |
+| M3 | `orbit`, `data` (command line), path A, `report`, the target planner: measure known objects and write a validated ADES file | The first complete path from frames to a report |
+| M4 | `store`, `api`, review interface, the settings and data pages, `mpc` submission, the progress ledger and residual check of section 8 | The approval gate has to exist before anything can be sent. The observatory code application goes out at the end of this milestone |
 | M5 | Path B (tracklets), `vet`, `orbfit` level 1 (single-night orbit ranges) | Parity with Astrometrica's moving object detection |
 | M6 | Path C: track and stack on CPU, then synthetic tracking on GPU; reprocessing of the archive; own coverage map and the rig depth model | Goes beyond Astrometrica; needs M5's vetting. The archive supplies the first deep data sets |
 | M7 | `objecticad`, NightWatcher2 tab, ingest hook, `.deb` | Unattended operation |
@@ -463,17 +479,25 @@ Decided on 2026-12-10:
    a setting in the web interface, off by default, with its contact address
    entered per installation and never hard-coded.
 7. **Search-field scoring** stays last in the build order.
+8. **Source extraction.** Written here in full: sky background, source
+   finding, separation of blended sources, and profile and trail fitting. No
+   extraction library is linked. This gives one code base that handles color
+   planes, trailed sources and the GPU path the same way, at the cost of a
+   larger milestone 2. SEP (LGPL-3.0), the detection core of SExtractor, is
+   used only by the test suite as an independent reference: Objectica's
+   detections on the regression frames are compared with SEP's.
+9. **Ephemerides.** Two stages. Two-body motion, written here, screens the
+   whole orbit catalog for objects near the field. For those few, positions
+   come from a precise integration using ASSIST with REBOUND, C libraries
+   under GPL-3.0 that the MPC's own tutorials use. They need 2 JPL data
+   files installed locally, 766 MB together (requirements, section 2.6),
+   fetched through the data page of section 5. JPL Horizons, behind its settings switch, serves as a cross-check
+   in tests.
+10. **Submission: two locks.** Every report is validated locally and sent to
+    the MPC's test endpoint automatically. Sending to the live endpoint is
+    disabled until enabled in the settings, and after that still needs a
+    separate approval for each report. A fresh installation cannot submit
+    real data by accident.
 
-Still open, with a recommendation for each:
-
-8. **Source extraction: write it or link SEP.** Recommendation: write it. SEP
-   (LGPL-3.0, C) is a proven extractor, but trailed-source fitting, Bayer
-   planes and the GPU path all need access to the internals.
-9. **Ephemerides: link existing code or write it.** Recommendation: two-body
-   motion written here for the fast first cut over all catalogued objects, then
-   a perturbed integration for the few that land in the field. For the second
-   step the candidate is ASSIST with REBOUND, C libraries under GPL-3.0 that
-   the MPC's own tutorials use; they need JPL's planetary ephemeris files.
-10. **Submission.** Recommendation: the default target is the MPC's test
-   endpoint, and switching to the live one is a deliberate configuration
-   change per site.
+No design choice is open as of 2026-12-10. The questions that remain are
+factual and are listed in the requirements, section 7.

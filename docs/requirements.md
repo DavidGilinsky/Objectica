@@ -218,6 +218,21 @@ explicit approval.
 Sources: `[mpc:data-page]` (an archived copy; the live page refused automated
 download), `[mpc:http-head]`.
 
+Precise positions of known objects also need planetary data files from JPL,
+which the ASSIST orbit integration library reads `[assist:readme]`. Sizes as
+reported by JPL's file server on 2026-12-10 `[jpl:ephem-head]`:
+
+| File | Contents | Size |
+|---|---|---|
+| `de440.bsp` | Positions of the Sun, planets and Moon | 119799808 bytes (120 MB) |
+| `sb441-n16.bsp` | Positions of the 16 most massive asteroids | 645727232 bytes (646 MB) |
+| `linux_p1550p2650.440` | An alternative form of the planetary file | 102272352 bytes (102 MB) |
+| `linux_m13000p17000.441` | Planetary file with extended date coverage; not needed here | 2788676624 bytes (2.8 GB) |
+
+The pair ASSIST recommends, `de440.bsp` with `sb441-n16.bsp`, comes to 766 MB
+(**derived:** 119799808 + 645727232 = 765527040 bytes). JPL's server dates
+both files to 2020 and 2021, so they are downloaded once, not refreshed.
+
 No MPC service was found that returns every known object in a patch of sky in
 bulk. **Derived:** identification of known objects has to run locally from
 these files.
@@ -472,8 +487,10 @@ beyond both.
 - R-503 (must): read the MPC's lists of valid catalogs, bands and observatory
   codes at run time.
 - R-504 (should): export MPC1992.
-- R-505 (should): upload over HTTPS, to the test endpoint by default, and poll
-  for the outcome within the MPC's request limit.
+- R-505 (should): upload over HTTPS and poll for the outcome within the MPC's
+  request limit. Every report goes to the MPC's test endpoint first.
+- R-508 (must): sending to the MPC's live endpoint is disabled until enabled
+  in the settings, and after that needs a separate approval for each report.
 - R-506 (must): support the observatory code application: pick qualifying
   near-Earth asteroids for a night, track progress toward 10 objects on 2
   nights each, and assemble the qualifying report.
@@ -493,6 +510,15 @@ beyond both.
 - R-606 (should): appear in the NightWatcher2 web interface while running, and
   be triggerable from nightwatcher-ingest.
 - R-607 (should): install from a Debian package with a systemd unit.
+- R-608 (should): a data page in the web interface, and the same function on
+  the command line, lists every external data set the pipeline uses (JPL
+  planetary files, MPC orbit files, the reference star catalog) with whether
+  it is installed, its size and its date, and downloads or refreshes each on
+  request. The size is shown before a download starts, progress while it
+  runs, and the result is checked against the size the server reported.
+- R-609 (must): a stage that needs a data set that is not installed stops with
+  a message naming the file and how to get it. It does not fall back silently
+  to a less accurate method.
 
 ### 6.7 Orbits
 
@@ -580,7 +606,7 @@ beyond both.
 ## 8. Sources
 
 All retrieved 2026-12-10. Saved copies with sha256 checksums are kept outside
-the repository; the checksum ledgers list 235 MPC, 215 Astrometrica and 82
+the repository; the checksum ledgers list 235 MPC, 215 Astrometrica and 83
 survey and planning files.
 MPC documentation pages share the prefix
 `https://docs.minorplanetcenter.net/mpc-ops-docs/`, written `docs:` below.
@@ -633,6 +659,8 @@ MPC documentation pages share the prefix
 | `[neos:known-model]` | arXiv 2310.20149, abstract as returned by the arXiv API |
 | `[neofixer:api]` | https://neofixerapi.arizona.edu/targets/ |
 | `[jpl:api]` | https://ssd-api.jpl.nasa.gov/ |
+| `[assist:readme]` | https://raw.githubusercontent.com/matthewholman/assist/main/README.md |
+| `[jpl:ephem-head]` | HTTP HEAD responses for 5 files under https://ssd.jpl.nasa.gov/ftp/eph/ (planets/bsp/, planets/Linux/de440/, planets/Linux/de441/, small_bodies/asteroids_de441/) |
 | `[am:main]` | http://www.astrometrica.at/astrometrica.html |
 | `[am:download]` | http://www.astrometrica.at/download.html |
 | `[am:versions]` | http://www.astrometrica.at/versions.html |

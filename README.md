@@ -5,7 +5,7 @@
                  summary, requirements summary, and current status.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.0.4
+  Version:       0.0.6
   License:       GPL-3.0-or-later
 -->
 
@@ -25,7 +25,7 @@ have not had an independent review:
 
 - [docs/requirements.md](docs/requirements.md): what the MPC asks of a
   submission, the feature set of the Windows program Astrometrica, what the
-  professional surveys already cover, and 67 numbered requirements.
+  professional surveys already cover, and 70 numbered requirements.
 - [docs/architecture.md](docs/architecture.md): components, data flow,
   technology choices, the decisions made so far, and a build order of 10
   milestones.
@@ -142,8 +142,10 @@ Four detection paths, built in this order:
   else is done with them. The older 80-column format as an export.
 - The MPC's tracklet rules enforced mechanically: no single isolated
   positions, no near-duplicates, no frame used in more than 1 stack.
-- Upload over HTTPS, to the MPC's test endpoint by default, followed by
-  polling for the outcome. A returned submission ID confirms receipt only.
+- Upload over HTTPS, followed by polling for the outcome. A returned
+  submission ID confirms receipt only. Every report goes to the MPC's test
+  endpoint first. Live submission is off until enabled in the settings, and
+  then needs a separate approval for each report.
 
 ### Operation
 
@@ -154,6 +156,11 @@ Four detection paths, built in this order:
 - A settings page where each outside service (JPL, NEOfixer, the MPC's
   planning form, Find_Orb) is switched on separately. All are off by default,
   and none is needed for the pipeline to work.
+- A data page that lists each external data set the pipeline needs, shows
+  whether it is installed and how large it is, and downloads it on request.
+  The largest are JPL's planetary files (766 MB for the 2 that are needed),
+  the MPC's orbit catalog (about 325 MB) and the Gaia star catalog extract.
+  The same function is available from the command line.
 - Nothing personal is built in. Contact addresses that a service asks for,
   site coordinates, observatory codes and credentials are entered per
   installation and stored with its settings. The source code and this
@@ -205,6 +212,9 @@ optional and read-only.
 
 ### Decisions made
 
+All as of 2026-12-10. The reasoning for each is in the architecture document,
+section 13.
+
 | Question | Decision |
 |---|---|
 | GPU interface | CUDA first, behind an interface that allows a second back end later |
@@ -212,13 +222,19 @@ optional and read-only.
 | One-shot color frames | Split into color planes without interpolation; measure on green, calibrated against Gaia G |
 | Database | A separate `objectica` MariaDB database, plus one status table in the NightWatcher database |
 | Report format | ADES first; the 80-column format as an export |
+| Source extraction | Written here in full; the SEP library serves only as a reference in the tests |
+| Positions of known objects | Two-body motion to screen the catalog, then precise integration with ASSIST and REBOUND for objects near the field |
+| Submission | Every report goes to the MPC's test endpoint; live submission is off until enabled, then needs approval per report |
 | Orbit fitting | Find_Orb, run as a separate program, enabled per installation after its terms are acknowledged |
+| External data files | Not shipped in the package; downloaded from the data page or the command line, with size shown first. A stage that lacks a file stops and names it |
+| First goal | An MPC observatory code for the author's site, which shapes the build order |
+| Search-field scoring | Built last, because its value is the least certain |
 | Outside services | Each is a setting in the web interface, off by default; contact addresses are entered per installation and never hard-coded |
 
-Still open: whether to write the source extractor or link an existing one,
-which code computes precise positions of known objects, how faint this
-telescope reaches in a long stack, and several questions only the MPC or a
-test at the telescope can answer (listed in the requirements, section 7).
+No design choice is open. What remains are questions of fact: how faint this
+telescope reaches in a long stack, which header time is the true middle of an
+exposure, and several that only the MPC can answer (listed in the
+requirements, section 7).
 
 ## The observatory code
 
@@ -245,7 +261,8 @@ the least certain.
 ## Language and build
 
 C++17 and CMake on Linux, with CFITSIO, WCSLIB, Eigen, libcurl, libxml2 and
-MariaDB Connector/C. CUDA is optional at build time.
+MariaDB Connector/C, plus ASSIST and REBOUND for orbit integration. CUDA is
+optional at build time. External data files are fetched after installation.
 
 ## License
 
