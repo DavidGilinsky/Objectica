@@ -14,7 +14,9 @@
     "cache_dir": "",
     "margin_deg": 0.1,
     "fetch_faintest": 19.0,
-    "timeout_s": 180
+    "timeout_s": 180,
+    "source": "gaia",
+    "grappa3e_dir": ""
   },
   "sites": [
     {

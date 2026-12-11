@@ -5,7 +5,7 @@
 //                subcommand in the table below.
 // Created:       2026-12-10
 // Last Modified: 2026-12-11
-// Version:       0.4.0
+// Version:       0.5.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <algorithm>
@@ -41,6 +41,7 @@
 #include "wcs_cards.hpp"
 #include "zero_point.hpp"
 #include "frame_quality.hpp"
+#include "grappa_catalog.hpp"
 #include "sky_sources.hpp"
 #include "master.hpp"
 #include "measure.hpp"
@@ -2176,6 +2177,202 @@ gaia_settings_from(const objectica::Catalog_config &config,
     return settings;
 }
 
+// Whether a command reads GRAPPA3E, and from where: the folder named on
+// the command line, else the observatory file's when it names that
+// catalog as its source.
+bool
+wants_grappa(const std::string &option,
+    const objectica::Catalog_config &config)
+{
+    return !option.empty() || config.source == "grappa3e";
+}
+
+std::string
+grappa_dir_from(const std::string &option,
+    const objectica::Catalog_config &config)
+{
+    return !option.empty() ? option : config.grappa3e_dir;
+}
+
+// A path as 1 word for the shell.
+std::string
+shell_quoted(const std::string &text)
+{
+    std::string out = "'";
+    for (char c : text) {
+        if (c == '\'') {
+            out += "'\\''";
+        } else {
+            out += c;
+        }
+    }
+    return out + "'";
+}
+
+// The first of the 7-Zip programs installed, or nothing.
+std::string
+find_unpacker()
+{
+    const char *path = std::getenv("PATH");
+    if (path == nullptr) {
+        return "";
+    }
+    const std::string all = path;
+    for (const char *name : {"7z", "7zz", "7za", "7zr"}) {
+        std::size_t from = 0;
+        while (from <= all.size()) {
+            std::size_t to = all.find(':', from);
+            if (to == std::string::npos) {
+                to = all.size();
+            }
+            const std::filesystem::path candidate =
+                std::filesystem::path(all.substr(from, to - from)) / name;
+            std::error_code ignored;
+            if (to > from &&
+                std::filesystem::is_regular_file(candidate, ignored)) {
+                return candidate.string();
+            }
+            from = to + 1;
+        }
+    }
+    return "";
+}
+
+int
+grappa_bands_report(const std::string &dir)
+{
+    using namespace objectica;
+    std::printf("%-22s%s\n", "GRAPPA3E folder",
+        dir.empty() ? "not set: name it with --grappa or as "
+        "\"grappa3e_dir\" in the observatory file" : dir.c_str());
+    std::printf("%-22s%s\n", "published at", k_grappa_url);
+    for (const Grappa_band &band : grappa_bands()) {
+        std::string state = "-";
+        if (!dir.empty()) {
+            const Grappa_band_state held = grappa_band_state(dir, band);
+            state = held.present == held.expected ? "installed" :
+                held.present == 0 ? "not installed" :
+                std::to_string(held.present) + " of " +
+                std::to_string(held.expected) + " parts: incomplete";
+        }
+        std::printf("  dec %+3.0f to %+3.0f  %-32s %s\n", band.dec_low,
+            band.dec_high, band.file.c_str(), state.c_str());
+    }
+    return EXIT_SUCCESS;
+}
+
+// Fetches the archive that covers a declination and unpacks it. Asked for
+// by name on the command line, which is the person's say-so for this 1
+// download; nothing is fetched otherwise.
+int
+grappa_fetch(const std::string &dir, double dec_deg, bool keep_archive)
+{
+    using namespace objectica;
+    if (dir.empty()) {
+        std::cerr << "objectica catalog: name the folder for GRAPPA3E "
+                     "with --grappa, or as \"grappa3e_dir\" in the "
+                     "observatory file\n";
+        return EXIT_FAILURE;
+    }
+    if (!(dec_deg >= -90.0) || !(dec_deg <= 90.0)) {
+        std::cerr << "objectica catalog: a declination is from -90 to 90\n";
+        return EXIT_FAILURE;
+    }
+    Grappa_zone zone;
+    zone.dec_dir = static_cast<int>(std::floor(dec_deg + 90.0));
+    const Grappa_band &band = grappa_band_of(zone);
+    const Grappa_band_state held = grappa_band_state(dir, band);
+    std::printf("%-22s%s, declination %+.0f to %+.0f\n", "archive",
+        band.file.c_str(), band.dec_low, band.dec_high);
+    if (held.present == held.expected) {
+        std::printf("%-22salready installed in %s\n", "", dir.c_str());
+        return EXIT_SUCCESS;
+    }
+    std::string url = k_grappa_url;
+    for (char c : band.file) {
+        url += c == ' ' ? std::string("%20") : std::string(1, c);
+    }
+    std::filesystem::create_directories(dir);
+    const std::string archive =
+        (std::filesystem::path(dir) / band.file).string();
+    std::string size_error;
+    const long long size = remote_size(url, size_error);
+    if (size < 0) {
+        std::cerr << "objectica catalog: " << url << ": " << size_error
+                  << "\n";
+        return EXIT_FAILURE;
+    }
+    std::error_code ignored;
+    const auto space = std::filesystem::space(dir, ignored);
+    std::printf("%-22s%s\n", "from", url.c_str());
+    std::printf("%-22s%.1f GB to download; it unpacks to about 1.5 times "
+        "that\n", "size", static_cast<double>(size) / 1.0e9);
+    if (!ignored && static_cast<double>(space.available) <
+        2.7 * static_cast<double>(size)) {
+        std::cerr << "objectica catalog: " << dir << " has "
+                  << static_cast<long long>(space.available / 1000000000ULL)
+                  << " GB free, too little for the archive and what it "
+                     "unpacks to\n";
+        return EXIT_FAILURE;
+    }
+    int last_percent = -1;
+    const Download_result got = download_file(url, archive,
+        [&](long long now, long long total) {
+            const int percent = static_cast<int>(100.0 *
+                static_cast<double>(now) / static_cast<double>(total));
+            if (percent != last_percent) {
+                last_percent = percent;
+                std::fprintf(stderr, "\r%-22s%d%%", "downloading",
+                    percent);
+                std::fflush(stderr);
+            }
+        });
+    if (last_percent >= 0) {
+        std::fprintf(stderr, "\n");
+    }
+    if (!got.ok) {
+        std::cerr << "objectica catalog: " << archive << ": " << got.error
+                  << ". Run the command again to continue from what "
+                     "arrived.\n";
+        return EXIT_FAILURE;
+    }
+    std::printf("%-22s%s, %lld bytes, the size the server stated%s\n",
+        "downloaded", archive.c_str(), got.bytes,
+        got.resumed ? " (continued from an earlier part)" : "");
+
+    const std::string unpacker = find_unpacker();
+    if (unpacker.empty()) {
+        std::printf("%-22sno 7-Zip program (7z, 7zz, 7za or 7zr) is "
+            "installed. Install one\n%-22s(Debian: p7zip-full) and run "
+            "this command again, or unpack the\n%-22sarchive into %s "
+            "yourself.\n", "not unpacked", "", "", dir.c_str());
+        return EXIT_FAILURE;
+    }
+    std::printf("%-22swith %s ...\n", "unpacking", unpacker.c_str());
+    std::fflush(stdout);
+    const std::string command = shell_quoted(unpacker) + " x -y -bd -o" +
+        shell_quoted(dir) + " " + shell_quoted(archive) + " > /dev/null";
+    if (std::system(command.c_str()) != 0) {
+        std::cerr << "objectica catalog: " << unpacker
+                  << " did not unpack " << archive << "\n";
+        return EXIT_FAILURE;
+    }
+    const Grappa_band_state after = grappa_band_state(dir, band);
+    if (after.present != after.expected) {
+        std::cerr << "objectica catalog: after unpacking, " << after.present
+                  << " of the archive's " << after.expected
+                  << " parts are in " << dir << "; the archive is kept\n";
+        return EXIT_FAILURE;
+    }
+    std::printf("%-22s%d directories in %s\n", "installed", after.present,
+        dir.c_str());
+    if (!keep_archive) {
+        std::filesystem::remove(archive, ignored);
+        std::printf("%-22sthe archive, now unpacked\n", "removed");
+    }
+    return EXIT_SUCCESS;
+}
+
 int
 cmd_catalog(int argc, char **argv)
 {
@@ -2192,6 +2389,10 @@ cmd_catalog(int argc, char **argv)
     double faintest = 17.0;
     bool offline = false;
     bool show_cache = false;
+    bool show_bands = false;
+    bool keep_archive = false;
+    std::string grappa_option;
+    std::optional<double> fetch_dec;
     for (int i = 0; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has_value = i + 1 < argc;
@@ -2217,6 +2418,14 @@ cmd_catalog(int argc, char **argv)
             offline = true;
         } else if (arg == "--held") {
             show_cache = true;
+        } else if (arg == "--grappa" && has_value) {
+            grappa_option = argv[++i];
+        } else if (arg == "--grappa-bands") {
+            show_bands = true;
+        } else if (arg == "--grappa-fetch" && has_value) {
+            fetch_dec = std::atof(argv[++i]);
+        } else if (arg == "--keep-archive") {
+            keep_archive = true;
         } else if (!arg.empty() && arg[0] == '-') {
             std::cerr << "objectica catalog: unknown option '" << arg
                       << "'\n";
@@ -2226,14 +2435,18 @@ cmd_catalog(int argc, char **argv)
         }
     }
     const bool by_position = ra && dec && radius;
-    if (!show_cache && (path.empty() != by_position ||
+    if (!show_cache && !show_bands && !fetch_dec &&
+        (path.empty() != by_position ||
             (radius && !(*radius > 0.0)) || !(faintest > 0.0))) {
         std::cerr <<
             "Usage: objectica catalog [options] <frame>\n"
             "       objectica catalog [options] --ra <deg> --dec <deg> "
             "--radius <deg>\n"
             "       objectica catalog --held [--cache <folder>]\n"
-            "Lists the Gaia DR3 reference stars of a field, moved by their "
+            "       objectica catalog --grappa-bands [--grappa <folder>]\n"
+            "       objectica catalog --grappa-fetch <dec> "
+            "[--grappa <folder>]\n"
+            "Lists the Gaia reference stars of a field, moved by their "
             "proper motion\nto the date. With a frame, the field and the "
             "date are the frame's.\n"
             "  --faintest <mag>     faintest G magnitude (17)\n"
@@ -2244,10 +2457,24 @@ cmd_catalog(int argc, char **argv)
             "  --held               list the fields the cache holds\n"
             "  --cache <folder>     the cache, instead of the configured "
             "one\n"
+            "  --grappa <folder>    take the stars from GRAPPA3E, a copy "
+            "of Gaia EDR3 on\n"
+            "                       disk under that folder, with no "
+            "network\n"
+            "  --grappa-bands       list the 10 archives GRAPPA3E comes "
+            "in and which\n"
+            "                       are installed\n"
+            "  --grappa-fetch <dec> download and unpack the archive that "
+            "covers that\n"
+            "                       declination (4 to 6 GB; needs a 7-Zip "
+            "program);\n"
+            "                       --keep-archive keeps the download\n"
             "  --observatory <file> --dialects <table>\n"
             "A field the cache lacks is asked of a catalog service only "
             "when the\nobservatory file's \"catalog\" section sets "
-            "\"online\" to true.\n";
+            "\"online\" to true. Setting its\n\"source\" to "
+            "\"grappa3e\" and \"grappa3e_dir\" to the folder makes "
+            "GRAPPA3E the\ncatalog every command uses.\n";
         return EXIT_FAILURE;
     }
 
@@ -2259,6 +2486,15 @@ cmd_catalog(int argc, char **argv)
     Gaia_settings settings = gaia_settings_from(obs.catalog, cache_option);
     if (offline) {
         settings.online = false;
+    }
+    const bool use_grappa = wants_grappa(grappa_option, obs.catalog);
+    const std::string grappa_dir =
+        grappa_dir_from(grappa_option, obs.catalog);
+    if (show_bands) {
+        return grappa_bands_report(grappa_dir);
+    }
+    if (fetch_dec) {
+        return grappa_fetch(grappa_dir, *fetch_dec, keep_archive);
     }
 
     if (show_cache) {
@@ -2322,7 +2558,14 @@ cmd_catalog(int argc, char **argv)
         static_cast<double>(when->ns) / 86400.0e9);
 
     Curl_http http;
-    Gaia_catalog catalog(settings, &http);
+    std::unique_ptr<Reference_catalog> chosen;
+    if (use_grappa) {
+        chosen = std::make_unique<Grappa_catalog>(
+            Grappa_settings{grappa_dir});
+    } else {
+        chosen = std::make_unique<Gaia_catalog>(settings, &http);
+    }
+    Reference_catalog &catalog = *chosen;
     const Cone_result found = catalog.cone(request);
 
     std::size_t no_motion = 0;
@@ -2344,7 +2587,7 @@ cmd_catalog(int argc, char **argv)
         request.ra_deg, request.dec_deg, request.radius_deg);
     std::printf("%-22s%s (epoch %.4f)\n", "positions at",
         format_utc(*when, 0).c_str(), request.epoch_year);
-    std::printf("%-22s%s%s\n", "from",
+    std::printf("%-22s%s%s\n", "from", use_grappa ? "disk, " :
         found.from_cache ? "cache, " : "service, ", found.origin.c_str());
     std::printf("%-22s%zu to G %.2f\n", "stars", found.stars.size(),
         faintest);
@@ -2399,6 +2642,7 @@ cmd_solve(int argc, char **argv)
     bool offline = false;
     bool write_table = false;
     bool any_quality = false;
+    std::string grappa_option;
     std::string frame_path;
     std::string mask_path;
     std::string output;
@@ -2451,6 +2695,8 @@ cmd_solve(int argc, char **argv)
             gain_option = std::atof(argv[++i]);
         } else if (arg == "--any-quality") {
             any_quality = true;
+        } else if (arg == "--grappa" && has_value) {
+            grappa_option = argv[++i];
         } else if (arg == "--offline") {
             offline = true;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -2530,6 +2776,9 @@ cmd_solve(int argc, char **argv)
             "  --residuals <file>       write every matched star and its "
             "residual as text\n"
             "  --offline                use the catalog cache only\n"
+            "  --grappa <folder>        take the stars from GRAPPA3E on "
+            "disk under that\n"
+            "                           folder, with no network\n"
             "  --cache <folder> --observatory <file> --dialects <table>\n"
             "A solution that is refused is written nowhere.\n";
         return EXIT_FAILURE;
@@ -2662,7 +2911,15 @@ cmd_solve(int argc, char **argv)
     request.epoch_year = julian_year(2440587.5 +
         static_cast<double>(when->ns) / 86400.0e9);
     Curl_http http;
-    Gaia_catalog catalog(settings, &http);
+    const bool use_grappa = wants_grappa(grappa_option, obs.catalog);
+    std::unique_ptr<Reference_catalog> chosen;
+    if (use_grappa) {
+        chosen = std::make_unique<Grappa_catalog>(Grappa_settings{
+            grappa_dir_from(grappa_option, obs.catalog)});
+    } else {
+        chosen = std::make_unique<Gaia_catalog>(settings, &http);
+    }
+    Reference_catalog &catalog = *chosen;
     const Cone_result found = catalog.cone(request);
 
     const Plate_solution solution = solve_plate(sources, found.stars,
@@ -2679,7 +2936,7 @@ cmd_solve(int argc, char **argv)
         request.radius_deg);
     std::printf("%-22s%s (epoch %.4f)\n", "positions at",
         format_utc(*when, 0).c_str(), request.epoch_year);
-    std::printf("%-22s%s%s\n", "from",
+    std::printf("%-22s%s%s\n", "from", use_grappa ? "disk, " :
         found.from_cache ? "cache, " : "service, ", found.origin.c_str());
     std::printf("%-22s%d sources and %d stars; %ld pairs alike in shape\n",
         "triangles", solution.sources_in_triangles,

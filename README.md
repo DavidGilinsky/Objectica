@@ -19,14 +19,14 @@ worldwide and computes orbits from them.
 
 ## Status
 
-**Milestone 1 of 10 is complete: frames and calibration.** Milestone 2
-(finding sources, plate solving, photometry) has all 9 of its numbered
-build steps done; a local copy of the star catalog, for working with no
-network, is the one piece left. Objectica now measures the position and brightness of
-every source in a frame, lists the Gaia reference stars of the same field,
-and matches the two to find where the frame is on the sky. That first plate
-solution is linear; fitting the lens distortion, which positions good
-enough to report need, comes next. What exists:
+**Milestones 1 and 2 of 10 are complete: frames and calibration, then
+finding sources, plate solving and photometry.** Objectica now takes a
+calibrated frame from its pixels to a plate solution with lens distortion,
+a brightness scale, and a position and magnitude for every source with
+uncertainties checked against the frame's own reference stars. It has done
+that on 18 real frames from 4 telescope and camera combinations, in 14
+fields. It does not yet find or report moving objects; that begins with
+milestone 3. What exists:
 
 The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
@@ -111,8 +111,20 @@ Asking a catalog service over the network (ESA's Gaia archive by default)
 is off until you set `online` in the `catalog` section of the observatory
 file; a request carries a sky position and radius and nothing about you or
 your site. On one real field the first request took 19 seconds and every
-later one a quarter of a second from the cache. A local copy of the catalog,
-for working with no network at all, is still to come.
+later one a quarter of a second from the cache.
+
+For working with no network at all, Objectica reads GRAPPA3E, a compact
+copy of Gaia's early third release published by the Paris observatory's
+IMCCE, from a folder on disk (`--grappa`, or the `catalog` section of the
+observatory file). It comes as 10 archives by declination, 4 to 6 GB each;
+`objectica catalog --grappa-bands` lists them and
+`objectica catalog --grappa-fetch <dec>` downloads and unpacks the one that
+covers a declination, when you ask and not otherwise. For one real field
+the stars it gives are the stars ESA's archive gives: the same 22730 stars
+in both, positions within 18 millionths of an arcsecond, and the same
+quality marks on every star. The G magnitudes differ by up to 0.03 for a
+minority of stars, a known difference between the early release and the
+full one.
 
 The `objectica solve` command takes the source table `extract -o` wrote,
 matches its sources to the reference stars, and fits the plate solution:

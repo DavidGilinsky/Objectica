@@ -8,11 +8,12 @@ of David Gilinsky, GPL-3.0-or-later. Read [README.md](README.md) first, then
 
 ## State
 
-Milestones 0 (scaffold) and 1 (frames and calibration) are done. Milestone 2
-(source extraction, the Gaia reference catalog, plate solving, photometry) is
-under way. Its design, decisions and 9 build steps are in
-[docs/design-extraction-solving.md](docs/design-extraction-solving.md);
-follow that order. Steps 1 to 9 are done (5a, GRAPPA3E, is not). Step 1: `obj_extract` builds the detection image
+Milestones 0 (scaffold), 1 (frames and calibration) and 2 (source
+extraction, the Gaia reference catalog, plate solving, photometry) are done;
+milestone 3 (known objects) is next. Milestone 2's design, decisions and
+build steps are in
+[docs/design-extraction-solving.md](docs/design-extraction-solving.md),
+with what each step measured. Step 1: `obj_extract` builds the detection image
 (the 2 greens of each mosaic cell averaged; used for finding sources, never
 for measuring them) and estimates sky and noise on a mesh, and `objectica
 background <frame>` shows the result. `tests/synth_frame.hpp` draws frames
@@ -61,7 +62,13 @@ it per frame to positions and magnitudes and gives every source its place
 on the sky; `src/extract/frame_quality.cpp` recognizes a frame whose stars
 are doubled, which `solve` refuses unless `--any-quality`. `solve` takes
 a frame (extraction first, shared with `extract` through `run_extraction`
-in the CLI) or a source table, and writes the table with sky columns. The design document, sections 4.3 to 4.5 and 5 to 8, holds
+in the CLI) or a source table, and writes the table with sky columns.
+Step 5a: `src/catalog/grappa_catalog.cpp` reads GRAPPA3E (Gaia EDR3, MPC
+name `Gaia3E`) from 1 file per square degree on disk, chosen with
+`--grappa` or `catalog.source`; `catalog --grappa-bands` and
+`--grappa-fetch` list and download its 10 archives (`download_file` in
+`http_curl.cpp`; unpacking runs a 7-Zip program, not linked).
+`tests/grappa_fixture.hpp` writes invented GRAPPA3E files. The design document, sections 4.3 to 4.5 and 5 to 8, holds
 the measured behavior; keep it current. Measurement outputs cited there are saved under
 `evidence/m2/` with a ledger. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
 the dialect table in `config/dialects.json`, parses times and angles, and
@@ -141,8 +148,8 @@ src/extract/  detection image, sky background and noise, source finding,
               frame's star shape, measurement of every source and the
               source table (milestone 2, growing)
 src/catalog/  reference stars: the catalog interface, proper motion to a
-              date, the cache of fetched fields, the Gaia query client and
-              the libcurl doorway to the network
+              date, the cache of fetched fields, the Gaia query client,
+              the GRAPPA3E reader, and the libcurl doorway to the network
 src/solve/    the tangent-plane projection with SIP distortion, triangle
               matching, the plate solution, and its FITS keywords
 src/phot/     the brightness scale (zero point, color term, limiting

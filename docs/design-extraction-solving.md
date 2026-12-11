@@ -7,7 +7,7 @@
                  those steps and the decisions made.
   Created:       2026-12-10
   Last Modified: 2026-12-11
-  Version:       1.0 (steps 1 to 9 built; 5a is not)
+  Version:       1.1 (all of milestone 2 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -535,7 +535,8 @@ https://ftp.imcce.fr/pub/catalogs/GRAPPA3E/;
 ### As built (step 5)
 
 Built on 2026-12-10 as the `obj_catalog` library and the `objectica catalog`
-command. GRAPPA3E (step 5a) is not built.
+command. GRAPPA3E (step 5a) was built later; see "As built (step 5a)"
+below.
 
 **The interface.** `Reference_catalog::cone` takes a center, a radius, the
 faintest G magnitude and a date, and returns the stars brightest first. Each
@@ -615,6 +616,117 @@ thousandths of an arcsecond.
 - Parallax is not applied (section 5, above).
 - The cache is never pruned or refreshed. Gaia DR3 is a fixed release, so a
   stored field does not go stale.
+
+### As built (step 5a)
+
+Built on 2026-12-11, after step 9: GRAPPA3E as a second source behind the
+same `Reference_catalog` interface, with no network needed once it is on
+disk.
+
+**The files.** GRAPPA3E is 1 file for each square degree of sky, in
+directories named for the declination plus 90, with 1 file for each polar
+cap. Each star is a 52-byte record whose layout the catalog's documentation
+gives `[grappa:doc]`. The reader works out which files a field's cone
+touches, reads them, and passes the rows to the same code that moves stars
+to the frame's date and selects the cone for the Gaia cache. A file that is
+missing or not a whole number of records is an error that names the file
+and the archive it comes in; a field is never served from part of the sky
+it covers.
+
+**Choosing it.** `--grappa <folder>` on `catalog` and `solve`, or
+`"source": "grappa3e"` with `"grappa3e_dir"` in the observatory file's
+`catalog` section, which makes it the catalog every command uses. The
+MPC's name for it is `Gaia3E`, and that is what is written with a solution.
+
+**Getting it.** The catalog comes as 10 archives by declination, 4.3 to
+6.1 GB each. `objectica catalog --grappa-bands` lists them and what is
+installed. `objectica catalog --grappa-fetch <dec>` downloads the archive
+that covers a declination, continuing a download that was cut short,
+checks the size against the server's, unpacks it by running a 7-Zip
+program if one is installed, and removes the archive. It runs only when a
+person types it, states the size first, and sends nothing but the request
+(requirement R-813). 7-Zip is run as a separate program and not linked.
+
+**Against ESA's archive** (observed; `grappa_vs_esa_2026-12-11.txt` and
+`grappa_records_2026-12-11.txt`). The northern archive, 6098450059 bytes,
+unpacked to 8.8 GB in 16921 files. For the NGC 891 field of step 5, 1
+degree in radius to magnitude 19:
+
+| | |
+|---|---|
+| Stars from GRAPPA3E, and from the ESA cache | 22731 and 22767 |
+| In both | 22730 |
+| Position at the frame's date, largest difference | 18 millionths of an arcsecond |
+| BP and RP magnitudes, largest difference | 0.0001 |
+| G magnitude, largest difference, and median | 0.0255 and 0.0001 |
+| Marks (no proper motion, no color, duplicated, poor fit) | the same on every star |
+| Time to list the field | 0.18 second, from 12 files |
+
+The 37 stars only ESA gives are all between G 18.98 and 19.00, and the 1
+only GRAPPA3E gives is at 19.00: stars the difference in G carries across
+the limit. A separate script read 175898 records with numpy by the
+documented layout, sharing no code with the program. All 30880 of the
+ESA rows are there, positions agree within 4 millionths of an arcsecond at
+the catalog's epoch, and G differs by more than 0.001 for 2669 of them. I
+take that to be the correction to G that the full third release applied
+and the early one left to the user; that is from general knowledge of the
+2 releases and was not checked against a saved source.
+
+**One thing the documentation does not say.** RUWE, the mark of a poor
+astrometric fit, is held in tenths with the rest cut off, not rounded: for
+30515 stars the stored value is never above ESA's and up to 0.1 under it.
+Read as written, 150 stars of 1330 with a RUWE over 1.4 were not marked.
+The reader takes the middle of what a stored value can mean, and the mark
+is then the same as ESA's on every star.
+
+**On real frames** (observed, `solve_grappa_runs_2026-12-11.txt`). The NGC
+891 table solves to the same figures from GRAPPA3E as from the ESA cache:
+6932 stars fitted, the same middle to a millionth of a degree, zero point
+27.929. With the catalog on disk the frames that had no cached field could
+be tried, all raw but the first 3 rows:
+
+| Rig and field | Sources | Stars fitted | Floor added, arcsecond | Limiting G | Seconds, pixels to solution |
+|---|---|---|---|---|---|
+| Askar 185, NGC 891 frames 4 and 9 (calibrated) | 9543, 9357 | 7162, 6946 | 0.017, 0.018 | 18.25, 18.23 | 4.5, 4.3 |
+| Askar 185, 8 other fields in clear light | 3528 to 23263 | 1189 to 11581 | 0.011 to 0.035 | 17.43 to 18.85 | 3.7 to 7.0 |
+| Askar 185, 3 fields through the narrowband filter | 45333 to 69165 | 3116 to 7694 | 0.014 to 0.019 | 16.14 to 16.74 | 14.7 to 30.8 |
+| UC 108 with ASI4400, IC 1805 | 13187 | 9488 | 0.120 | 16.09 | 5.8 |
+| UC 108 with ASI2600, NGC 7000 | 24296 | 16437 | 0.041 | 17.22 | 4.3 |
+| ZS 73 with ASI2600, NGC 7000 | 18700 | 12704 | 0.076 | 16.20 | 8.2 |
+
+All 18 solved, every one with distortion to order 3. The ZS 73's lens moves
+a corner pixel by 36 pixels and the UC 108's by 4 to 10. The floors of the
+3 short rigs are 0.03 to 0.07 pixel (derived from their pixel scales of
+1.49 to 1.76 arcseconds), like the Askar's 0.025, so their stars under 2
+pixels wide do not measure worse in pixels.
+
+**A fault this found.** The UC 108 frame of NGC 7000 was at first not
+solved: all 300 of its brightest sources were saturated, and the first
+test of a transformation looked at those 300 alone and had nothing clean
+to fit. It now goes on down the list until it has as many clean sources.
+A test with 450 saturated sources holds that.
+
+**Limits.**
+
+- Only the northern archive was fetched, so nothing south of +38 degrees
+  was tried, and the fetch command's own unpacking was not run: this
+  machine has no 7-Zip program, and the archive was unpacked for these
+  tests with a Python library. The download, its continuation and the
+  size check were run against the server's 1 MB example file
+  (`download_check_2026-12-11.txt`).
+- The ASI4400's brightness scale is poor on its raw frame: the stars are
+  off by 8.2 times their claimed flux errors and the check adds a floor of
+  0.36 magnitude. That is the camera whose star profile no model fitted in
+  step 3. Its positions are not affected in the same way (floor 0.12
+  arcsecond, 0.07 pixel).
+- The raw frames were not calibrated, so their hot pixels are among the
+  sources. The narrowband frames show it most.
+- G in GRAPPA3E is the early release's. A zero point from it can differ
+  from one from the full release by a few thousandths of a magnitude; on
+  the NGC 891 frame it did not, to 3 decimals.
+- Parallax is not applied, as with the Gaia cache.
+- The catalog's other files (radial velocities, cross-matches, variable
+  stars) are not read.
 
 ## 6. Plate solving
 

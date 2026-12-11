@@ -6,7 +6,7 @@
 //                polynomial distortion as far as the stars show it.
 // Created:       2026-12-11
 // Last Modified: 2026-12-11
-// Version:       0.2.0
+// Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -636,12 +636,29 @@ solve_plate(const std::vector<Source> &sources,
         half_diagonal * hint.scale_arcsec;
     const int n_verify = std::min<int>(options.verify_sources,
         static_cast<int>(bright.size()));
-    const std::vector<int> verify_sources(bright.begin(),
+    // The first test of a transformation uses the brightest sources, and
+    // goes on down the list until as many clean ones are among them: in a
+    // crowded field every one of the brightest may be saturated, and only
+    // clean sources can be fitted.
+    const std::vector<int> brightest(bright.begin(),
         bright.begin() + n_verify);
+    std::vector<int> verify_sources = brightest;
+    int clean = 0;
+    for (int si : brightest) {
+        clean += (sources[static_cast<std::size_t>(si)].flags &
+            k_unfit_source) == 0;
+    }
+    for (std::size_t i = static_cast<std::size_t>(n_verify);
+        i < bright.size() && clean < n_verify; ++i) {
+        verify_sources.push_back(bright[i]);
+        clean += (sources[static_cast<std::size_t>(bright[i])].flags &
+            k_unfit_source) == 0;
+    }
+    const int n_reach = static_cast<int>(verify_sources.size());
     const std::vector<int> verify_stars(all_stars.begin(),
-        all_stars.begin() + std::max(star_share(n_verify,
+        all_stars.begin() + std::max(star_share(n_reach,
         static_cast<int>(stars.size())),
-        std::min<int>(n_verify, static_cast<int>(stars.size()))));
+        std::min<int>(n_reach, static_cast<int>(stars.size()))));
 
     std::string best_failure;
     std::string refusal;
@@ -810,7 +827,7 @@ solve_plate(const std::vector<Source> &sources,
             for (const Pair &pair : pairs) {
                 is_matched[static_cast<std::size_t>(pair.source)] = 1;
             }
-            for (int si : verify_sources) {
+            for (int si : brightest) {
                 bright_matched += is_matched[static_cast<std::size_t>(si)];
             }
             const double off = scale / hint.scale_arcsec - 1.0;

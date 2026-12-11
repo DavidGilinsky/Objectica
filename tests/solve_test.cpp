@@ -5,7 +5,7 @@
 //                solution.
 // Created:       2026-12-11
 // Last Modified: 2026-12-11
-// Version:       0.2.0
+// Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -292,6 +292,38 @@ test_distortion()
         std::to_string(error_at(f, got, 0.0, 0.0)) + " " + got.reason);
 }
 
+// A crowded field in which every one of the 300 brightest sources is
+// saturated: the first test of a transformation must reach down to clean
+// ones, or it has nothing to fit.
+void
+test_saturated_brightest()
+{
+    Solve_hint hint;
+    synth::Frame_options crowded;
+    crowded.saturated = 450;
+    const Field f = make_field(71, 120.0, 31.5, 37.0, false, 0.1, hint, 0.0,
+        crowded);
+    const Plate_solution got = solve_plate(f.sources, f.stars, k_width,
+        k_height, hint, Solve_options());
+    test::check(got.solved, "brightest all saturated: solved (" +
+        got.reason + ")");
+    if (!got.solved) {
+        return;
+    }
+    // With its best stars lost the fit is looser, and says so.
+    const double error = error_at(f, got, 0.0, 0.0);
+    test::check(error < 0.2 && error < 5.0 * std::sqrt(2.0) *
+        solution_sigma_arcsec(got, 0.0, 0.0),
+        "brightest all saturated: the corner within what the solution "
+        "allows itself, got " + std::to_string(error));
+    test::check(got.stars_used > 150 && got.mirrored == false,
+        "brightest all saturated: fitted to " +
+        std::to_string(got.stars_used) + " fainter stars");
+    test::check(got.solved && got.bright_tried == 300,
+        "the share of bright sources on a star is still of the 300 "
+        "brightest");
+}
+
 // The order falls when the stars cannot hold the polynomial, and the
 // solution says why.
 void
@@ -504,6 +536,7 @@ main()
     test_unexplained();
     test_solves();
     test_distortion();
+    test_saturated_brightest();
     test_order_lowered();
     test_refuses();
     test_flags();
