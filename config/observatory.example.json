@@ -7,6 +7,15 @@
   },
   "wbpp_log_dirs_about": "Optional, for people who also process in PixInsight. Folders of WBPP work whose logs say which master dark and flat that script used for each light frame. Objectica reads them only when asked to reuse those choices (calibrate --from-wbpp). Leave empty otherwise; you choose calibration frames yourself.",
   "wbpp_log_dirs": [],
+  "catalog_about": "Optional. Where reference stars (Gaia DR3) come from. Fields are kept in cache_dir once fetched; leave it empty for ~/.cache/objectica/catalog. online says whether Objectica may ask a catalog service over the network for a field the cache does not hold. It is false unless you set it: no outside service is contacted unasked. A request carries the field's sky position and radius and nothing about you or your site. url is the service, empty for ESA's Gaia archive; ESA's terms for that archive and for Gaia data apply to you when you turn this on. margin_deg widens a fetched field so the other frames of a sequence find it in the cache; fetch_faintest is the faintest G magnitude fetched.",
+  "catalog": {
+    "online": false,
+    "url": "",
+    "cache_dir": "",
+    "margin_deg": 0.1,
+    "fetch_faintest": 19.0,
+    "timeout_s": 180
+  },
   "sites": [
     {
       "name": "Example Ridge",

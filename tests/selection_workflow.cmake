@@ -122,6 +122,56 @@ run(0 "Moffat against Gaussian" ${OBJECTICA} psf --gain 0.25
     --profile both ${WORK}/stars.fits)
 run(fail "Usage" ${OBJECTICA} psf --profile lorentz ${WORK}/stars.fits)
 
+# Reference stars. The observatory file here has no catalog section, so no
+# service may be asked: a field the cache lacks is refused, and one it holds
+# is served with no network. The 3 stars are invented; the third moves 1
+# arcsecond a year north, from 2 arcseconds outside the field in 2016.
+set(CACHE_DIR ${WORK}/catalog)
+run(0 "fields held           0" ${OBJECTICA} catalog --held
+    --cache ${CACHE_DIR})
+run(fail "turned off" ${OBJECTICA} catalog --cache ${CACHE_DIR}
+    --ra 120 --dec 30 --radius 0.5 --date 2026-01-01T00:00:00)
+file(MAKE_DIRECTORY ${CACHE_DIR})
+file(WRITE ${CACHE_DIR}/field.csv
+"# objectica catalog field 1
+# catalog=Gaia3
+# ra=120.0
+# dec=30.0
+# radius=0.7
+# faintest=19.0
+# fetched=2026-12-10T00:00:00Z
+# origin=written by the workflow test
+source_id,ra,dec,ra_error,dec_error,pmra,pmdec,pmra_error,pmdec_error,ref_epoch,phot_g_mean_mag,phot_bp_mean_mag,phot_rp_mean_mag,ruwe,duplicated_source
+7001,120.0,30.0,0.02,0.02,1.0,-1.0,0.02,0.02,2016.0,12.0,12.3,11.5,1.0,false
+7002,120.0,30.3,0.2,0.2,,,,,2016.0,16.5,,,,false
+7003,120.0,29.49944444,0.02,0.02,0.0,1000.0,0.02,0.02,2016.0,14.0,14.4,13.4,1.0,false
+")
+run(0 "fields held           1" ${OBJECTICA} catalog --held
+    --cache ${CACHE_DIR})
+run(0 "stars                 3 to G 17.00" ${OBJECTICA} catalog
+    --cache ${CACHE_DIR} --ra 120 --dec 30 --radius 0.5
+    --date 2026-01-01T00:00:00 --list ${WORK}/ref.txt)
+if(NOT EXISTS ${WORK}/ref.txt)
+    message(FATAL_ERROR "catalog did not write its list")
+endif()
+run(0 "no proper motion      1" ${OBJECTICA} catalog --cache ${CACHE_DIR}
+    --ra 120 --dec 30 --radius 0.5 --date 2026-01-01T00:00:00)
+run(0 "stars                 2 to G 17.00" ${OBJECTICA} catalog
+    --cache ${CACHE_DIR} --ra 120 --dec 30 --radius 0.5
+    --date 2016-01-01T12:00:00)
+run(0 "stars                 2 to G 15.00" ${OBJECTICA} catalog
+    --cache ${CACHE_DIR} --ra 120 --dec 30 --radius 0.5 --faintest 15
+    --date 2026-01-01T00:00:00)
+run(fail "turned off" ${OBJECTICA} catalog --cache ${CACHE_DIR}
+    --ra 120 --dec 30 --radius 0.5 --faintest 19.5
+    --date 2026-01-01T00:00:00)
+run(fail "Usage" ${OBJECTICA} catalog --ra 120 --dec 30)
+run(fail "name one with --date" ${OBJECTICA} catalog
+    --cache ${CACHE_DIR} --ra 120 --dec 30 --radius 0.5)
+# The frames made here carry no pointing, which the command says.
+run(fail "name it with --ra" ${OBJECTICA} catalog --cache ${CACHE_DIR}
+    ${WORK}/stars.fits)
+
 # Choosing again replaces the choice: dark only, no flat.
 run(0 "none, as given" ${OBJECTICA} select --dark ${WORK}/mdark.fits
     --flat none ${WORK}/light)

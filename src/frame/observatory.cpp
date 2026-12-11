@@ -130,6 +130,22 @@ parse_observatory(const std::string &json_text)
                     "archive needs both roots and levels, or neither");
             }
         }
+        if (root.contains("catalog")) {
+            const Json &c = root.at("catalog");
+            obs.catalog.online = c.value("online", false);
+            obs.catalog.url = c.value("url", std::string());
+            obs.catalog.cache_dir = c.value("cache_dir", std::string());
+            obs.catalog.margin_deg = optional_number(c, "margin_deg");
+            obs.catalog.fetch_faintest =
+                optional_number(c, "fetch_faintest");
+            obs.catalog.timeout_s = optional_number(c, "timeout_s");
+            if ((obs.catalog.margin_deg && *obs.catalog.margin_deg < 0.0) ||
+                (obs.catalog.timeout_s && !(*obs.catalog.timeout_s > 0.0))) {
+                throw std::runtime_error(
+                    "catalog: margin_deg must not be negative and "
+                    "timeout_s must be above 0");
+            }
+        }
         if (root.contains("sites")) {
             for (const Json &s : root.at("sites")) {
                 Site site;
