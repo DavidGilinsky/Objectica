@@ -32,6 +32,11 @@ struct Star {
     double fwhm = 0.0;
     double elongation = 1.0;
     double angle_deg = 0.0;
+    // A source that moved during the exposure: its light is spread evenly
+    // along a segment of this length centered on (x, y), pointing this way
+    // from +x toward +y. 0 is a star.
+    double trail_length = 0.0;
+    double trail_angle_deg = 0.0;
 };
 
 struct Options {
@@ -110,7 +115,30 @@ make_frame(const Options &o, const std::vector<Star> &stars)
     // grid; further out the profile is smooth enough that its value at the
     // pixel's center serves, to better than 1 part in 1000 of the peak.
     const int fine = 5;
+    // A trail is drawn as many copies of the star, a quarter pixel apart
+    // or closer, sharing its flux.
+    std::vector<Star> drawn;
     for (const Star &s : stars) {
+        if (!(s.trail_length > 0.0)) {
+            drawn.push_back(s);
+            continue;
+        }
+        const int copies =
+            static_cast<int>(std::ceil(s.trail_length / 0.25)) + 1;
+        const double tc = std::cos(s.trail_angle_deg * pi / 180.0);
+        const double ts = std::sin(s.trail_angle_deg * pi / 180.0);
+        for (int k = 0; k < copies; ++k) {
+            const double along =
+                s.trail_length * ((k + 0.5) / copies - 0.5);
+            Star piece = s;
+            piece.x = s.x + along * tc;
+            piece.y = s.y + along * ts;
+            piece.flux = s.flux / copies;
+            piece.trail_length = 0.0;
+            drawn.push_back(piece);
+        }
+    }
+    for (const Star &s : drawn) {
         const double major = s.fwhm > 0.0 ? s.fwhm : o.fwhm;
         const double big = major * per_fwhm;
         const double small = big / s.elongation;

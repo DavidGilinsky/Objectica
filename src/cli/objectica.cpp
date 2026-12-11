@@ -36,6 +36,7 @@
 #include "find.hpp"
 #include "fits_file.hpp"
 #include "master.hpp"
+#include "measure.hpp"
 #include "objectica/version.hpp"
 #include "observatory.hpp"
 #include "parallel.hpp"
@@ -1737,24 +1738,43 @@ cmd_background(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
-// Finds the sources in one frame. Measuring them comes with the next build
-// steps; for now the list holds where each source is and how far it stands
-// above the noise.
+// The median of the values, or 0 when there are none.
+double
+median_value(std::vector<double> v)
+{
+    if (v.empty()) {
+        return 0.0;
+    }
+    const std::size_t mid = v.size() / 2;
+    std::nth_element(v.begin(), v.begin() + static_cast<long>(mid), v.end());
+    return v[mid];
+}
+
+// Finds and measures the sources of one frame: sky and noise, source
+// finding, the frame's star profile, then a fit of every source with that
+// profile. Writes the list as a FITS table when asked.
 int
 cmd_extract(int argc, char **argv)
 {
     std::string dialects_option;
     std::string path;
+    std::string output;
     std::string list_path;
     std::string mask_path;
+    std::string profile = "moffat";
     objectica::Background_options bg_options;
     objectica::Find_options options;
+    objectica::Psf_options psf_options;
+    objectica::Measure_options measure_options;
     double saturation = 0.0;
+    double gain_option = 0.0;
     for (int i = 0; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has_value = i + 1 < argc;
         if (arg == "--dialects" && has_value) {
             dialects_option = argv[++i];
+        } else if (arg == "-o" && has_value) {
+            output = argv[++i];
         } else if (arg == "--fwhm" && has_value) {
             options.fwhm = std::atof(argv[++i]);
         } else if (arg == "--threshold" && has_value) {
@@ -1763,12 +1783,18 @@ cmd_extract(int argc, char **argv)
             options.dip_sigma = std::atof(argv[++i]);
         } else if (arg == "--dip-fraction" && has_value) {
             options.dip_fraction = std::atof(argv[++i]);
+        } else if (arg == "--profile" && has_value) {
+            profile = argv[++i];
+        } else if (arg == "--gain" && has_value) {
+            gain_option = std::atof(argv[++i]);
         } else if (arg == "--saturation" && has_value) {
             saturation = std::atof(argv[++i]);
         } else if (arg == "--mask" && has_value) {
             mask_path = argv[++i];
         } else if (arg == "--list" && has_value) {
             list_path = argv[++i];
+        } else if (arg == "--no-trails") {
+            measure_options.trail_elongation = 1.0e9;
         } else if (!arg.empty() && arg[0] == '-') {
             std::cerr << "objectica extract: unknown option '" << arg
                       << "'\n";
@@ -1781,20 +1807,28 @@ cmd_extract(int argc, char **argv)
         }
     }
     if (path.empty() || !(options.fwhm > 0.0) ||
-        !(options.threshold >= options.grow_threshold)) {
+        !(options.threshold >= options.grow_threshold) ||
+        (profile != "moffat" && profile != "gaussian")) {
         std::cerr
-            << "Usage: objectica extract [--fwhm <pixels>] "
+            << "Usage: objectica extract [-o <sources.fits>] "
+               "[--list <out.txt>]\n"
+               "           [--mask <bad pixel map>] [--fwhm <pixels>] "
                "[--threshold <sigma>]\n"
-               "           [--mask <bad pixel map>] [--saturation <level>]\n"
-               "           [--list <out.txt>] [--dialects <table>] <file>\n"
-               "  --fwhm        expected star width in frame pixels "
-               "(default 5.5)\n"
+               "           [--profile moffat|gaussian] "
+               "[--gain <electrons per unit>]\n"
+               "           [--saturation <level>] [--dialects <table>] "
+               "<file>\n"
+               "  -o            write the measured sources as a FITS "
+               "table\n"
+               "  --list        write them as text, one per line\n"
+               "  --mask        the map 'objectica calibrate --mask' wrote: "
+               "repaired pixels\n"
+               "                are then left out of every fit\n"
+               "  --fwhm        a first guess of the star width, frame "
+               "pixels (default 5.5)\n"
                "  --threshold   how far a source must stand above the "
                "noise (default 4,\n"
                "                at least 2)\n"
-               "  --mask        the map 'objectica calibrate --mask' wrote, "
-               "so sources\n"
-               "                with repaired pixels are marked\n"
                "  --dip-sigma, --dip-fraction\n"
                "                2 peaks that run together are separate "
                "sources when the\n"
@@ -1802,39 +1836,115 @@ cmd_extract(int argc, char **argv)
                "this many times\n"
                "                the noise (default 3) and this share of its "
                "height (0.1)\n"
-               "  --list        write the sources as text, one per line\n";
+               "  --no-trails   do not try the trailed model on stretched "
+               "sources\n"
+               "  With neither -o nor --list, the frame is measured and "
+               "summarized, and\n"
+               "  nothing is written.\n";
         return EXIT_FAILURE;
     }
 
     using namespace objectica;
     const Prepared_frame p = prepare_frame(path, dialects_option, mask_path,
         saturation, bg_options);
-    const Find_result found =
-        find_sources(p.detection, p.background, options);
+    Find_result found = find_sources(p.detection, p.background, options);
+    const double gain = gain_option > 0.0 ? gain_option :
+        p.electrons_per_adu.value_or(0.0);
+    const Frame_view view = make_frame_view(p.frame.image,
+        p.layout ? &*p.layout : nullptr, p.bad.empty() ? nullptr : &p.bad,
+        p.saturation ? static_cast<float>(*p.saturation) :
+        std::numeric_limits<float>::infinity(), p.detection, p.background,
+        gain);
 
-    long over5 = 0;
-    long over10 = 0;
-    long over50 = 0;
+    // The star profile, and the sources once more if the stars are not as
+    // wide as assumed when they were first found.
+    psf_options.family = profile == "moffat" ? Profile_family::Moffat :
+        Profile_family::Gaussian;
+    psf_options.fwhm_guess = options.fwhm;
+    Psf_field psf = measure_psf(view, found.sources, psf_options);
+    const double assumed = options.fwhm;
+    if (std::fabs(psf.median_fwhm / options.fwhm - 1.0) > 0.2) {
+        options.fwhm = psf.median_fwhm;
+        psf_options.fwhm_guess = psf.median_fwhm;
+        found = find_sources(p.detection, p.background, options);
+        psf = measure_psf(view, found.sources, psf_options);
+    }
+    const Measure_result measured =
+        measure_sources(view, found.sources, psf, measure_options);
+
     long edge = 0;
     long saturated = 0;
     long repaired = 0;
     long blended = 0;
-    for (const Candidate &c : found.sources) {
-        over5 += c.snr >= 5.0f;
-        over10 += c.snr >= 10.0f;
-        over50 += c.snr >= 50.0f;
-        edge += (c.flags & k_src_edge) != 0;
-        saturated += (c.flags & k_src_saturated) != 0;
-        repaired += (c.flags & k_src_bad) != 0;
-        blended += (c.flags & k_src_blended) != 0;
+    std::vector<double> bright_sigma;
+    std::vector<double> faint_sigma;
+    std::vector<double> chi2;
+    std::vector<double> flux_ratio;
+    for (const Source &s : measured.sources) {
+        edge += (s.flags & k_src_edge) != 0;
+        saturated += (s.flags & k_src_saturated) != 0;
+        repaired += (s.flags & k_src_bad) != 0;
+        blended += (s.flags & k_src_blended) != 0;
+        if ((s.flags & k_src_not_measured) != 0) {
+            continue;
+        }
+        const double sigma = std::hypot(s.sigma_x, s.sigma_y);
+        chi2.push_back(s.chi2);
+        if (s.peak_snr >= 50.0) {
+            bright_sigma.push_back(sigma);
+            if (s.flags == 0 && s.flux > 0.0) {
+                flux_ratio.push_back(s.aperture_flux / s.flux);
+            }
+        } else if (s.peak_snr >= 5.0 && s.peak_snr < 10.0) {
+            faint_sigma.push_back(sigma);
+        }
     }
+
     print_prepared(path, p, bg_options.cell);
-    std::printf("%-22s%.2f frame pixels\n", "star width assumed",
-        options.fwhm);
+    if (gain > 0.0) {
+        std::printf("%-22s%.4f\n", "electrons per unit", gain);
+    } else {
+        std::printf("%-22s%s\n", "electrons per unit", "unknown: the "
+            "noise of each source's own light is left out; name it with "
+            "--gain");
+    }
+    const Shape_description center = describe_shape(psf.family,
+        psf.shape_at(0.5 * (psf.width - 1), 0.5 * (psf.height - 1)));
+    std::printf("%-22s%s, width %.2f pixels at the center (median %.2f), "
+        "from %d stars\n", "star profile",
+        profile_family_name(psf.family).c_str(), center.fwhm,
+        psf.median_fwhm, psf.used);
+    if (assumed != options.fwhm) {
+        std::printf("%-22s%.2f was assumed; sources were found again with "
+            "%.2f\n", "", assumed, options.fwhm);
+    }
     std::printf("%-22s%zu standing %.1f times above the noise or more\n",
-        "sources", found.sources.size(), options.threshold);
-    std::printf("%-22s%ld at 5 or more, %ld at 10 or more, %ld at 50 or "
-        "more\n", "", over5, over10, over50);
+        "sources", measured.sources.size(), options.threshold);
+    std::printf("%-22s%d, and %d not\n", "measured", measured.measured,
+        measured.not_measured);
+    const char *label = "not measured";
+    for (int r = 1; r < 6; ++r) {
+        if (measured.failures[r] > 0) {
+            std::printf("%-22s%d: %s\n", label, measured.failures[r],
+                fit_failure_text(static_cast<Fit_failure>(r)));
+            label = "";
+        }
+    }
+    std::printf("%-22s%.3f pixel, median, for sources at 50 times the "
+        "noise or more (%zu)\n", "position uncertainty",
+        median_value(bright_sigma), bright_sigma.size());
+    std::printf("%-22s%.3f pixel, median, for sources at 5 to 10 times "
+        "(%zu)\n", "", median_value(faint_sigma), faint_sigma.size());
+    std::printf("%-22s%.2f, median (1 when model and noise are right)\n",
+        "chi2 per pixel", median_value(chi2));
+    std::printf("%-22s%.3f, median, for clean sources at 50 or more "
+        "(%zu)\n", "aperture over fitted", median_value(flux_ratio),
+        flux_ratio.size());
+    std::printf("%-22s%d of %d checked: own shape differs from the "
+        "frame's\n", "shape", measured.shape_differs,
+        measured.shape_checked);
+    std::printf("%-22s%d fitted better by the trailed model\n", "trailed",
+        measured.trailed);
     std::printf("%-22s%ld on the edge, %ld saturated, %ld blended",
         "flagged", edge, saturated, blended);
     if (mask_path.empty()) {
@@ -1842,28 +1952,82 @@ cmd_extract(int argc, char **argv)
     } else {
         std::printf(", %ld with repaired pixels\n", repaired);
     }
-    std::printf("%-22s%ld bumps absorbed into a brighter neighbor\n", "",
-        found.absorbed);
+    // A frame in which the telescope moved during the exposure shows each
+    // star more than once, and those copies run into each other.
+    if (!measured.sources.empty() && static_cast<double>(blended) >
+        0.2 * static_cast<double>(measured.sources.size())) {
+        std::printf("%-22s%.0f%% of the sources are blended: the frame may "
+            "be doubled or badly trailed\n", "look at this frame",
+            100.0 * static_cast<double>(blended) /
+            static_cast<double>(measured.sources.size()));
+    }
 
+    if (!output.empty()) {
+        std::vector<Card> cards;
+        const auto number_card = [&](const char *key, double value,
+            int decimals, const char *comment) {
+            Card card;
+            card.key = key;
+            card.value = number_text(value, decimals);
+            card.comment = comment;
+            cards.push_back(card);
+        };
+        Card family;
+        family.key = "OBJPSF";
+        family.value = profile_family_name(psf.family);
+        family.is_string = true;
+        family.comment = "star profile family";
+        cards.push_back(family);
+        number_card("OBJBETA", psf.beta, 3, "Moffat exponent of the frame");
+        number_card("OBJFWHM", psf.median_fwhm, 3,
+            "median star width, pixels");
+        number_card("OBJTHRES", options.threshold, 2,
+            "detection threshold, times the noise");
+        number_card("OBJSKY", p.background.median_sky, 2,
+            "median sky, camera units");
+        number_card("OBJNOISE", p.background.median_noise *
+            std::sqrt(static_cast<double>(p.detection.averaged)), 3,
+            "median noise of 1 frame pixel");
+        number_card("OBJEGAIN", gain, 5,
+            "electrons per camera unit used, 0 if unknown");
+        number_card("OBJNSRC", static_cast<double>(measured.sources.size()),
+            0, "sources in the table");
+        write_fits_table(output, p.frame.header, cards,
+            {"objectica extract " OBJECTICA_VERSION ": sources of " + path,
+            "bad pixel map: " + or_none(mask_path),
+            "flags: 1 edge, 2 saturated, 4 repaired pixels, 8 blended,",
+            "16 trailed, 32 not measured, 64 shape differs,",
+            "128 aperture incomplete",
+            "positions in frame pixels, (0, 0) the center of the first "
+            "stored pixel"}, sources_to_table(measured.sources));
+        std::printf("%-22s%s\n", "written", output.c_str());
+    }
     if (!list_path.empty()) {
         std::FILE *out = std::fopen(list_path.c_str(), "w");
         if (out == nullptr) {
             throw std::runtime_error(list_path + ": cannot be written");
         }
         std::fprintf(out, "# objectica extract " OBJECTICA_VERSION
-            ": sources found in %s\n"
+            ": sources of %s\n"
             "# positions in frame pixels, (0, 0) the center of the first "
             "stored pixel\n"
-            "# flags: 1 edge, 2 saturated, 4 repaired pixels, 8 blended\n"
-            "# x y snr peak flux pixels flags\n", path.c_str());
-        for (const Candidate &c : found.sources) {
-            std::fprintf(out, "%.3f %.3f %.2f %.1f %.1f %ld %d\n", c.x, c.y,
-                static_cast<double>(c.snr), static_cast<double>(c.peak),
-                static_cast<double>(c.flux), c.pixels,
-                static_cast<int>(c.flags));
+            "# flags: 1 edge, 2 saturated, 4 repaired pixels, 8 blended, "
+            "16 trailed,\n"
+            "#   32 not measured, 64 shape differs, 128 aperture "
+            "incomplete\n"
+            "# x y sigma_x sigma_y flux sigma_flux aperture_flux peak_snr "
+            "fwhm chi2 flags\n", path.c_str());
+        for (const Source &s : measured.sources) {
+            std::fprintf(out, "%.4f %.4f %.4f %.4f %.1f %.1f %.1f %.2f %.3f "
+                "%.3f %d\n", s.x, s.y, s.sigma_x, s.sigma_y, s.flux,
+                s.sigma_flux, s.aperture_flux, s.peak_snr, s.fwhm, s.chi2,
+                static_cast<int>(s.flags));
         }
         std::fclose(out);
         std::printf("%-22s%s\n", "list", list_path.c_str());
+    }
+    if (output.empty() && list_path.empty()) {
+        std::printf("%-22s%s\n", "written", "nothing: give -o or --list");
     }
     return EXIT_SUCCESS;
 }
@@ -2101,7 +2265,7 @@ const Command k_commands[] = {
         "frames", cmd_master},
     {"background", "show the sky level and noise of one frame",
         cmd_background},
-    {"extract", "find the sources in one frame", cmd_extract},
+    {"extract", "find and measure the sources of one frame", cmd_extract},
     {"psf", "describe the frame's star profile from its bright stars",
         cmd_psf},
     {"calibrate", "apply the chosen master dark and flat to a light frame",

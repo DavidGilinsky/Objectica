@@ -141,4 +141,43 @@ void write_fits_bytes(const std::string &path, long width, long height,
     const std::vector<unsigned char> &bytes, const std::vector<Card> &cards,
     const std::vector<std::string> &history);
 
+// One column of a table: a name, a unit, and a number per row. Whole-number
+// columns are stored as 32-bit integers, the rest as doubles.
+struct Table_column {
+    std::string name;
+    std::string unit;
+    bool integer = false;
+    std::vector<double> values;
+};
+
+struct Fits_table {
+    std::string name;    // EXTNAME
+    std::vector<Table_column> columns;
+
+    // The column of this name, or null.
+    const Table_column *
+    column(const std::string &wanted) const
+    {
+        for (const Table_column &c : columns) {
+            if (c.name == wanted) {
+                return &c;
+            }
+        }
+        return nullptr;
+    }
+};
+
+// Writes a FITS file holding one binary table. Its primary header carries
+// the cards of `copy_from` (less those describing pixel storage), then
+// `extra`, then the history lines. An existing file is replaced. Throws
+// std::runtime_error.
+void write_fits_table(const std::string &path, const Header &copy_from,
+    const std::vector<Card> &extra, const std::vector<std::string> &history,
+    const Fits_table &table);
+
+// Reads the binary table of the given name and the file's primary header.
+// Throws std::runtime_error.
+Fits_table read_fits_table(const std::string &path, const std::string &name,
+    Header &primary);
+
 }  // namespace objectica

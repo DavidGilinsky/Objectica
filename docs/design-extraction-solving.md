@@ -7,7 +7,7 @@
                  those steps and the decisions made.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.4 (steps 1 to 3 built)
+  Version:       0.5 (steps 1 to 4 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -324,6 +324,101 @@ circle with the sky taken from a ring around it. It is a cross-check on the
 fitted flux and what gets reported to the MPC as `photAp` when the aperture
 value is the one used.
 
+#### As built (step 4, 2026-12-10)
+
+**Every source** is fitted with the frame's shape at its place held, and
+position and flux free. Sources standing 30 times above the noise or more
+are also fitted with their own shape free. If that shape is more than 25%
+off the frame's in width or elongation the source is flagged. If it is
+stretched to 1.5 times the frame's elongation or more, the trailed model is
+tried, and kept when it lowers chi2 by 25 or more and the trail is at least
+half a star width long. A streak longer than 40 star widths is not tried:
+it is a satellite or an aircraft, and the first version spent minutes on
+one frame fitting such streaks.
+
+**A trail** is the frame's star shape averaged over points along a segment,
+no further apart than half the star's width. Only pixels within 3 star
+widths of the segment are fitted.
+
+**The aperture sum** takes the measured pixels within 2 star widths, with
+edge pixels counted by the share of them inside the circle, and the local
+sky from the median of a ring 4 to 6 widths out. On a mosaic only the green
+pixels are there to be summed, so their mean is scaled to the circle's
+area. Its sky is the ring's, not the mesh's, so the 2 fluxes are
+independent in that respect.
+
+**On synthetic frames** (`tests/measure_test.cpp`, `tests/fit_test.cpp`):
+144 stars measured with no flags, positions scattering by what is claimed;
+the aperture flux equal to the share of the profile inside the aperture
+within 2%; 5 trails of 20 pixels recovered to within 1 pixel in length, 2
+degrees in direction and 0.2 pixel at the middle; no star called a trail.
+
+**On real frames.** NGC 891, Askar-185-ASI6200, 2026-11-03, calibrated here
+(evidence/m2/extract_five_frames_2026-12-10.txt). Frame 6 is the test frame
+of section 2.
+
+| | Frame 4 | Frame 6 | Frame 9 |
+|---|---|---|---|
+| Sources found | 9543 | 9206 | 9357 |
+| Measured | 9466 | 9150 | 9311 |
+| Star width at the center (pixels) | 4.26 | 4.71 | 5.12 |
+| Median position uncertainty claimed, sources at 50 times the noise or more (pixels) | 0.037 | 0.040 | 0.044 |
+| The same for sources at 5 to 10 times (pixels) | 0.567 | 0.626 | 0.675 |
+| chi2 per pixel, median (1 is right) | 1.02 | 1.01 | 1.02 |
+| Aperture flux over fitted flux, median | 0.995 | 0.994 | 0.996 |
+| Own shape differs from the frame's, of those checked | 114 of 2918 | 113 of 2874 | 124 of 2900 |
+| Fitted better by the trailed model | 17 | 20 | 25 |
+
+Frame 6 takes 2.9 seconds from pixels to table. Derived for frame 6: a
+Moffat of exponent 4.54 holds 0.990 of its light within 2 widths, so an
+aperture-to-fitted ratio of 0.994 is what the profile predicts to within
+half a percent. What the 17 to 25 sources per frame that prefer the
+trailed model are (galaxies, close pairs, real movers) was not examined.
+
+**Do the claimed uncertainties hold?** Frames 4 and 9 point at the same
+place 41 minutes apart. 6931 clean sources were matched, a cubic map from
+one frame to the other was fitted through the bright ones, and what is left
+was compared with the 2 claimed uncertainties combined
+(evidence/m2/repeatability_2026-12-10.txt). A ratio of 1 means the claim
+is right; above 1, the positions scatter more than claimed.
+
+| Peak over noise | Stars | Scatter of the difference, x and y (pixels) | Claimed for the difference (pixels) | Scatter over claimed |
+|---|---|---|---|---|
+| 5 to 10 | 2010 | 0.585, 0.666 | 0.583 | 1.08 |
+| 10 to 20 | 1438 | 0.289, 0.328 | 0.299 | 1.04 |
+| 20 to 50 | 1294 | 0.145, 0.158 | 0.149 | 1.04 |
+| 50 to 100 | 634 | 0.067, 0.086 | 0.070 | 1.10 |
+| 100 to 200 | 417 | 0.047, 0.058 | 0.040 | 1.29 |
+| 200 to 500 | 324 | 0.035, 0.049 | 0.023 | 1.83 |
+| 500 and up | 138 | 0.025, 0.039 | 0.012 | 2.62 |
+
+Up to 100 times the noise the claims hold to within 10%. Brighter than
+that the scatter stops falling: something other than photon noise sets a
+floor. Derived from the last row, taking the excess over the claim in
+quadrature and dividing by the square root of 2 for 1 frame: about 0.016
+pixel in x and 0.026 in y, which at 0.60 arcsecond per pixel is 0.009 and
+0.016 arcsecond. The air above the telescope, the cubic map and the star
+model are all candidates and were not separated. Step 9 adds such a floor
+to the claimed uncertainty, measured per frame from the reference stars.
+
+Fluxes of the same stars in the 2 frames differ by a constant factor of
+1.054 and scatter about it by 1.7%, against 1.5% claimed.
+
+**Two of the 5 frames tried are doubled.** In frames 5 and 7 every star
+appears twice, about 46 pixels apart: 387 and 244 pairs of bright sources
+share one separation, where a clean frame's fullest bin holds 2 or 3
+(evidence/m2/doubled_frames_2026-12-10.txt). They hold 25696 and 19806
+sources against about 9300, of which 29% and 24% are flagged blended
+against 9%. Their headers, and frame 6's, also point 0.3 to 0.5 degree of
+right ascension away from frames 4 and 9. The telescope evidently moved
+during and between those exposures. `objectica extract` now prints a
+warning when more than 20% of a frame's sources are blended, which catches
+both. A proper test of whether a frame is fit to measure belongs to step 9.
+
+**Not done here.** Sources that run into each other are fitted one at a
+time, so a neighbor's light biases each; they carry the blended flag. A
+joint fit of such groups is left for later.
+
 ### 4.6 What a source record holds
 
 | Field | Meaning |
@@ -331,14 +426,20 @@ value is the one used.
 | `x`, `y` | Position in full-resolution pixels. (0, 0) is the center of the first stored pixel |
 | `sigma_x`, `sigma_y`, `rho` | 1-sigma uncertainty of the position and the correlation between the 2 axes |
 | `flux`, `sigma_flux` | Fitted flux in camera units, and its uncertainty |
-| `aperture_flux`, `aperture_radius` | The cross-check sum and the circle it used |
+| `aperture_flux`, `sigma_aperture`, `aperture_radius` | The cross-check sum, its uncertainty, and the circle it used |
 | `peak_snr` | Peak height over noise |
 | `fwhm`, `elongation`, `angle` | Shape, from the free fit where one was made, else the frame's description |
 | `trail_length`, `trail_angle` | For a trailed fit; zero otherwise |
-| `chi2` | How well the model fitted |
-| `flags` | Edge, saturated, has repaired pixels, blended, trailed, not measured |
+| `chi2` | How well the model fitted, per degree of freedom; 1 is right |
+| `pixels` | How many pixels the fit used |
+| `flags` | 1 edge, 2 saturated, 4 has repaired pixels, 8 blended, 16 trailed, 32 not measured, 64 own shape differs from the frame's, 128 aperture incomplete |
 
-The list is written as a FITS binary table beside the calibrated frame.
+The list is written by `objectica extract -o` as a FITS binary table named
+`SOURCES`, all columns as 64-bit reals but `pixels` and `flags`. The file's
+primary header carries the frame's own cards, so the table says by itself
+when and where its frame was taken, plus `OBJPSF`, `OBJBETA`, `OBJFWHM`,
+`OBJTHRES`, `OBJSKY`, `OBJNOISE`, `OBJEGAIN` and `OBJNSRC` for how it was
+made.
 
 ## 5. Reference stars
 

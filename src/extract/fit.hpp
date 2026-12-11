@@ -62,6 +62,7 @@ constexpr unsigned k_free_flux = 2;
 constexpr unsigned k_free_background = 4;    // a constant under the star
 constexpr unsigned k_free_shape = 8;         // a, b, c
 constexpr unsigned k_free_beta = 16;         // Moffat exponent
+constexpr unsigned k_free_trail = 32;        // trail length and direction
 
 struct Fit_start {
     double x = 0.0;       // frame pixels, integer values at pixel centers
@@ -69,13 +70,19 @@ struct Fit_start {
     double flux = 0.0;    // total, camera units, as a measured pixel sees
     double background = 0.0;
     Shape shape;
+    // A source that moved during the exposure is the star shape drawn out
+    // along a straight segment of this length, in pixels, centered on
+    // (x, y) and pointing this way from +x toward +y. 0 is a star.
+    double trail_length = 0.0;
+    double trail_angle_deg = 0.0;
 };
 
 struct Fit_options {
     Profile_family family = Profile_family::Moffat;
     unsigned free = k_free_position | k_free_flux;
-    // Pixels within this distance of the starting position are fitted. 0
-    // means 3 times the starting shape's major width.
+    // Pixels within this distance of the starting position, or of the
+    // starting trail, are fitted. 0 means 3 times the starting shape's
+    // major width.
     double radius = 0.0;
     int max_iterations = 60;
     // With fewer usable pixels than this the source is not measured.
@@ -100,6 +107,11 @@ struct Fit_result {
     double flux = 0.0;
     double background = 0.0;
     Shape shape;
+    // The middle of the trail is (x, y), which is where the source was at
+    // mid-exposure. The angle is in [0, 180).
+    double trail_length = 0.0;
+    double trail_angle_deg = 0.0;
+    double sigma_trail_length = 0.0;
     // 1-sigma uncertainties from the curvature of the fit, and the
     // correlation between x and y. 0 for a quantity that was not free.
     double sigma_x = 0.0;
