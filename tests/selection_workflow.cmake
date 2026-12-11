@@ -359,4 +359,26 @@ run(0 "uncalibrated" ${OBJECTICA} sequences ${WORK}/light)
 run(fail "nothing was written" ${OBJECTICA} calibrate
     -o ${WORK}/cal_u.fits ${WORK}/light/light_02.fits)
 
+
+# The MPC's orbit file: an invented one in its layout, with a header, a
+# numbered object and a near-Earth object in the extended designation form.
+file(WRITE ${WORK}/orbits.dat
+"An invented orbit file in the layout of MPCORB.DAT.
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+00007    5.51  0.15 K2669  12.34567  145.25000  259.50000    5.52000  0.2301234  0.26751234   2.3861234  0 E2026-AB1  7000  80 1990-2026 0.55 M-v 3Ek Objectica  0000 (7) Invented                20261101
+
+_EH00c3 20.44  0.15 K2669  92.92895  260.17831   65.85953    6.91515  0.4536747  0.27675593   2.3320513  9 E2026-AB1    12   1 1990-2026 0.55 M-v 3Ek Objectica  2804 2014 HK714                  20140425
+")
+run(0 "orbits                2 (1 numbered)" ${OBJECTICA} orbits
+    ${WORK}/orbits.dat)
+run(0 "near-Earth            1 (0 numbered)" ${OBJECTICA} orbits
+    --copy ${WORK}/orbits.objorb ${WORK}/orbits.dat)
+run(0 "from the binary copy" ${OBJECTICA} orbits
+    --copy ${WORK}/orbits.objorb --find 7 ${WORK}/orbits.dat)
+run(0 "2014 HK714  [_EH00c3]  near-Earth" ${OBJECTICA} orbits
+    --find "2014 HK714" ${WORK}/orbits.dat)
+run(fail "not in this file" ${OBJECTICA} orbits --find 99
+    ${WORK}/orbits.dat)
+run(fail "cannot open" ${OBJECTICA} orbits ${WORK}/no_such_orbits.dat)
+
 file(REMOVE_RECURSE ${WORK})

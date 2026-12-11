@@ -8,7 +8,7 @@
                  order of building.
   Created:       2026-12-11
   Last Modified: 2026-12-11
-  Version:       0.1 (draft for review; step 1 of 10 built)
+  Version:       0.2 (draft for review; steps 1 and 2 of 10 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -104,15 +104,46 @@ difference of about 0.02 arcsecond at that distance.
 `MPCORB.DAT` is fixed-width text, 202 characters a record, after a header
 that ends at a line of dashes (MPC report, section 1). It was 95 MB
 compressed on 2026-12-11 and nearly all of its records share 1 epoch of
-osculation (2026-06-09). `orbit` reads it once into a compact binary cache
-keyed by the file's checksum, since 1.6 million text records are slow to
-parse and the screening of section 4.1 wants them in memory.
+osculation (2026-06-09). `orbit` reads it once and keeps a compact binary
+copy, tied to the text file's size and time of last change, because the
+screening of section 4.1 wants all the records in memory at every run.
 
 The record gives elements rounded to 0.00001 degree. **Derived** in the
 ephemeris report, section 5.4: 1 step of that rounding in mean anomaly is
 0.06 arcsecond for a main-belt object and 0.7 arcsecond for one 0.05 au
 from the Earth. The file therefore serves to find objects, and not to judge
 measurements.
+
+#### As built (step 2)
+
+`src/orbit/orbit_file.cpp` reads the file, plain or gzip, on all cores, and
+`objectica orbits <file>` shows what it holds or one object's orbit
+(`--find`). The file's own header is carried into the binary copy, since
+the MPC allows software to keep the data "as long as this header is
+included".
+
+**Observed** on the file of 2026-12-11 (`evidence/m3/orbit_file/`):
+
+| | |
+|---|---|
+| Orbits read / lines not understood | 1599031 / 0 |
+| Numbered | 895910 |
+| Near-Earth, by the file's flag | 43411, of which 3874 numbered |
+| At the commonest epoch / other epochs | 1597213 / 314 |
+| Time to read the gzip text | 2.7 seconds |
+| Time to read the binary copy (154 MB) | 0.15 second |
+
+As an independent check, a Python script that slices the same columns read
+the same file: all 16 fields of all 1599031 records agree (25584496 values
+compared, 0 differing). Every designation in the file also unpacks and packs
+back to itself.
+
+The file answered 2 questions the research left open: the 3 sections are
+separated by 1 blank line each, and 132 records have a blank H, which the
+reader keeps as "not a number". 1238 have a blank uncertainty parameter.
+
+The 3874 numbered near-Earth asteroids are the pool the code application's
+targets come from, before brightness, motion and sky position cut it down.
 
 ### 3.2 Orbits good enough for residuals
 
@@ -127,9 +158,10 @@ the rounded file and marked as limited by that rounding.
 
 Packed and unpacked forms of numbers, provisional designations and comet
 designations are converted both ways by rule (MPC report, section 3), with
-the report's worked examples as test cases. 3 corners are open there:
-numbers above 15396335, 2-letter comet fragments, and the 10-character form
-the API returns.
+the MPC's worked examples as test cases. 3 corners are open there: numbers
+above 15396335, 2-letter comet fragments, and the 10-character form the API
+returns. Built in step 2 for minor planets (`src/orbit/designation.cpp`, 38
+examples both ways); comet designations wait for step 10.
 
 ### 3.4 Comets
 
@@ -477,7 +509,7 @@ Still open, with a recommendation for each:
 ## 12. Build order within milestone 3
 
 1. **Done.** Time scales, Earth orientation, site position.
-2. Designations and the orbit file reader with its cache.
+2. **Done.** Designations and the orbit file reader with its binary copy.
 3. Two-body motion and stage 1 screening; `objectica known` lists what is
    predicted in a frame.
 4. The `data` command for the orbit file and JPL's files; the reader for

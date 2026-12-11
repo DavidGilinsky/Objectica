@@ -22,6 +22,8 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <chrono>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -47,6 +49,8 @@
 #include "measure.hpp"
 #include "objectica/version.hpp"
 #include "observatory.hpp"
+#include "designation.hpp"
+#include "orbit_file.hpp"
 #include "parallel.hpp"
 #include "psf_field.hpp"
 #include "selection.hpp"
@@ -3395,6 +3399,147 @@ cmd_psf(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+// The readable designation with the number in parentheses, as the MPC
+// writes it: "(433)" or "2014 HK714".
+std::string
+readable_designation(const objectica::Orbit_record &record)
+{
+    const std::string text =
+        objectica::unpack_designation(record.packed).value_or(record.packed);
+    return record.is_numbered() ? "(" + text + ")" : text;
+}
+
+int
+cmd_orbits(int argc, char **argv)
+{
+    using namespace objectica;
+    std::string path;
+    std::string copy_path;
+    std::string dump_path;
+    std::vector<std::string> wanted;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--copy" && i + 1 < argc) {
+            copy_path = argv[++i];
+        } else if (arg == "--find" && i + 1 < argc) {
+            wanted.push_back(argv[++i]);
+        } else if (arg == "--dump" && i + 1 < argc) {
+            dump_path = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica orbits: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else if (path.empty()) {
+            path = arg;
+        } else {
+            std::cerr << "objectica orbits: takes one file\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (path.empty()) {
+        std::cerr << "Usage: objectica orbits [--copy <binary copy>] "
+                     "[--find <designation>]...\n"
+                     "           [--dump <out.txt>] <MPCORB.DAT or .gz>\n";
+        return EXIT_FAILURE;
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    const Orbit_catalog catalog = copy_path.empty() ?
+        read_orbit_file(path) : load_orbit_catalog(path, copy_path);
+    const double seconds = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - started).count();
+
+    long numbered = 0;
+    long near_earth = 0;
+    long numbered_near_earth = 0;
+    std::map<double, long> epochs;
+    for (const Orbit_record &r : catalog.records) {
+        numbered += r.is_numbered() ? 1 : 0;
+        near_earth += r.is_near_earth() ? 1 : 0;
+        numbered_near_earth += r.is_numbered() && r.is_near_earth() ? 1 : 0;
+        ++epochs[r.epoch_jd_tt];
+    }
+    std::pair<double, long> common(0.0, 0);
+    for (const auto &e : epochs) {
+        if (e.second > common.second) {
+            common = e;
+        }
+    }
+    std::printf("%-22s%s\n", "orbit file", path.c_str());
+    std::printf("%-22s%zu (%ld numbered)\n", "orbits",
+        catalog.records.size(), numbered);
+    std::printf("%-22s%ld (%ld numbered)\n", "near-Earth", near_earth,
+        numbered_near_earth);
+    std::printf("%-22sJD %.1f TT for %ld; %zu other epoch(s)\n",
+        "commonest epoch", common.first, common.second, epochs.size() - 1);
+    std::printf("%-22s%ld\n", "lines not understood", catalog.lines_skipped);
+    for (const std::string &problem : catalog.problems) {
+        std::printf("    %s\n", problem.c_str());
+    }
+    std::printf("%-22s%s\n", "file's own header",
+        catalog.header.empty() ? "none" : "kept");
+    std::printf("%-22s%.2f s%s\n", "read in", seconds,
+        catalog.from_binary_copy ? " (from the binary copy)" : "");
+
+    const double degrees = 180.0 / 3.14159265358979323846;
+    int missing = 0;
+    for (const std::string &text : wanted) {
+        const std::optional<std::string> packed = pack_designation(text);
+        const Orbit_record *r =
+            packed ? find_orbit(catalog, *packed) : nullptr;
+        if (r == nullptr) {
+            std::printf("\n%s: %s\n", text.c_str(), packed ?
+                "not in this file" : "not a designation Objectica knows");
+            ++missing;
+            continue;
+        }
+        std::printf("\n%s  [%s]%s\n", readable_designation(*r).c_str(),
+            r->packed, r->is_near_earth() ? "  near-Earth" : "");
+        std::printf("  %-20sJD %.1f TT\n", "epoch", r->epoch_jd_tt);
+        std::printf("  %-20s%.7f au\n", "semimajor axis",
+            r->semimajor_axis_au);
+        std::printf("  %-20s%.7f\n", "eccentricity", r->eccentricity);
+        std::printf("  %-20s%.5f deg\n", "inclination",
+            r->inclination * degrees);
+        std::printf("  %-20s%.5f deg\n", "ascending node",
+            r->ascending_node * degrees);
+        std::printf("  %-20s%.5f deg\n", "arg. of perihelion",
+            r->arg_perihelion * degrees);
+        std::printf("  %-20s%.5f deg\n", "mean anomaly",
+            r->mean_anomaly * degrees);
+        std::printf("  %-20s%.8f deg/day\n", "mean motion",
+            r->mean_motion * degrees);
+        std::printf("  %-20sH %.2f, G %.2f\n", "brightness", r->h, r->g);
+        std::printf("  %-20s%d over %d opposition(s), last %d\n",
+            "observations", r->observations, r->oppositions,
+            r->last_observation);
+        std::printf("  %-20s%c, flags %04X\n", "uncertainty U",
+            r->uncertainty, r->flags);
+    }
+
+    if (!dump_path.empty()) {
+        std::FILE *out = std::fopen(dump_path.c_str(), "w");
+        if (out == nullptr) {
+            std::cerr << "objectica orbits: cannot write " << dump_path
+                      << "\n";
+            return EXIT_FAILURE;
+        }
+        for (const Orbit_record &r : catalog.records) {
+            std::fprintf(out, "%s %.1f %.5f %.5f %.5f %.5f %.7f %.8f %.7f "
+                "%.2f %.2f %d %d %d %04X %c\n", r.packed, r.epoch_jd_tt,
+                r.mean_anomaly * degrees, r.arg_perihelion * degrees,
+                r.ascending_node * degrees, r.inclination * degrees,
+                r.eccentricity, r.mean_motion * degrees,
+                r.semimajor_axis_au, r.h, r.g, r.observations,
+                r.oppositions, r.last_observation, r.flags,
+                r.uncertainty == ' ' ? '_' : r.uncertainty);
+        }
+        std::fclose(out);
+        std::printf("\n%-22s%s\n", "every record written", dump_path.c_str());
+    }
+    return missing == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 const Command k_commands[] = {
     {"info", "show version, compiler, and what this build can use",
         cmd_info},
@@ -3417,6 +3562,8 @@ const Command k_commands[] = {
         cmd_psf},
     {"catalog", "list the reference stars of a field, from the cache or "
         "a catalog service", cmd_catalog},
+    {"orbits", "read the MPC's orbit file and show what it holds, or one "
+        "object's orbit", cmd_orbits},
     {"solve", "match a frame's sources to reference stars and fit the "
         "plate solution", cmd_solve},
     {"calibrate", "apply the chosen master dark and flat to a light frame",
