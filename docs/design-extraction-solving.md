@@ -7,7 +7,7 @@
                  those steps and the decisions made.
   Created:       2026-12-10
   Last Modified: 2026-12-11
-  Version:       0.9 (steps 1 to 8 built)
+  Version:       1.0 (steps 1 to 9 built; 5a is not)
   License:       GPL-3.0-or-later
 -->
 
@@ -414,6 +414,9 @@ right ascension away from frames 4 and 9. The telescope evidently moved
 during and between those exposures. `objectica extract` now prints a
 warning when more than 20% of a frame's sources are blended, which catches
 both. A proper test of whether a frame is fit to measure belongs to step 9.
+(Step 9's test found frame 8 doubled as well, with its second image 26.7
+pixels away; it was counted among the clean frames here. See "As built
+(step 9)" in section 8.)
 
 **Not done here.** Sources that run into each other are fitted one at a
 time, so a neighbor's light biases each; they carry the blended flag. A
@@ -1073,6 +1076,112 @@ whose errors exceed what was claimed (requirements, section 2.4).
 - **Per rig, over time:** at milestone 3, measured positions of numbered
   asteroids are compared with their published orbits, and the claimed
   uncertainties with the errors found (requirement R-205).
+
+### As built (step 9)
+
+Built on 2026-12-11: the per-frame check above, a judgment of whether a
+frame is fit to measure, and the `solve` command complete. The check per
+rig over time waits for milestone 3.
+
+**The check.** The model is
+
+    real error squared = (factor x claimed)^2 + floor^2
+
+A factor alone, as first written above, cannot describe what section 4.5
+found: bright stars repeat worse than they claim and faint stars as they
+claim. The stars are sorted into 8 groups of like claimed uncertainty; in
+each the spread of the residuals is measured from their median, so stars
+far off do not set it; and a straight line through the groups gives the
+factor and the floor. The factor is never taken under 1: a claim that
+proves too large is left as it is, since the MPC rejects measurements whose
+errors exceed their claims and does not mind the reverse. With under 60
+stars a factor alone is found, and with under 10 nothing is concluded and
+the claims stand.
+
+For positions the residuals are those of the stars the plate solution was
+fitted to, both coordinates, and the claim for each is the source's own fit
+taken through the solution's matrix, the catalog's uncertainty at the
+frame's date, and the solution's own at that pixel. For brightness they are
+the residuals of the stars the scale was fitted to against their flux
+uncertainty.
+
+**Every source then gets** a place on the sky and a magnitude with a total
+uncertainty: its own, corrected by the factor and the floor, and the
+solution's at its pixel (the zero point's, for the magnitude). `solve`
+writes them as columns beside what was measured on the frame, with the
+catalog magnitude and residual of the star a source is on. The magnitude is
+at the pivot color, as a sunlit body would be given; a star of another
+color is off by the color term. This settles where the solution's
+covariance is kept: it is not written, since every source carries what it
+comes to at its own pixel.
+
+**Fit to measure.** A frame is called doubled when at least 30% of its 400
+brightest sources, and at least 12, have a partner the same step away. The
+partner may be fainter and is looked for among the 2000 brightest, within
+250 pixels. `extract` says so, and `solve` refuses the frame unless
+`--any-quality` is given. Neither image of a doubled star is where the star
+was at the time the frame states, so I made refusal the default; that is a
+choice David may reverse.
+
+**The commands.** `objectica solve` takes a frame or a source table. Given
+a frame it finds and measures the sources first with `extract`'s defaults,
+`-o` writes the table and `--write` records the solution in the frame.
+Given a table, `--write` writes it again with the sky columns.
+
+**On the real frame** (observed, `solve_uncertainty_runs_2026-12-11.txt`).
+The ratio is the spread of star residual over claimed uncertainty; 1 means
+the claims are right and above 1 that they are too small.
+
+| | Positions | Brightness |
+|---|---|---|
+| Stars | 6932 | 4148 |
+| Ratio with the claims as made | 1.06 | 1.38 |
+| Factor applied | 1.00 | 1.02 |
+| Floor added | 0.015 arcsecond | 0.023 magnitude |
+| Ratio after | 1.00 | 1.00 |
+
+A separate script (`solve_uncertainty_check_2026-12-11.txt`) groups the
+same residuals itself. For positions, the claims are right within 4% in 6
+of the 8 groups; the group with the smallest claims, a median of 0.013
+arcsecond, is off by 1.53 times, and the group with the largest by 1.09.
+After the floor, the first is at 1.01 and the last still at 1.09. For
+brightness the group with the smallest claims, 0.006 magnitude, is off by
+4.5 times before and 1.08 after. So the fits' own uncertainties were close
+to right everywhere but for the best measured stars, which is what a floor
+is for. The 0.015 arcsecond is 0.025 pixel (derived), under the 0.05
+arcsecond the plate solution assumes as its least unexplained scatter.
+
+From the frame's pixels to a written table and header took 6.8 seconds.
+In that table the median total position uncertainty is 0.024 arcsecond for
+clean sources at 50 times the noise or more (1007 of them) and 0.27 at 5 to
+10 times (1635).
+
+**Doubled frames** (`frame_quality_tables_2026-12-11.txt`): of 6 frames of
+the sequence, frames 4, 6 and 9 have 3 or 4 of their 400 brightest sources
+with a partner at the commonest step, and frames 5, 7 and 8 have 261, 164
+and 394, at steps of 47.1, 139.9 and 26.7 pixels. Frame 8 is new: section
+4.5 counted it among the clean frames, and it should not have. Its second
+image is 26.7 pixels from the first and it holds 12004 sources against
+about 9400. Frame 7's commonest step is 139.9 pixels here, not the 46
+found in step 4; with fainter partners counted, the longer step has more
+pairs. I have not looked at the frame to see whether it holds 3 images.
+With `--any-quality` frame 7 is still not solved: too few of its sources
+are clean.
+
+**Limits.**
+
+- 1 frame of 1 rig for the check, 6 frames of 1 sequence for the doubling.
+- The check uses the same stars the solution was fitted to, so it cannot
+  see an error they all share. That is what milestone 3's comparison with
+  numbered asteroids is for.
+- The floor is one number for the frame. It is not known whether it grows
+  toward the corners.
+- The faintest group's positions are still 9% worse than claimed after
+  the check; a model of 2 numbers does not follow that.
+- Doubling is the only fault looked for. Stars trailed into short lines,
+  thin cloud, and a frame out of focus are not judged.
+- A frame given to `solve` is extracted with the defaults; to choose the
+  threshold or the profile, run `extract -o` and solve the table.
 
 ## 9. Interfaces
 
