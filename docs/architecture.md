@@ -463,7 +463,7 @@ step as measurements.
 |---|---|---|---|
 | Language, build | C++17, CMake 3.16 or later | | Same as NightWatcher2 and StarBase |
 | FITS | CFITSIO | MIT-style | Already installed |
-| Sky coordinates | WCSLIB | LGPL-3.0 | For writing and reading standard keywords |
+| Sky coordinates | Written here (tangent plane with SIP distortion) | | WCSLIB (LGPL-3.0) is not linked in milestone 2; it may be added if more conventions are needed |
 | Linear algebra | Eigen | MPL-2.0 | Already installed |
 | HTTP client | libcurl | MIT-style | VizieR, MPC uploads and downloads |
 | XML and schema validation | libxml2 | MIT | The IAU's own C validator uses it |
@@ -557,6 +557,13 @@ Decided on 2026-12-10:
     disabled until enabled in the settings, and after that still needs a
     separate approval for each report. A fresh installation cannot submit
     real data by accident.
+
+11. **Milestone 2 design.** The choices for source extraction, the
+    reference catalog and plate solving are recorded in
+    [design-extraction-solving.md](design-extraction-solving.md), section
+    12: green pixels measured in place, a Moffat star profile, ESA's archive
+    online and then GRAPPA3E as the catalog source, projection code written
+    here, and source lists as FITS binary tables.
 
 No design choice is open as of 2026-12-10. The questions that remain are
 factual and are listed in the requirements, section 7.

@@ -24,10 +24,12 @@
 #include <string>
 #include <vector>
 
+#include "background.hpp"
 #include "bad_pixels.hpp"
 #include "bayer.hpp"
 #include "build_info.hpp"
 #include "calibrate.hpp"
+#include "detection.hpp"
 #include "dialect.hpp"
 #include "fits_file.hpp"
 #include "master.hpp"
@@ -1507,6 +1509,98 @@ cmd_calibrate(int argc, char **argv)
 }
 
 // One row per subcommand. Pipeline stages are added here as they are built.
+// The sky level and noise of one frame, as source finding will see them.
+// A check on the first step of extraction, and a way to look at a frame's
+// sky before trusting anything measured on it.
+int
+cmd_background(int argc, char **argv)
+{
+    std::string dialects_option;
+    std::string path;
+    std::string sky_path;
+    objectica::Background_options options;
+    float saturation = 60000.0f;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--dialects" && i + 1 < argc) {
+            dialects_option = argv[++i];
+        } else if (arg == "--cell" && i + 1 < argc) {
+            options.cell = std::atoi(argv[++i]);
+        } else if (arg == "--saturation" && i + 1 < argc) {
+            saturation = static_cast<float>(std::atof(argv[++i]));
+        } else if (arg == "--sky" && i + 1 < argc) {
+            sky_path = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica background: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else if (path.empty()) {
+            path = arg;
+        } else {
+            std::cerr << "objectica background: takes one file\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (path.empty()) {
+        std::cerr << "Usage: objectica background [--cell <pixels>] "
+                     "[--saturation <level>]\n"
+                     "           [--sky <out.fits>] [--dialects <table>] "
+                     "<file>\n";
+        return EXIT_FAILURE;
+    }
+
+    using namespace objectica;
+    const Dialect_table table =
+        load_dialect_table(find_dialect_table(dialects_option));
+    const Fits_frame frame = read_frame(path, true);
+    const Frame_meta meta = resolve_frame_meta(frame.header, table);
+
+    std::optional<Cfa_layout> layout;
+    if (meta.bayer_pattern) {
+        layout = make_cfa_layout(*meta.bayer_pattern, meta.bayer_x_offset,
+            meta.bayer_y_offset, meta.bottom_up, frame.image.height);
+        if (!layout) {
+            throw std::runtime_error(path + ": color mosaic pattern '" +
+                *meta.bayer_pattern + "' is not usable");
+        }
+    }
+    const Detection_image det = make_detection_image(frame.image,
+        layout ? &*layout : nullptr, nullptr, saturation);
+    const Background bg = estimate_background(det.image, &det.flags, options);
+
+    const auto range = std::minmax_element(bg.sky.begin(), bg.sky.end());
+    const auto noise_range =
+        std::minmax_element(bg.noise.begin(), bg.noise.end());
+    const double single = std::sqrt(static_cast<double>(det.averaged));
+    std::printf("%-22s%s\n", "file", path.c_str());
+    std::printf("%-22s%ld x %ld\n", "frame", frame.image.width,
+        frame.image.height);
+    std::printf("%-22s%s\n", "pixels used",
+        layout ? "the 2 green pixels of each 2 x 2 cell, averaged"
+               : "all (no color mosaic)");
+    std::printf("%-22s%ld x %ld\n", "detection image", det.image.width,
+        det.image.height);
+    std::printf("%-22s%ld x %ld cells of %d\n", "mesh", bg.nx, bg.ny,
+        options.cell);
+    std::printf("%-22s%.1f (cells from %.1f to %.1f)\n", "sky, median",
+        bg.median_sky, *range.first, *range.second);
+    std::printf("%-22s%.2f (cells from %.2f to %.2f)\n", "noise, median",
+        bg.median_noise, *noise_range.first, *noise_range.second);
+    std::printf("%-22s%.2f\n", "noise, 1 frame pixel",
+        bg.median_noise * single);
+    std::printf("%-22s%ld of %ld detection pixels, at or above %.0f\n",
+        "saturated", det.saturated,
+        det.image.width * det.image.height, saturation);
+    std::printf("%-22s%ld\n", "cells filled in", bg.cells_filled);
+
+    if (!sky_path.empty()) {
+        write_fits_float(sky_path, render_sky(bg), frame.header, {},
+            {"Objectica: sky level of the detection image of " + path});
+        std::printf("%-22s%s\n", "sky image", sky_path.c_str());
+    }
+    return EXIT_SUCCESS;
+}
+
 const Command k_commands[] = {
     {"info", "show version, compiler, and what this build can use",
         cmd_info},
@@ -1522,6 +1616,8 @@ const Command k_commands[] = {
         cmd_defaults},
     {"master", "build a master dark, flat or bias from raw calibration "
         "frames", cmd_master},
+    {"background", "show the sky level and noise of one frame",
+        cmd_background},
     {"calibrate", "apply the chosen master dark and flat to a light frame",
         cmd_calibrate},
 };
