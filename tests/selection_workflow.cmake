@@ -106,6 +106,16 @@ if(NOT EXISTS ${WORK}/stars.txt)
 endif()
 run(fail "Usage" ${OBJECTICA} extract --threshold 1 ${WORK}/stars.fits)
 
+# The star profile of that frame. Its header gives no electrons per camera
+# unit, which the program reports; with it named, the 20 stars are fitted
+# with a Moffat profile and none fails.
+run(0 "name it with --gain" ${OBJECTICA} psf ${WORK}/stars.fits)
+run(0 "20 tried, 20 fitted" ${OBJECTICA} psf --gain 0.25
+    ${WORK}/stars.fits)
+run(0 "Moffat against Gaussian" ${OBJECTICA} psf --gain 0.25
+    --profile both ${WORK}/stars.fits)
+run(fail "Usage" ${OBJECTICA} psf --profile lorentz ${WORK}/stars.fits)
+
 # Choosing again replaces the choice: dark only, no flat.
 run(0 "none, as given" ${OBJECTICA} select --dark ${WORK}/mdark.fits
     --flat none ${WORK}/light)

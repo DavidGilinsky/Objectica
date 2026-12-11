@@ -75,7 +75,10 @@ struct Frame_meta {
     std::optional<std::string> telescope;
     std::optional<std::string> object;
     std::optional<std::string> filter;
-    std::optional<double> gain;
+    std::optional<double> gain;             // the camera's gain setting
+    // Electrons per camera unit, which sets how noisy a star's own light
+    // is. Not the gain setting above.
+    std::optional<double> electrons_per_adu;
     std::optional<double> offset;
     std::optional<double> ccd_temp_c;
     std::optional<double> focal_length_mm;

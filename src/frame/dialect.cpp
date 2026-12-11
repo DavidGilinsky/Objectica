@@ -362,6 +362,7 @@ resolve_frame_meta(const Header &header, const Dialect_table &table)
     meta.object = r.text("object");
     meta.filter = r.text("filter");
     meta.gain = r.number("gain");
+    meta.electrons_per_adu = r.number("electrons_per_adu");
     meta.offset = r.number("offset");
     meta.ccd_temp_c = r.number("ccd_temp_c");
     meta.focal_length_mm = r.number("focal_length_mm");

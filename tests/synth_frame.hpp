@@ -26,6 +26,12 @@ struct Star {
     double x = 0.0;       // frame pixels, integer values at pixel centers
     double y = 0.0;
     double flux = 0.0;    // total, in camera units, as a green pixel sees it
+    // This star's own shape. A width of 0 takes the frame's (Options::fwhm)
+    // for the major axis. The elongation is major width over minor, and
+    // the angle that of the major axis from +x toward +y.
+    double fwhm = 0.0;
+    double elongation = 1.0;
+    double angle_deg = 0.0;
 };
 
 struct Options {
@@ -93,17 +99,26 @@ make_frame(const Options &o, const std::vector<Star> &stars)
         }
     }
 
-    // Moffat: I(r) = F (beta - 1) / (pi alpha^2) (1 + r^2 / alpha^2)^-beta.
-    const double alpha =
-        o.fwhm / (2.0 * std::sqrt(std::pow(2.0, 1.0 / o.beta) - 1.0));
-    const double peak = (o.beta - 1.0) / (pi * alpha * alpha);
-    const long reach = static_cast<long>(std::ceil(6.0 * o.fwhm));
+    // Moffat, elongated: with u along the major axis and v across it,
+    //     I = F (beta - 1) / (pi A B) (1 + u^2 / A^2 + v^2 / B^2)^-beta
+    // where the full width at half maximum along an axis is
+    // 2 sqrt(2^(1/beta) - 1) times its A or B. Written out here on its own,
+    // not shared with the code under test.
+    const double per_fwhm =
+        1.0 / (2.0 * std::sqrt(std::pow(2.0, 1.0 / o.beta) - 1.0));
     // Within 2 widths of the center each pixel is integrated on a 5 x 5
     // grid; further out the profile is smooth enough that its value at the
     // pixel's center serves, to better than 1 part in 1000 of the peak.
     const int fine = 5;
-    const double fine_reach = 2.0 * o.fwhm;
     for (const Star &s : stars) {
+        const double major = s.fwhm > 0.0 ? s.fwhm : o.fwhm;
+        const double big = major * per_fwhm;
+        const double small = big / s.elongation;
+        const double peak = (o.beta - 1.0) / (pi * big * small);
+        const double ct = std::cos(s.angle_deg * pi / 180.0);
+        const double st = std::sin(s.angle_deg * pi / 180.0);
+        const long reach = static_cast<long>(std::ceil(6.0 * major));
+        const double fine_reach = 2.0 * major;
         const long cx = std::lround(s.x);
         const long cy = std::lround(s.y);
         for (long y = cy - reach; y <= cy + reach; ++y) {
@@ -118,13 +133,13 @@ make_frame(const Options &o, const std::vector<Star> &stars)
                 double sum = 0.0;
                 for (int sy = 0; sy < sub; ++sy) {
                     for (int sx = 0; sx < sub; ++sx) {
-                        const double px = static_cast<double>(x) - 0.5 +
-                            (sx + 0.5) / sub;
-                        const double py = static_cast<double>(y) - 0.5 +
-                            (sy + 0.5) / sub;
-                        const double r2 = (px - s.x) * (px - s.x) +
-                            (py - s.y) * (py - s.y);
-                        sum += std::pow(1.0 + r2 / (alpha * alpha), -o.beta);
+                        const double dx = static_cast<double>(x) - 0.5 +
+                            (sx + 0.5) / sub - s.x;
+                        const double dy = static_cast<double>(y) - 0.5 +
+                            (sy + 0.5) / sub - s.y;
+                        const double u = (dx * ct + dy * st) / big;
+                        const double v = (-dx * st + dy * ct) / small;
+                        sum += std::pow(1.0 + u * u + v * v, -o.beta);
                     }
                 }
                 light[static_cast<std::size_t>(y * o.width + x)] +=

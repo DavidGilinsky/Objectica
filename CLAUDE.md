@@ -12,7 +12,7 @@ Milestones 0 (scaffold) and 1 (frames and calibration) are done. Milestone 2
 (source extraction, the Gaia reference catalog, plate solving, photometry) is
 under way. Its design, decisions and 9 build steps are in
 [docs/design-extraction-solving.md](docs/design-extraction-solving.md);
-follow that order. Steps 1 and 2 are done. Step 1: `obj_extract` builds the detection image
+follow that order. Steps 1 to 3 are done. Step 1: `obj_extract` builds the detection image
 (the 2 greens of each mosaic cell averaged; used for finding sources, never
 for measuring them) and estimates sky and noise on a mesh, and `objectica
 background <frame>` shows the result. `tests/synth_frame.hpp` draws frames
@@ -21,8 +21,15 @@ with known sky, noise and stars for the extraction tests. Step 2:
 divides what runs together into sources with edge, saturated, repaired and
 blended flags; `objectica extract <frame>` lists them. Positions from it are
 starting points for fits, not measurements. `calibrate` records the
-saturation level after calibration as the `SATURATE` card. The design
-document, section 4.3, holds the measured behavior; keep it current. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
+saturation level after calibration as the `SATURATE` card. Step 3:
+`profile.cpp` is the Moffat and Gaussian model with its slopes, `fit.cpp`
+the weighted least squares fit of it to a source's green pixels in place,
+and `psf_field.cpp` the frame's star shape as polynomials in position;
+`objectica psf <frame>` shows it. `src/core/small_solve.hpp` is the only
+linear algebra (Cholesky, a dozen unknowns at most); Eigen is not linked.
+The design document, sections 4.3 and 4.4, holds the measured behavior;
+keep it current. Measurement outputs cited there are saved under
+`evidence/m2/` with a ledger. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
 the dialect table in `config/dialects.json`, parses times and angles, and
 extracts Bayer color planes. It also loads the observer's own observatory
 file (sites, rigs, each rig's time rule), matches a frame to its rig, applies
@@ -88,13 +95,15 @@ CI adds `-DCMAKE_CXX_FLAGS=-Werror`. Keep the build free of warnings.
 ## Layout
 
 ```
-src/core/     what every library needs: build information, parallel_ranges
+src/core/     what every library needs: build information, parallel_ranges,
+              the small symmetric solver
 src/frame/    FITS and XISF input, FITS output, dialect table, observatory
               file, time and angle parsing, Bayer planes
 src/calib/    sequence grouping, master building, the calibration store
               (selections, rig defaults, suggestions), calibration
               arithmetic, bad pixel map and repair, WBPP log reader
-src/extract/  detection image, sky background and noise, source finding
+src/extract/  detection image, sky background and noise, source finding,
+              star profile model, profile fit, the frame's star shape
               (milestone 2, growing)
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example

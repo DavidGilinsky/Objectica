@@ -39,6 +39,7 @@
 #include "objectica/version.hpp"
 #include "observatory.hpp"
 #include "parallel.hpp"
+#include "psf_field.hpp"
 #include "selection.hpp"
 #include "sequence.hpp"
 #include "utc_time.hpp"
@@ -217,6 +218,8 @@ cmd_frame(int argc, char **argv)
     print_text("filter", meta.filter, meta, "filter");
     print_number("exposure s", meta.exposure_s, 3, meta, "exposure_s");
     print_number("gain", meta.gain, 0, meta, "gain");
+    print_number("e- per unit", meta.electrons_per_adu, 4, meta,
+        "electrons_per_adu");
     print_number("offset", meta.offset, 0, meta, "offset");
     print_number("sensor temp C", meta.ccd_temp_c, 1, meta, "ccd_temp_c");
     print_number("focal length mm", meta.focal_length_mm, 1, meta,
@@ -1588,6 +1591,9 @@ saturation_of(const objectica::Fits_frame &frame)
 struct Prepared_frame {
     objectica::Fits_frame frame;
     bool mosaic = false;
+    std::optional<objectica::Cfa_layout> layout;
+    std::vector<std::uint8_t> bad;    // empty when no map was given
+    std::optional<double> electrons_per_adu;
     std::optional<double> saturation;
     objectica::Detection_image detection;
     objectica::Background background;
@@ -1615,8 +1621,10 @@ prepare_frame(const std::string &path, const std::string &dialects_option,
         }
     }
     out.mosaic = layout.has_value();
+    out.layout = layout;
+    out.electrons_per_adu = meta.electrons_per_adu;
 
-    std::vector<std::uint8_t> bad;
+    std::vector<std::uint8_t> &bad = out.bad;
     if (!mask_path.empty()) {
         const Fits_frame mask = read_frame(mask_path, true);
         if (mask.image.width != out.frame.image.width ||
@@ -1860,6 +1868,222 @@ cmd_extract(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+// One family's description of the frame's star profile, printed.
+void
+print_psf(const objectica::Psf_field &f)
+{
+    using namespace objectica;
+    std::printf("\n%s profile\n", profile_family_name(f.family).c_str());
+    std::printf("  %-20s%d bright and clean, %d tried, %d fitted, %d kept\n",
+        "stars", f.eligible, f.tried, f.fitted, f.used);
+    // Why the stars that could not be fitted could not.
+    int reasons[6] = {0, 0, 0, 0, 0, 0};
+    for (const Psf_star &s : f.stars) {
+        ++reasons[static_cast<int>(s.fit.failure)];
+    }
+    const char *label = "not fitted";
+    for (int r = 1; r < 6; ++r) {
+        if (reasons[r] > 0) {
+            std::printf("  %-20s%d: %s\n", label, reasons[r],
+                fit_failure_text(static_cast<Fit_failure>(r)));
+            label = "";
+        }
+    }
+    if (f.family == Profile_family::Moffat) {
+        std::printf("  %-20s%.2f\n", "exponent (beta)", f.beta);
+    }
+    std::printf("  %-20s%.2f pixels, median; stars scatter %.2f about the "
+        "description\n", "width", f.median_fwhm, f.fwhm_scatter);
+    std::printf("  %-20s%.3f, median\n", "elongation", f.median_elongation);
+    std::printf("  %-20s%.2f, median (1 when model and noise are right)\n",
+        "chi2 per pixel", f.median_reduced_chi2);
+    std::printf("  %-20sdegree %d in position\n", "description", f.order);
+    std::printf("  %-20s%.2f pixels\n", "fits started from", f.fwhm_start);
+    const double w = static_cast<double>(f.width - 1);
+    const double h = static_cast<double>(f.height - 1);
+    const struct {
+        const char *name;
+        double x;
+        double y;
+    } places[5] = {{"center", 0.5 * w, 0.5 * h}, {"first corner", 0.0, 0.0},
+        {"end of first row", w, 0.0}, {"start of last row", 0.0, h},
+        {"last corner", w, h}};
+    for (const auto &place : places) {
+        const Shape_description d = describe_shape(f.family,
+            f.shape_at(place.x, place.y));
+        std::printf("  %-20swidth %.2f, elongation %.3f, at %.0f degrees\n",
+            place.name, d.fwhm, d.elongation, d.angle_deg);
+    }
+}
+
+// The frame's star profile: how wide and how round its stars are, and how
+// that changes across the field. With `--profile both` the 2 families are
+// compared on the same stars.
+int
+cmd_psf(int argc, char **argv)
+{
+    std::string dialects_option;
+    std::string path;
+    std::string mask_path;
+    std::string profile = "moffat";
+    objectica::Background_options bg_options;
+    objectica::Find_options find_options;
+    objectica::Psf_options options;
+    double saturation = 0.0;
+    double gain_option = 0.0;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "--dialects" && has_value) {
+            dialects_option = argv[++i];
+        } else if (arg == "--profile" && has_value) {
+            profile = argv[++i];
+        } else if (arg == "--fwhm" && has_value) {
+            options.fwhm_guess = std::atof(argv[++i]);
+        } else if (arg == "--snr" && has_value) {
+            options.min_snr = std::atof(argv[++i]);
+        } else if (arg == "--order" && has_value) {
+            options.order = std::atoi(argv[++i]);
+        } else if (arg == "--gain" && has_value) {
+            gain_option = std::atof(argv[++i]);
+        } else if (arg == "--saturation" && has_value) {
+            saturation = std::atof(argv[++i]);
+        } else if (arg == "--mask" && has_value) {
+            mask_path = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica psf: unknown option '" << arg << "'\n";
+            return EXIT_FAILURE;
+        } else if (path.empty()) {
+            path = arg;
+        } else {
+            std::cerr << "objectica psf: takes one file\n";
+            return EXIT_FAILURE;
+        }
+    }
+    const bool both = profile == "both";
+    if (path.empty() || !(options.fwhm_guess > 0.0) ||
+        options.order < 0 || options.order > 3 ||
+        (profile != "moffat" && profile != "gaussian" && !both)) {
+        std::cerr
+            << "Usage: objectica psf [--profile moffat|gaussian|both] "
+               "[--fwhm <pixels>]\n"
+               "           [--snr <n>] [--order 0..3] [--mask <bad pixel "
+               "map>]\n"
+               "           [--gain <electrons per unit>] "
+               "[--saturation <level>]\n"
+               "           [--dialects <table>] <file>\n"
+               "  --profile   the star profile family; 'both' fits each and "
+               "compares them\n"
+               "  --fwhm      a first guess of the star width, frame pixels "
+               "(default 5.5)\n"
+               "  --snr       how far above the noise a star must stand to "
+               "be used (50)\n"
+               "  --order     degree of the description in position "
+               "(default 2)\n"
+               "  --gain      electrons per camera unit, if the header "
+               "does not say\n";
+        return EXIT_FAILURE;
+    }
+
+    using namespace objectica;
+    const Prepared_frame p = prepare_frame(path, dialects_option, mask_path,
+        saturation, bg_options);
+    find_options.fwhm = options.fwhm_guess;
+    Find_result found =
+        find_sources(p.detection, p.background, find_options);
+    const double gain = gain_option > 0.0 ? gain_option :
+        p.electrons_per_adu.value_or(0.0);
+    const Frame_view view = make_frame_view(p.frame.image,
+        p.layout ? &*p.layout : nullptr, p.bad.empty() ? nullptr : &p.bad,
+        p.saturation ? static_cast<float>(*p.saturation) :
+        std::numeric_limits<float>::infinity(), p.detection, p.background,
+        gain);
+
+    print_prepared(path, p, bg_options.cell);
+    std::printf("%-22s%zu\n", "sources found", found.sources.size());
+    if (gain > 0.0) {
+        std::printf("%-22s%.4f\n", "electrons per unit", gain);
+    } else {
+        std::printf("%-22s%s\n", "electrons per unit", "unknown: the "
+            "noise of each star's own light is left out; name it with "
+            "--gain");
+    }
+
+    std::vector<Profile_family> families;
+    if (both || profile == "moffat") {
+        families.push_back(Profile_family::Moffat);
+    }
+    if (both || profile == "gaussian") {
+        families.push_back(Profile_family::Gaussian);
+    }
+
+    // Sources were found with a smoothing matched to the guessed width. If
+    // the stars are more than 20% off it, they are found once more with
+    // the measured width, and every family then works from that one list.
+    options.family = families.front();
+    std::vector<Psf_field> fields;
+    fields.push_back(measure_psf(view, found.sources, options));
+    if (std::fabs(fields[0].median_fwhm / find_options.fwhm - 1.0) > 0.2) {
+        std::printf("%-22s%.2f pixels, not the %.2f assumed: sources found "
+            "again\n", "star width", fields[0].median_fwhm,
+            find_options.fwhm);
+        find_options.fwhm = fields[0].median_fwhm;
+        options.fwhm_guess = fields[0].median_fwhm;
+        found = find_sources(p.detection, p.background, find_options);
+        std::printf("%-22s%zu\n", "sources found", found.sources.size());
+        fields[0] = measure_psf(view, found.sources, options);
+    }
+    for (std::size_t i = 1; i < families.size(); ++i) {
+        options.family = families[i];
+        fields.push_back(measure_psf(view, found.sources, options));
+    }
+    for (const Psf_field &field : fields) {
+        print_psf(field);
+    }
+
+    if (fields.size() == 2) {
+        // The same stars under both families: how far apart the 2 put each
+        // star, against how well either claims to know it.
+        std::vector<double> apart;
+        std::vector<double> claimed;
+        double sum_x = 0.0;
+        double sum_y = 0.0;
+        // Both families pick their stars from the same list by the same
+        // rule, so star i of one is star i of the other.
+        const std::size_t n =
+            std::min(fields[0].stars.size(), fields[1].stars.size());
+        for (std::size_t i = 0; i < n; ++i) {
+            const Psf_star &m = fields[0].stars[i];
+            const Psf_star &g = fields[1].stars[i];
+            if (!m.used || !g.used || m.x != g.x || m.y != g.y) {
+                continue;
+            }
+            apart.push_back(std::hypot(m.fit.x - g.fit.x,
+                m.fit.y - g.fit.y));
+            claimed.push_back(std::hypot(m.fit.sigma_x, m.fit.sigma_y));
+            sum_x += m.fit.x - g.fit.x;
+            sum_y += m.fit.y - g.fit.y;
+        }
+        if (!apart.empty()) {
+            const std::size_t mid = apart.size() / 2;
+            std::nth_element(apart.begin(),
+                apart.begin() + static_cast<long>(mid), apart.end());
+            std::nth_element(claimed.begin(),
+                claimed.begin() + static_cast<long>(mid), claimed.end());
+            std::printf("\nMoffat against Gaussian, %zu stars kept by "
+                "both\n", apart.size());
+            std::printf("  %-20s%.4f pixels, median\n",
+                "positions differ by", apart[mid]);
+            std::printf("  %-20s%+.4f in x, %+.4f in y\n",
+                "mean difference", sum_x / static_cast<double>(apart.size()),
+                sum_y / static_cast<double>(apart.size()));
+            std::printf("  %-20s%.4f pixels, median\n",
+                "claimed uncertainty", claimed[mid]);
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
 const Command k_commands[] = {
     {"info", "show version, compiler, and what this build can use",
         cmd_info},
@@ -1878,6 +2102,8 @@ const Command k_commands[] = {
     {"background", "show the sky level and noise of one frame",
         cmd_background},
     {"extract", "find the sources in one frame", cmd_extract},
+    {"psf", "describe the frame's star profile from its bright stars",
+        cmd_psf},
     {"calibrate", "apply the chosen master dark and flat to a light frame",
         cmd_calibrate},
 };

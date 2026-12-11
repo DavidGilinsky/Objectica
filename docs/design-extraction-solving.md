@@ -7,7 +7,7 @@
                  those steps and the decisions made.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.3 (steps 1 and 2 built)
+  Version:       0.4 (steps 1 to 3 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -212,6 +212,88 @@ From those fits a smooth description of the profile across the frame is
 built: width, elongation and orientation as low-order polynomials in
 position. A wide field does not have the same star shape in the corners as
 in the center.
+
+#### As built (step 3, 2026-12-10)
+
+**The fit.** A profile is fitted to a source's green pixels at their own
+places by weighted least squares (Levenberg-Marquardt), with each pixel's
+weight taken from the noise model of section 4.2. The profile is averaged
+over each pixel near the star, not sampled at its center. Repaired and
+saturated pixels are left out. The fit works in the 3 numbers of the
+star's quadratic form, which have no special case for a round star; width,
+elongation and angle are derived from them.
+
+**The frame's description.** The brightest clean stars of each of 8 x 6
+cells of the frame (up to 12 per cell, standing 50 times above the noise
+or more) are fitted with everything free. For a Moffat the frame then takes
+one exponent, the median, and the stars are fitted again with it held.
+Polynomials of degree 2 in position are fitted through the shapes, leaving
+out stars far from the rest. If the stars turn out more than 20% wider or
+narrower than the first guess, the fits restart from the width found, and
+`objectica psf` finds the sources again with it.
+
+**On synthetic stars** (mosaic frames, 400 stars per row, true width 5.5
+pixels; evidence/m2/fit_synthetic_2026-12-10.txt). A ratio of 1 in the last
+column means the fit's claimed uncertainty is the actual scatter.
+
+| Star's peak over noise | Mean position error, x and y (pixels) | Scatter per axis (pixels) | Scatter over claimed uncertainty |
+|---|---|---|---|
+| About 12 | -0.011, +0.019 | 0.27 | 1.05, 1.03 |
+| About 100 | -0.002, +0.004 | 0.042 | 1.03, 1.03 |
+| About 1000 | -0.0003, +0.0009 | 0.009 | 1.03, 1.03 |
+
+The 3 rows share one set of star positions and one noise pattern, so their
+means are 1 sample and not 3. A separate run over 8 noise patterns and 8
+sets of positions, 3200 stars per brightness
+(evidence/m2/fit_bias_seeds_2026-12-10.txt), gave mean errors of -0.0011
+and -0.0007 pixel in x and y at about 100 times the noise, and -0.0002 and
+-0.0001 at about 1000. Each is within 1.5 of its own standard errors of
+zero, so no bias is seen, down to about 0.001 pixel. With the shape free, stars at about 1000 gave back the true
+width (5.498 against 5.5), elongation (1.200 against 1.2), angle (30.0
+against 30) and exponent (3.50 against 3.5).
+
+**On real frames** (evidence/m2/psf_four_rigs_2026-12-10.txt). One frame
+per rig. The Askar frame was calibrated by Objectica; the other 3 are raw,
+because no masters are registered for those rigs yet, so their hot pixels
+are in the fits. Lower chi2 per pixel is better, and 1 means model and
+noise are both right.
+
+| Rig | Star width, Moffat (pixels) | Moffat exponent | chi2 per pixel, Moffat | chi2 per pixel, Gaussian | Positions differ between the 2, median (pixels) | Claimed uncertainty, median (pixels) |
+|---|---|---|---|---|---|---|
+| Askar-185-ASI6200 | 4.77 | 4.54 | 1.27 | 1.75 | 0.0054 | 0.0196 |
+| WO-ZS-73-ASI2600 | 1.87 | 1.81 | 1.73 | 3.69 | 0.0284 | 0.0250 |
+| WO-UC-108-ASI4400 | 1.76 | 3.64 | 13.72 | 14.23 | 0.0336 | 0.0047 |
+| WO-UC-108-ASI2600 | 1.53 | 2.98 | 1.62 | 4.13 | 0.0413 | 0.0119 |
+
+What this shows:
+
+- **Moffat fits better than Gaussian on all 4 frames**, which supports
+  decision 2 of section 12. On the Askar the choice hardly moves a star:
+  0.005 pixel, a quarter of the claimed uncertainty.
+- **The 3 shorter instruments are a different case.** Their stars are 1.5
+  to 1.9 pixels wide, and the green pixels sit 1.4 pixels apart, so a star
+  is sampled by very few of them. There the 2 profiles disagree about
+  positions by 0.03 to 0.04 pixel. Derived, at 1.5 to 1.75 arcseconds per
+  pixel (206.265 x pixel size / focal length, from each header): 0.05 to
+  0.06 arcsecond. That is small against the 0.3 arcsecond or so a
+  qualifying report needs, but it exceeds what the fits claim for bright
+  stars, so on those rigs the claimed uncertainty of a bright star is not
+  to be trusted until catalog residuals check it (build step 7).
+- **On the ASI4400 frame neither profile fits** (chi2 per pixel near 14).
+  The cause is not known. Candidates: the raw frame's hot pixels, a gain
+  value in the header that does not describe the noise, or stars too
+  narrow for any smooth profile. Open until that rig has masters and a
+  calibrated frame can be tried.
+- **The Askar's stars are 4.77 pixels wide, not the 5.5 of section 2**,
+  which was a rougher measurement. They are rounder in the center
+  (elongation 1.09) than in the corners (up to 1.32), which the
+  description follows; stars scatter 0.08 pixel in width about it.
+- chi2 of 1.27 on the Askar means real stars are not exactly Moffat. The
+  uncertainty check of step 9 scales the claimed uncertainties by what the
+  reference stars actually show.
+
+The whole measurement takes 1.9 seconds on a 61-megapixel frame for both
+families together, sky and source finding included.
 
 ### 4.5 Measuring every source
 
