@@ -147,10 +147,16 @@ target_include_directories(obj_solve PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/solve)
 target_link_libraries(obj_solve PUBLIC obj_core obj_extract obj_catalog)
 
+add_library(obj_phot STATIC
+    src/phot/zero_point.cpp)
+target_include_directories(obj_phot PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/phot)
+target_link_libraries(obj_phot PUBLIC obj_core obj_solve)
+
 # ---- Command-line program ----
 add_executable(objectica src/cli/objectica.cpp)
 target_link_libraries(objectica PRIVATE obj_core obj_frame obj_calib
-    obj_extract obj_catalog obj_solve)
+    obj_extract obj_catalog obj_solve obj_phot)
 # Where the program looks for its data files: the installed copy first, then
 # the source tree, so a build run in place works without installing.
 target_compile_definitions(objectica PRIVATE
@@ -183,12 +189,12 @@ if(OBJ_BUILD_TESTS)
         xisf_file wbpp_log calibrate parallel sequence master selection
         bad_pixels detection background find small_solve profile fit
         psf_field measure reference_catalog catalog_rows catalog_cache
-        gaia_catalog projection match solve wcs_cards)
+        gaia_catalog projection match solve wcs_cards zero_point)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
         target_link_libraries(${name}_test PRIVATE
-            obj_solve obj_catalog obj_extract obj_calib obj_frame
+            obj_phot obj_solve obj_catalog obj_extract obj_calib obj_frame
             PkgConfig::CFITSIO)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()

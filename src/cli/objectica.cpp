@@ -5,7 +5,7 @@
 //                subcommand in the table below.
 // Created:       2026-12-10
 // Last Modified: 2026-12-11
-// Version:       0.2.0
+// Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <algorithm>
@@ -39,6 +39,7 @@
 #include "gaia_catalog.hpp"
 #include "solve.hpp"
 #include "wcs_cards.hpp"
+#include "zero_point.hpp"
 #include "master.hpp"
 #include "measure.hpp"
 #include "objectica/version.hpp"
@@ -297,6 +298,19 @@ cmd_frame(int argc, char **argv)
             std::printf("%-18sby objectica: %.0f %s stars, scatter %.3f "
                 "arcsec in RA and %.3f in Dec\n", "", *fitted,
                 catalog->c_str(), *rms_ra, *rms_dec);
+        }
+        const auto zp = frame.header.number("OBJZP");
+        const auto zp_color = frame.header.number("OBJZPCOL");
+        const auto limit = frame.header.number("OBJLIMAG");
+        if (zp && zp_color) {
+            std::printf("%-18s%s = %.3f - 2.5 log10(flux) at BP-RP %.2f",
+                "brightness scale",
+                frame.header.text("OBJZPBND").value_or("?").c_str(), *zp,
+                *zp_color);
+            if (limit) {
+                std::printf("; limiting magnitude %.2f", *limit);
+            }
+            std::printf("\n");
         }
     }
 
@@ -2330,6 +2344,7 @@ cmd_solve(int argc, char **argv)
     std::string frame_path;
     Solve_hint hint;
     Solve_options options;
+    Zero_point_options zero_options;
     for (int i = 0; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has_value = i + 1 < argc;
@@ -2365,6 +2380,8 @@ cmd_solve(int argc, char **argv)
             write_table = true;
         } else if (arg == "--fixed-order") {
             options.order_by_evidence = false;
+        } else if (arg == "--color" && has_value) {
+            zero_options.color_pivot = std::atof(argv[++i]);
         } else if (arg == "--offline") {
             offline = true;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -2387,10 +2404,11 @@ cmd_solve(int argc, char **argv)
         std::cerr <<
             "Usage: objectica solve [options] <sources.fits>\n"
             "Matches the sources 'objectica extract -o' wrote to Gaia DR3 "
-            "reference stars\nand fits the plate solution: a tangent-plane "
-            "projection with polynomial\ndistortion. The guess of where "
-            "the frame points and its pixel scale come\nfrom the frame's "
-            "header, which the table carries.\n"
+            "reference stars,\nfits the plate solution (a tangent-plane "
+            "projection with polynomial\ndistortion) and from the same "
+            "stars the brightness scale. The guess of\nwhere the frame "
+            "points and its pixel scale come from the frame's header,\n"
+            "which the table carries.\n"
             "  --ra <deg> --dec <deg>   the field center, instead of the "
             "header's\n"
             "  --scale <arcsec>         the pixel scale, instead of the "
@@ -2415,6 +2433,9 @@ cmd_solve(int argc, char **argv)
             "scatter by more\n"
             "                           than this beyond their own "
             "uncertainties (0.25)\n"
+            "  --color <BP-RP>          the color the zero point is stated "
+            "at (0.82,\n"
+            "                           near the Sun's, for asteroids)\n"
             "  --write                  record the solution in the source "
             "table's header\n"
             "  --frame <frame.fits>     record it in that frame's header "
@@ -2584,6 +2605,40 @@ cmd_solve(int argc, char **argv)
             0.5 * (frame_width - 1), 0.5 * (frame_height - 1)), worst, "");
     }
 
+    // The brightness scale, from the same matched stars.
+    const Zero_point zero = fit_zero_point(sources, found.stars,
+        solution.residuals, zero_options);
+    if (zero.fitted) {
+        std::printf("%-22s%s = %.3f - 2.5 log10(flux), +/- %.3f, at BP-RP "
+            "%.2f\n", "zero point", zero.band.c_str(), zero.zero_point,
+            zero.sigma_zero_point, zero.color_pivot);
+        if (zero.color_fitted) {
+            std::printf("%-22s%+.3f +/- %.3f magnitude for each magnitude "
+                "of BP-RP beyond that\n", "color term", zero.color_term,
+                zero.sigma_color_term);
+        } else {
+            std::printf("%-22snot fitted: %s\n", "color term",
+                zero.color_reason.c_str());
+        }
+        std::printf("%-22s%d of %d clean stars with colors, G %.1f to "
+            "%.1f, BP-RP %.2f to %.2f\n", "", zero.stars_used,
+            zero.stars_candidate, zero.brightest_used, zero.faintest_used,
+            zero.color_low, zero.color_high);
+        std::printf("%-22s%.3f magnitude rms; %.3f beyond the stars' own "
+            "flux uncertainties\n", "", zero.rms_mag, zero.unexplained_mag);
+        if (std::isfinite(zero.limiting_mag)) {
+            std::printf("%-22sG %.2f: a star at BP-RP %.2f whose flux is "
+                "%.0f times its uncertainty\n", "limiting magnitude",
+                zero.limiting_mag, zero.color_pivot, zero.limit_snr);
+        } else {
+            std::printf("%-22snot known: the frame has too few faint "
+                "sources to judge by\n", "limiting magnitude");
+        }
+    } else {
+        std::printf("%-22snot fitted: %s\n", "zero point",
+            zero.reason.c_str());
+    }
+
     if (!residuals_path.empty()) {
         std::FILE *out = std::fopen(residuals_path.c_str(), "w");
         if (out == nullptr) {
@@ -2593,17 +2648,34 @@ cmd_solve(int argc, char **argv)
             ": matched stars of %s\n"
             "# residuals are measured less catalog, arcseconds on the "
             "sky; used is 1 for\n# stars the fit used\n"
+            "# d_mag is the catalog's G less the magnitude the brightness "
+            "scale gives the\n# source, nan for a star that was no "
+            "candidate for it; mag_used is 1 for stars\n# the scale was "
+            "fitted to\n"
             "# x y source_id g d_ra d_dec sigma_x sigma_y source_flags "
-            "star_flags used\n", path.c_str());
+            "star_flags used flux sigma_flux bp_rp d_mag mag_used\n",
+            path.c_str());
+        std::vector<int> scale_of(sources.size(), -1);
+        for (std::size_t i = 0; i < zero.stars.size(); ++i) {
+            scale_of[static_cast<std::size_t>(zero.stars[i].source)] =
+                static_cast<int>(i);
+        }
         for (const Star_residual &r : solution.residuals) {
             const Source &s = sources[static_cast<std::size_t>(r.source)];
             const Reference_star &star =
                 found.stars[static_cast<std::size_t>(r.star)];
+            const int at = scale_of[static_cast<std::size_t>(r.source)];
+            const Star_magnitude *m = zero.fitted && at >= 0 ?
+                &zero.stars[static_cast<std::size_t>(at)] : nullptr;
             std::fprintf(out, "%.4f %.4f %lld %.4f %.4f %.4f %.4f %.4f %d "
-                "%d %d\n", s.x, s.y, static_cast<long long>(star.source_id),
-                star.g_mag, r.d_ra_arcsec, r.d_dec_arcsec, s.sigma_x,
-                s.sigma_y, static_cast<int>(s.flags),
-                static_cast<int>(star.flags), r.used ? 1 : 0);
+                "%d %d %.3f %.3f %.4f %.4f %d\n", s.x, s.y,
+                static_cast<long long>(star.source_id), star.g_mag,
+                r.d_ra_arcsec, r.d_dec_arcsec, s.sigma_x, s.sigma_y,
+                static_cast<int>(s.flags), static_cast<int>(star.flags),
+                r.used ? 1 : 0, s.flux, s.sigma_flux,
+                star.bp_mag - star.rp_mag,
+                m != nullptr ? m->d_mag : std::nan(""),
+                m != nullptr && m->used ? 1 : 0);
         }
         std::fclose(out);
         std::printf("%-22s%s\n", "residuals", residuals_path.c_str());
@@ -2632,8 +2704,15 @@ cmd_solve(int argc, char **argv)
                     *source_taken + "; nothing written");
             }
         }
-        const std::vector<Card> cards = solution_cards(solution,
+        std::vector<Card> cards = solution_cards(solution,
             catalog.mpc_name(), request.epoch_year);
+        for (const Card &card : zero_point_cards(zero)) {
+            cards.push_back(card);
+        }
+        // An older solution goes with its brightness scale.
+        const auto is_old = [](const std::string &key) {
+            return is_solution_key(key) || is_zero_point_key(key);
+        };
         char line[160];
         std::snprintf(line, sizeof line, "objectica solve "
             OBJECTICA_VERSION ": plate solution from %d %s stars, "
@@ -2641,11 +2720,11 @@ cmd_solve(int argc, char **argv)
             catalog.mpc_name().c_str(), solution.order_used);
         const std::vector<std::string> history = {line};
         if (write_table) {
-            update_fits_header(path, is_solution_key, cards, history);
+            update_fits_header(path, is_old, cards, history);
             std::printf("%-22s%s\n", "written to", path.c_str());
         }
         if (!frame_path.empty()) {
-            update_fits_header(frame_path, is_solution_key, cards, history);
+            update_fits_header(frame_path, is_old, cards, history);
             std::printf("%-22s%s\n", "written to", frame_path.c_str());
         }
     }

@@ -20,7 +20,7 @@ worldwide and computes orbits from them.
 ## Status
 
 **Milestone 1 of 10 is complete: frames and calibration.** Milestone 2
-(finding sources, plate solving, photometry) is designed and 7 of its 9
+(finding sources, plate solving, photometry) is designed and 8 of its 9
 build steps are done. Objectica now measures the position and brightness of
 every source in a frame, lists the Gaia reference stars of the same field,
 and matches the two to find where the frame is on the sky. That first plate
@@ -137,6 +137,18 @@ too few stars match, when they scatter by more than a quarter pixel beyond
 their own uncertainties, when the fitted pixel scale is outside the guess's
 tolerance, or when under half of the brightest sources are on a star. This
 has been tried on 1 field with 1 rig so far.
+
+From the same matched stars `solve` sets the frame's brightness scale: a
+zero point and a color term that turn a measured flux into a magnitude in
+Gaia's G band. The color term is needed because the camera's green pixels
+do not pass the same light as Gaia's G, so a red star and a blue star of
+equal G measure differently. The zero point is stated at a color near the
+Sun's, since asteroids shine by reflected sunlight; that color is an
+assumption and is recorded with the result. On the same real frame, a
+5-minute exposure, the scale came from 4148 stars with 0.025 magnitude of
+scatter beyond their own noise, and the limiting magnitude came out at G
+18.24. An independent count agrees: the frame found half of the catalog's
+stars at about magnitude 18.2.
 
 The `objectica psf` command describes a frame's star profile: how wide and
 how round its stars are, and how that changes from the center to the
