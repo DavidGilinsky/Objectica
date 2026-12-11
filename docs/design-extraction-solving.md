@@ -7,7 +7,7 @@
                  those steps and the decisions made.
   Created:       2026-12-10
   Last Modified: 2026-12-11
-  Version:       0.8 (steps 1 to 7 built)
+  Version:       0.9 (steps 1 to 8 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -962,6 +962,97 @@ assumption is recorded with the value.
 
 The limiting magnitude is the magnitude of a star whose fitted flux would be
 5 times its uncertainty at the frame's median sky noise.
+
+### As built (step 8)
+
+Built on 2026-12-11 as the `obj_phot` library; `objectica solve` fits the
+brightness scale from the stars it has just matched, prints it, and
+records it with the plate solution under `--write` and `--frame`.
+
+**The fit** is the formula above, with the color counted from a pivot:
+
+    G = zero point - 2.5 log10(flux) + color term x ((BP - RP) - pivot)
+
+so the zero point is the one that applies at the pivot color, and its
+uncertainty is the smallest there. The pivot is 0.82 unless stated
+(`--color`), taken as near the Sun's BP - RP. That number is an assumption
+from general knowledge, not from a source saved for this project, and it is
+recorded with the result. The flux is the fitted one, in camera units over
+the frame's own exposure.
+
+A star takes part when its source is clean (not saturated, blended,
+trailed, at the edge, or holding repaired pixels), when the catalog gives
+it both colors and does not doubt it, and when its flux is at least 10
+times its uncertainty. Stars are weighted by their flux uncertainty and the
+scatter the fit leaves unexplained, found as in the plate solution, and a
+star 3 times its expected error from the fit is set aside. The color term
+is fitted only with 20 stars spanning 0.4 magnitude of color; otherwise it
+is 0 and the result says why.
+
+**The limiting magnitude** is the magnitude, at the pivot color, of a flux
+5 times the flux uncertainty of the frame's faint sources: the median over
+clean sources under 10 times their own uncertainty, where the sky sets it.
+
+**On the real frame** (the frame of steps 6 and 7; observed, saved in
+`evidence/m2/solve_zero_point_runs_2026-12-11.txt`):
+
+| | |
+|---|---|
+| Zero point at BP - RP 0.82 | 27.929, uncertain by 0.001 |
+| Color term | -0.475 magnitude for each magnitude of BP - RP, uncertain by 0.003 |
+| Stars used | 4148 of 4260 candidates, G 11.7 to 17.7, colors 0.70 to 1.52 (5th to 95th percentile) |
+| Scatter of the stars used | 0.062 magnitude |
+| Scatter beyond their flux uncertainties | 0.025 magnitude |
+| Limiting magnitude | G 18.24 |
+
+The color term is large because the camera's green pixels pass a narrower
+and bluer band than Gaia's G: a red star is brighter in G than its green
+flux says (my reading; the passbands were not compared).
+
+**Checks** (`solve_zero_point_check_2026-12-11.txt`, a script that shares
+no code with the program):
+
+- *The fit.* An unweighted numpy fit to the 1795 used stars brighter than
+  magnitude 16 gives 27.928 and -0.479. Over all 4148, unweighted, it gives
+  27.936 and -0.515; faint stars count as much as bright ones there.
+- *The flux uncertainties.* For used stars fainter than magnitude 17, the
+  residuals are 1.05 times the stated flux errors, where 1 means the errors
+  are right.
+- *The limiting magnitude.* Of the catalog stars that fall on the frame,
+  the share with a matched source is 90% or more down to magnitude 17.5,
+  56% from 18.0 to 18.25, and 32% from 18.25 to 18.5. Half are found at
+  about 18.2, where the program says 18.24. The 350 clean matched stars
+  within 0.1 magnitude of 18.24 have a median flux of 5.2 times its
+  uncertainty.
+
+**Why faint stars are kept out.** The 1074 clean matched stars between
+magnitude 18 and 19 that are under 10 times their flux uncertainty come
+out 0.18 magnitude brighter on this scale than the catalog has them (the
+same check file). Near the limit a star is found only when noise has added
+to it, so those stars would pull the scale toward themselves.
+
+**Limits.**
+
+- The color term is not a straight line. For stars brighter than
+  magnitude 16 a squared term of -0.123 takes the scatter from 0.032 to
+  0.028 magnitude, and the straight line is off by -0.03 magnitude for
+  stars bluer than 0.7 and -0.05 for stars from 1.4 to 1.8. From 0.7 to
+  1.4, where sunlit bodies lie (general knowledge), it is within 0.01. The
+  fitted slope depends on which stars are in: -0.425 with the catalog cut
+  at magnitude 15, -0.450 at 13, and the zero point moves by 0.009 with it.
+- 0.025 magnitude of scatter is unexplained. Part is the curvature above;
+  variable stars, flat-field error and the aperture the profile misses were
+  not separated.
+- An asteroid's color is assumed, not measured. A body 0.2 magnitude
+  redder or bluer than the pivot is misjudged by 0.1 magnitude (derived:
+  0.2 x 0.475). `magnitude_of` takes the color as an argument, and its
+  uncertainty covers the flux and the zero point only.
+- The scale is in Gaia's G. Which band code the MPC wants for it is still
+  the open question of section 12.
+- The limiting magnitude is for a star, at one color. A trailed object
+  spreads its light and is found less deep.
+- The aperture fluxes get no zero point of their own.
+- 1 frame of 1 rig.
 
 ## 8. Uncertainties
 

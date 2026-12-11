@@ -12,7 +12,7 @@ Milestones 0 (scaffold) and 1 (frames and calibration) are done. Milestone 2
 (source extraction, the Gaia reference catalog, plate solving, photometry) is
 under way. Its design, decisions and 9 build steps are in
 [docs/design-extraction-solving.md](docs/design-extraction-solving.md);
-follow that order. Steps 1 to 7 are done (5a, GRAPPA3E, is not). Step 1: `obj_extract` builds the detection image
+follow that order. Steps 1 to 8 are done (5a, GRAPPA3E, is not). Step 1: `obj_extract` builds the detection image
 (the 2 greens of each mosaic cell averaged; used for finding sources, never
 for measuring them) and estimates sky and noise on a mesh, and `objectica
 background <frame>` shows the result. `tests/synth_frame.hpp` draws frames
@@ -49,7 +49,12 @@ solution for scatter, scale or too few bright matches, and
 `wcs_cards.cpp` turns a solution into the standard keywords and back;
 `solve --write` and `--frame` record it through `update_fits_header` in
 `obj_frame`, which first removes every keyword of an older solution. The
-SIP specification is saved under `evidence/sip/`. The design document, sections 4.3 to 4.5, 5 and 6, holds
+SIP specification is saved under `evidence/sip/`. Step 8: `obj_phot`
+(`src/phot/zero_point.cpp`) fits the zero point and color term in Gaia G
+from the stars the solution matched, stated at a pivot color near the
+Sun's (an assumption, 0.82, `--color`), and the limiting magnitude;
+`solve` prints and writes them, and `magnitude_of` gives a source's
+magnitude on that scale. The design document, sections 4.3 to 4.5, 5, 6 and 7, holds
 the measured behavior; keep it current. Measurement outputs cited there are saved under
 `evidence/m2/` with a ledger. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
 the dialect table in `config/dialects.json`, parses times and angles, and
@@ -133,6 +138,8 @@ src/catalog/  reference stars: the catalog interface, proper motion to a
               the libcurl doorway to the network
 src/solve/    the tangent-plane projection with SIP distortion, triangle
               matching, the plate solution, and its FITS keywords
+src/phot/     the brightness scale: zero point, color term, limiting
+              magnitude
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values

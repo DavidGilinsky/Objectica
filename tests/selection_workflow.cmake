@@ -7,7 +7,7 @@
 #                defaults. Every step's result is checked.
 # Created:       2026-12-10
 # Last Modified: 2026-12-11
-# Version:       0.2.0
+# Version:       0.3.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
 file(REMOVE_RECURSE ${WORK})
@@ -221,6 +221,23 @@ run(0 " Gaia3 stars, scatter " ${OBJECTICA} frame ${WORK}/field.fits)
 file(STRINGS ${WORK}/field.sources.fits in_table REGEX "RA---TAN")
 if(NOT in_table)
     message(FATAL_ERROR "solve --write left no solution in the table")
+endif()
+# The brightness scale comes with the solution. The stars were drawn with
+# flux 100000 at magnitude 12, a zero point of 24.5, and the invented
+# catalog gives them all one color, so no color term can be fitted.
+run(0 "zero point            Gaia G = 24.5" ${OBJECTICA} solve
+    --cache ${FIELD_CACHE} --search 0.1 ${WORK}/field.sources.fits)
+run(0 "color term            not fitted: the stars span only" ${OBJECTICA}
+    solve --cache ${FIELD_CACHE} --search 0.1 ${WORK}/field.sources.fits)
+run(0 "limiting magnitude    G 1" ${OBJECTICA} solve
+    --cache ${FIELD_CACHE} --search 0.1 ${WORK}/field.sources.fits)
+run(0 "at BP-RP 0.65" ${OBJECTICA} solve --cache ${FIELD_CACHE}
+    --search 0.1 --color 0.65 ${WORK}/field.sources.fits)
+run(0 "brightness scale  Gaia G = 24.5" ${OBJECTICA} frame
+    ${WORK}/field.fits)
+file(STRINGS ${WORK}/field.sources.fits scale_in_table REGEX "OBJZP")
+if(NOT scale_in_table)
+    message(FATAL_ERROR "solve --write left no brightness scale")
 endif()
 # The table still reads as a table, and solving it again replaces the
 # solution it holds. With order 3 insisted on there are SIP keywords.
