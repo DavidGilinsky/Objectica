@@ -31,10 +31,12 @@
 #include "bayer.hpp"
 #include "build_info.hpp"
 #include "calibrate.hpp"
+#include "catalog_cache.hpp"
 #include "detection.hpp"
 #include "dialect.hpp"
 #include "find.hpp"
 #include "fits_file.hpp"
+#include "gaia_catalog.hpp"
 #include "master.hpp"
 #include "measure.hpp"
 #include "objectica/version.hpp"
@@ -2033,6 +2035,251 @@ cmd_extract(int argc, char **argv)
 }
 
 // One family's description of the frame's star profile, printed.
+// Where catalog fields are kept: the option, then the observatory file,
+// then the user's cache folder.
+std::string
+find_catalog_cache(const std::string &from_option,
+    const objectica::Catalog_config &config)
+{
+    if (!from_option.empty()) {
+        return from_option;
+    }
+    if (!config.cache_dir.empty()) {
+        return config.cache_dir;
+    }
+    const char *xdg = std::getenv("XDG_CACHE_HOME");
+    const char *home = std::getenv("HOME");
+    if (xdg != nullptr && *xdg != '\0') {
+        return std::string(xdg) + "/objectica/catalog";
+    }
+    if (home != nullptr && *home != '\0') {
+        return std::string(home) + "/.cache/objectica/catalog";
+    }
+    return "objectica-catalog";
+}
+
+objectica::Gaia_settings
+gaia_settings_from(const objectica::Catalog_config &config,
+    const std::string &cache_option)
+{
+    objectica::Gaia_settings settings;
+    settings.online = config.online;
+    if (!config.url.empty()) {
+        settings.url = config.url;
+    }
+    settings.cache_dir = find_catalog_cache(cache_option, config);
+    settings.margin_deg = config.margin_deg.value_or(settings.margin_deg);
+    settings.fetch_faintest =
+        config.fetch_faintest.value_or(settings.fetch_faintest);
+    settings.timeout_s = config.timeout_s.value_or(settings.timeout_s);
+    return settings;
+}
+
+int
+cmd_catalog(int argc, char **argv)
+{
+    using namespace objectica;
+    std::string path;
+    std::string dialects_option;
+    std::string observatory_option;
+    std::string cache_option;
+    std::string list_path;
+    std::string date_option;
+    std::optional<double> ra;
+    std::optional<double> dec;
+    std::optional<double> radius;
+    double faintest = 17.0;
+    bool offline = false;
+    bool show_cache = false;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "--dialects" && has_value) {
+            dialects_option = argv[++i];
+        } else if (arg == "--observatory" && has_value) {
+            observatory_option = argv[++i];
+        } else if (arg == "--cache" && has_value) {
+            cache_option = argv[++i];
+        } else if (arg == "--list" && has_value) {
+            list_path = argv[++i];
+        } else if (arg == "--date" && has_value) {
+            date_option = argv[++i];
+        } else if (arg == "--ra" && has_value) {
+            ra = std::atof(argv[++i]);
+        } else if (arg == "--dec" && has_value) {
+            dec = std::atof(argv[++i]);
+        } else if (arg == "--radius" && has_value) {
+            radius = std::atof(argv[++i]);
+        } else if (arg == "--faintest" && has_value) {
+            faintest = std::atof(argv[++i]);
+        } else if (arg == "--offline") {
+            offline = true;
+        } else if (arg == "--held") {
+            show_cache = true;
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica catalog: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else {
+            path = arg;
+        }
+    }
+    const bool by_position = ra && dec && radius;
+    if (!show_cache && (path.empty() != by_position ||
+            (radius && !(*radius > 0.0)) || !(faintest > 0.0))) {
+        std::cerr <<
+            "Usage: objectica catalog [options] <frame>\n"
+            "       objectica catalog [options] --ra <deg> --dec <deg> "
+            "--radius <deg>\n"
+            "       objectica catalog --held [--cache <folder>]\n"
+            "Lists the Gaia DR3 reference stars of a field, moved by their "
+            "proper motion\nto the date. With a frame, the field and the "
+            "date are the frame's.\n"
+            "  --faintest <mag>     faintest G magnitude (17)\n"
+            "  --date <utc>         date for the positions, as "
+            "2026-11-03T06:00:00\n"
+            "  --list <file>        write the stars as text\n"
+            "  --offline            use the cache only\n"
+            "  --held               list the fields the cache holds\n"
+            "  --cache <folder>     the cache, instead of the configured "
+            "one\n"
+            "  --observatory <file> --dialects <table>\n"
+            "A field the cache lacks is asked of a catalog service only "
+            "when the\nobservatory file's \"catalog\" section sets "
+            "\"online\" to true.\n";
+        return EXIT_FAILURE;
+    }
+
+    Observatory obs;
+    const std::string obs_path = find_observatory(observatory_option);
+    if (!obs_path.empty()) {
+        obs = load_observatory(obs_path);
+    }
+    Gaia_settings settings = gaia_settings_from(obs.catalog, cache_option);
+    if (offline) {
+        settings.online = false;
+    }
+
+    if (show_cache) {
+        const std::vector<Cache_entry> held = list_cache(settings.cache_dir);
+        std::printf("%-22s%s\n", "cache", settings.cache_dir.c_str());
+        std::printf("%-22s%zu\n", "fields held", held.size());
+        for (const Cache_entry &e : held) {
+            std::printf("  %-6s ra %9.5f  dec %+9.5f  radius %.3f  to G "
+                "%.1f  fetched %s\n", e.catalog.c_str(), e.ra_deg,
+                e.dec_deg, e.radius_deg, e.faintest, e.fetched.c_str());
+        }
+        return EXIT_SUCCESS;
+    }
+
+    Cone request;
+    request.faintest = faintest;
+    std::optional<Utc_time> when;
+    if (!date_option.empty()) {
+        when = parse_utc(date_option);
+        if (!when) {
+            std::cerr << "objectica catalog: '" << date_option
+                      << "' is not a date and time\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (by_position) {
+        request.ra_deg = *ra;
+        request.dec_deg = *dec;
+        request.radius_deg = *radius;
+    } else {
+        const Dialect_table table =
+            load_dialect_table(find_dialect_table(dialects_option));
+        const Fits_frame frame = read_frame(path, false);
+        const Frame_meta meta = resolve_frame_meta(frame.header, table);
+        const auto scale = pixel_scale_arcsec(meta);
+        if (!meta.ra_deg || !meta.dec_deg || !scale) {
+            throw std::runtime_error(path + ": the header lacks a pointing "
+                "or the focal length and pixel size, so the field is not "
+                "known; name it with --ra, --dec and --radius");
+        }
+        request.ra_deg = *meta.ra_deg;
+        request.dec_deg = *meta.dec_deg;
+        // Half the diagonal, and a tenth more for a pointing that is off.
+        request.radius_deg = 1.1 * 0.5 * std::hypot(
+            static_cast<double>(frame.image.width),
+            static_cast<double>(frame.image.height)) * *scale / 3600.0;
+        if (!when) {
+            const Path_facts facts = read_archive_path(obs.archive,
+                std::filesystem::absolute(path).lexically_normal().string());
+            const Rig_identity rig = identify_rig(obs, meta,
+                frame.image.width, frame.image.height, facts);
+            when = resolve_timing(meta, rig.settings).mid_exposure;
+        }
+    }
+    if (!when) {
+        throw std::runtime_error("no date for the positions: the frame "
+            "gives none; name one with --date");
+    }
+    // 2440587.5 is the Julian date of 1970-01-01T00:00:00.
+    request.epoch_year = julian_year(2440587.5 +
+        static_cast<double>(when->ns) / 86400.0e9);
+
+    Curl_http http;
+    Gaia_catalog catalog(settings, &http);
+    const Cone_result found = catalog.cone(request);
+
+    std::size_t no_motion = 0;
+    std::size_t no_color = 0;
+    std::size_t duplicated = 0;
+    std::size_t poor_fit = 0;
+    std::vector<double> sigmas;
+    for (const Reference_star &s : found.stars) {
+        no_motion += (s.flags & k_ref_no_proper_motion) != 0;
+        no_color += (s.flags & k_ref_no_color) != 0;
+        duplicated += (s.flags & k_ref_duplicated) != 0;
+        poor_fit += (s.flags & k_ref_poor_fit) != 0;
+        if ((s.flags & k_ref_no_proper_motion) == 0) {
+            sigmas.push_back(std::hypot(s.sigma_ra_mas, s.sigma_dec_mas));
+        }
+    }
+    std::printf("%-22s%s\n", "catalog", catalog.mpc_name().c_str());
+    std::printf("%-22sra %.5f  dec %+.5f  radius %.4f deg\n", "field",
+        request.ra_deg, request.dec_deg, request.radius_deg);
+    std::printf("%-22s%s (epoch %.4f)\n", "positions at",
+        format_utc(*when, 0).c_str(), request.epoch_year);
+    std::printf("%-22s%s%s\n", "from",
+        found.from_cache ? "cache, " : "service, ", found.origin.c_str());
+    std::printf("%-22s%zu to G %.2f\n", "stars", found.stars.size(),
+        faintest);
+    std::printf("%-22s%zu\n", "no proper motion", no_motion);
+    std::printf("%-22s%zu\n", "no color", no_color);
+    std::printf("%-22s%zu\n", "marked duplicated", duplicated);
+    std::printf("%-22s%zu\n", "poor fit (RUWE)", poor_fit);
+    if (!sigmas.empty()) {
+        std::printf("%-22s%.2f mas, median of those with a proper "
+            "motion\n", "position uncertainty", median_value(sigmas));
+    }
+    if (!list_path.empty()) {
+        std::FILE *out = std::fopen(list_path.c_str(), "w");
+        if (out == nullptr) {
+            throw std::runtime_error(list_path + ": cannot be written");
+        }
+        std::fprintf(out, "# objectica catalog " OBJECTICA_VERSION ": %s, "
+            "positions at epoch %.5f\n"
+            "# flags: 1 no proper motion, 2 no color, 4 duplicated, "
+            "8 poor fit, 16 no magnitude\n"
+            "# source_id ra_deg dec_deg sigma_ra_mas sigma_dec_mas "
+            "pm_ra pm_dec g bp rp flags\n", catalog.mpc_name().c_str(),
+            request.epoch_year);
+        for (const Reference_star &s : found.stars) {
+            std::fprintf(out, "%lld %.9f %.9f %.3f %.3f %.3f %.3f %.4f "
+                "%.4f %.4f %d\n", static_cast<long long>(s.source_id),
+                s.ra_deg, s.dec_deg, s.sigma_ra_mas, s.sigma_dec_mas,
+                s.pm_ra_mas_yr, s.pm_dec_mas_yr, s.g_mag, s.bp_mag,
+                s.rp_mag, static_cast<int>(s.flags));
+        }
+        std::fclose(out);
+        std::printf("%-22s%s\n", "list", list_path.c_str());
+    }
+    return EXIT_SUCCESS;
+}
+
 void
 print_psf(const objectica::Psf_field &f)
 {
@@ -2268,6 +2515,8 @@ const Command k_commands[] = {
     {"extract", "find and measure the sources of one frame", cmd_extract},
     {"psf", "describe the frame's star profile from its bright stars",
         cmd_psf},
+    {"catalog", "list the reference stars of a field, from the cache or "
+        "a catalog service", cmd_catalog},
     {"calibrate", "apply the chosen master dark and flat to a light frame",
         cmd_calibrate},
 };

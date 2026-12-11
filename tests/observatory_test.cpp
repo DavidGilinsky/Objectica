@@ -254,7 +254,17 @@ main()
         const Observatory example = load_observatory(path);
         test::check(example.sites.size() == 1 && example.rigs.size() == 2,
             "example file loads with 1 site and 2 rigs");
+        test::check(!example.catalog.online,
+            "the example leaves catalog services turned off");
+        test::check(example.catalog.fetch_faintest.value_or(0.0) == 19.0 &&
+            example.catalog.cache_dir.empty(),
+            "the example's catalog section is read");
     }
+    test::check(!parse_observatory("{}").catalog.online,
+        "with no catalog section no service may be asked");
+    test::check(parse_observatory(
+        "{\"catalog\": {\"online\": true, \"cache_dir\": \"/x\"}}")
+        .catalog.online, "online is read when set");
     bool threw = false;
     try {
         load_observatory("/no/such/observatory.json");

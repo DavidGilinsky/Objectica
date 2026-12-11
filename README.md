@@ -20,10 +20,11 @@ worldwide and computes orbits from them.
 ## Status
 
 **Milestone 1 of 10 is complete: frames and calibration.** Milestone 2
-(finding sources, plate solving, photometry) is designed and 4 of its 9
+(finding sources, plate solving, photometry) is designed and 5 of its 9
 build steps are done. Objectica now measures the position and brightness of
-every source in a frame, in pixels and camera units; tying those to the sky
-and to a magnitude scale comes next. What exists:
+every source in a frame, in pixels and camera units, and can list the Gaia
+reference stars of the same field; matching the two, which ties a frame to
+the sky and to a magnitude scale, comes next. What exists:
 
 The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
@@ -100,6 +101,16 @@ uncertainties predict. For the brightest stars the difference stops
 shrinking at a few hundredths of a pixel, about 0.01 to 0.02 arcsecond
 (derived), which no photon-noise estimate can account for; a later step
 measures that floor per frame.
+
+The `objectica catalog` command lists the Gaia DR3 reference stars of a
+frame's field, or of any position, with each star moved by its proper motion
+to the date of the frame. Fields are kept in a cache on disk once fetched.
+Asking a catalog service over the network (ESA's Gaia archive by default)
+is off until you set `online` in the `catalog` section of the observatory
+file; a request carries a sky position and radius and nothing about you or
+your site. On one real field the first request took 19 seconds and every
+later one a quarter of a second from the cache. A local copy of the catalog,
+for working with no network at all, is the next step.
 
 The `objectica psf` command describes a frame's star profile: how wide and
 how round its stars are, and how that changes from the center to the
@@ -367,7 +378,8 @@ the least certain.
 ## Building
 
 What exists today needs a C++17 compiler, CMake 3.16 or later, pkg-config,
-CFITSIO and libxml2 (`libcfitsio-dev` and `libxml2-dev` on Debian and Ubuntu):
+CFITSIO, libxml2 and libcurl (`libcfitsio-dev`, `libxml2-dev` and
+`libcurl4-openssl-dev` on Debian and Ubuntu):
 
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo

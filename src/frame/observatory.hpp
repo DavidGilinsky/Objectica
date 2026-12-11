@@ -80,8 +80,23 @@ struct Archive_layout {
     std::vector<std::string> levels;
 };
 
+// Where reference stars come from: the "catalog" section. Everything is
+// optional; what is unset takes the catalog code's own default.
+struct Catalog_config {
+    // Whether a catalog service may be asked over the network for a field
+    // the cache does not hold. False unless the observer sets it: Objectica
+    // contacts no outside service unasked.
+    bool online = false;
+    std::string url;            // the query service; empty for the default
+    std::string cache_dir;      // empty for the user's cache folder
+    std::optional<double> margin_deg;
+    std::optional<double> fetch_faintest;
+    std::optional<double> timeout_s;
+};
+
 struct Observatory {
     Archive_layout archive;
+    Catalog_config catalog;
     std::vector<Site> sites;
     std::vector<Rig> rigs;
     // Optional. Folders holding PixInsight WBPP work. Their logs say which

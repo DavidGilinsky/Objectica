@@ -12,7 +12,7 @@ Milestones 0 (scaffold) and 1 (frames and calibration) are done. Milestone 2
 (source extraction, the Gaia reference catalog, plate solving, photometry) is
 under way. Its design, decisions and 9 build steps are in
 [docs/design-extraction-solving.md](docs/design-extraction-solving.md);
-follow that order. Steps 1 to 4 are done. Step 1: `obj_extract` builds the detection image
+follow that order. Steps 1 to 5 are done (5a, GRAPPA3E, is not). Step 1: `obj_extract` builds the detection image
 (the 2 greens of each mosaic cell averaged; used for finding sources, never
 for measuring them) and estimates sky and noise on a mesh, and `objectica
 background <frame>` shows the result. `tests/synth_frame.hpp` draws frames
@@ -31,8 +31,13 @@ Step 4: `measure.cpp` fits every source with the frame's shape held, checks
 brighter ones with the shape free, tries the trailed model on stretched
 ones, and sums an aperture; `objectica extract -o` writes the `SOURCES`
 table through the generic `write_fits_table` in `obj_frame`. Blended
-sources are still fitted one at a time. The design document, sections 4.3
-to 4.5, holds the measured behavior; keep it current. Measurement outputs cited there are saved under
+sources are still fitted one at a time. Step 5: `obj_catalog` is the
+reference star interface (`Reference_catalog::cone`), Gaia DR3 through a
+cache on disk and, only when the observatory file's `catalog.online` is
+true, a TAP query service through the `Http` interface (libcurl);
+`objectica catalog` lists a field's stars. Tests use a stand-in service and
+never the network. The design document, sections 4.3 to 4.5 and 5, holds
+the measured behavior; keep it current. Measurement outputs cited there are saved under
 `evidence/m2/` with a ledger. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
 the dialect table in `config/dialects.json`, parses times and angles, and
 extracts Bayer color planes. It also loads the observer's own observatory
@@ -110,6 +115,9 @@ src/extract/  detection image, sky background and noise, source finding,
               star profile model, profile fit (stars and trails), the
               frame's star shape, measurement of every source and the
               source table (milestone 2, growing)
+src/catalog/  reference stars: the catalog interface, proper motion to a
+              date, the cache of fetched fields, the Gaia query client and
+              the libcurl doorway to the network
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values

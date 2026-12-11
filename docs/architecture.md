@@ -465,7 +465,7 @@ step as measurements.
 | FITS | CFITSIO | MIT-style | Already installed |
 | Sky coordinates | Written here (tangent plane with SIP distortion) | | WCSLIB (LGPL-3.0) is not linked in milestone 2; it may be added if more conventions are needed |
 | Linear algebra | A small Cholesky solver written here (`src/core/small_solve.hpp`) | | Enough for fits of a dozen unknowns. Eigen (MPL-2.0) is not linked so far and may be added if larger systems need it |
-| HTTP client | libcurl | MIT-style | VizieR, MPC uploads and downloads |
+| HTTP client | libcurl | MIT-style | Catalog query services (in use since milestone 2), MPC uploads and downloads |
 | XML and schema validation | libxml2 | MIT | The IAU's own C validator uses it |
 | Database | MariaDB Connector/C | LGPL-2.1 | Not Oracle's client, for GPL compatibility |
 | HTTP server, JSON | cpp-httplib, nlohmann/json | MIT | Vendored, as in the sibling projects |

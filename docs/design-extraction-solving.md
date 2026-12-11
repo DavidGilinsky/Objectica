@@ -7,7 +7,7 @@
                  those steps and the decisions made.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.5 (steps 1 to 4 built)
+  Version:       0.6 (steps 1 to 5 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -528,6 +528,90 @@ https://ftp.imcce.fr/pub/catalogs/GRAPPA3E/;
 `[esa:license]` https://www.cosmos.esa.int/web/gaia-users/license;
 `[esa:tap-test]` a query to https://gea.esac.esa.int/tap-server/tap/sync;
 `[mpc:valid-ades-values]` as in the requirements.
+
+### As built (step 5)
+
+Built on 2026-12-10 as the `obj_catalog` library and the `objectica catalog`
+command. GRAPPA3E (step 5a) is not built.
+
+**The interface.** `Reference_catalog::cone` takes a center, a radius, the
+faintest G magnitude and a date, and returns the stars brightest first. Each
+carries its position at that date, the uncertainty of that position, its
+proper motion, the 3 magnitudes, the Gaia identifier and marks. `mpc_name()`
+gives the name that goes into reports, `Gaia3` for this source.
+
+**Proper motion** is applied along a great circle from the catalog's epoch
+(2016.0, read from the catalog's own column), so it holds at the poles. The
+uncertainty at the date is the catalog's position uncertainty and its proper
+motion uncertainty times the years elapsed, added in quadrature; the
+catalog's correlations between them are not used. A star with no proper
+motion in the catalog stays at its 2016.0 position and is marked.
+
+**Marks** on a star: no proper motion, no color (BP or RP missing), the
+catalog's own duplicated mark, and a poor fit, meaning Gaia's RUWE figure
+above 1.4. RUWE says how well a single star's motion fits Gaia's
+observations, and a high value suggests a double star; the 1.4 limit is
+general knowledge, not tied to a saved source. Marked stars are returned,
+and the solver decides what to leave out.
+
+**The cache.** A fetched field is stored as one text file holding the
+catalog's rows at the catalog's epoch, so one file serves any date. A
+request is served from a stored field that contains it with 0.01 degree to
+spare, the allowance for stars that crossed the edge since 2016. A fetch is
+0.1 degree wider than the request and reaches magnitude 19, so the other
+frames of a sequence find it on disk. Files are written whole or not at all.
+
+**The service is off by default** (requirement R-813). The `catalog` section
+of the observatory file sets `online`, the service address, the cache
+folder, the margin, the depth and the timeout. With `online` unset, a field
+the cache lacks is refused with a message naming the setting, and nothing is
+sent. A request holds 4 form fields (the query and 3 protocol words) and a
+User-Agent of `objectica/<version>`; a test checks the form.
+
+**A cut-short answer is refused.** The text format returned carries no mark
+when a service truncates a table, so the count of stars is asked first and
+the table must match it. A field that fails is not stored.
+
+**What ESA's service did on 2026-12-10** (observed; responses saved under
+`evidence/m2/`, cone of 1.0 degree at the NGC 891 field unless noted):
+
+| Query | Result |
+|---|---|
+| Magnitude limit 19 written `phot_g_mean_mag<=19.0` | HTTP 408 after 62 s |
+| The same to magnitude 17 | HTTP 408 after 62 s |
+| The same to 19 as a background job | aborted by the service after about 51 s |
+| The same to 19 with the cone written with `DISTANCE` | HTTP 408 after 62 s |
+| No magnitude limit | 49510 rows in 17.5 s |
+| Limit 19, cone of 0.3 degree | 2107 rows in 4.5 s |
+| Limit written `phot_g_mean_mag+0<=19.0` | 23141 rows in 14.2 s |
+
+The last form returned the same 23141 stars as filtering the unlimited
+answer locally, and is the one used. Why the plain form is slow was not
+established; that the service then prefers its magnitude index over its sky
+index is a guess. This is 1 field on 1 day.
+
+**On a real frame** (the calibrated NGC 891 frame 6, 2026-11-03): the field
+taken from the header was 1.053 degrees in radius; the fetch (1.163 degrees
+to magnitude 19, 30880 rows, 7.5 MB on disk) took 19 s; the same request
+again took 0.27 s from the cache. It returned 9750 stars to magnitude 17, of
+which 101 have no proper motion, 60 no color, 16 the duplicated mark and
+748 a poor fit. The median position uncertainty at the frame's date is
+0.81 thousandths of an arcsecond, far below what a frame can measure. An
+independent script recomputed the cone from the cached rows with a
+first-order formula: the same stars but 1 at the edge (0.08 arcsecond
+outside the rounded radius the script was given), and positions within 0.33
+thousandths of an arcsecond.
+
+**Limits.**
+
+- A dense field can exceed what the service returns within its 60 s limit.
+  The request then fails with a message; it is not split into smaller cones.
+  Fields in the Milky Way were not tried.
+- The catalog stars were not compared with star positions in a frame; that
+  is step 6.
+- Parallax is not applied (section 5, above).
+- The cache is never pruned or refreshed. Gaia DR3 is a fixed release, so a
+  stored field does not go stale.
 
 ## 6. Plate solving
 

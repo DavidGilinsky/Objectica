@@ -79,6 +79,7 @@ pkg_check_modules(CFITSIO REQUIRED IMPORTED_TARGET cfitsio)
 message(STATUS "CFITSIO: ${CFITSIO_VERSION}")
 # libxml2 reads the XML header of XISF files, and later validates ADES.
 pkg_check_modules(LIBXML2 REQUIRED IMPORTED_TARGET libxml-2.0)
+pkg_check_modules(LIBCURL REQUIRED IMPORTED_TARGET libcurl)
 message(STATUS "libxml2: ${LIBXML2_VERSION}")
 
 add_library(obj_frame STATIC
@@ -122,10 +123,23 @@ target_include_directories(obj_extract PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/extract)
 target_link_libraries(obj_extract PUBLIC obj_core obj_frame)
 
+# ---- Reference catalog library ----
+# Catalog stars for a field, from a cache on disk or a query service.
+add_library(obj_catalog STATIC
+    src/catalog/catalog_cache.cpp
+    src/catalog/catalog_rows.cpp
+    src/catalog/gaia_catalog.cpp
+    src/catalog/http_curl.cpp
+    src/catalog/reference_catalog.cpp)
+target_include_directories(obj_catalog PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/catalog)
+target_link_libraries(obj_catalog PUBLIC obj_core obj_frame
+    PRIVATE PkgConfig::LIBCURL)
+
 # ---- Command-line program ----
 add_executable(objectica src/cli/objectica.cpp)
 target_link_libraries(objectica PRIVATE obj_core obj_frame obj_calib
-    obj_extract)
+    obj_extract obj_catalog)
 # Where the program looks for its data files: the installed copy first, then
 # the source tree, so a build run in place works without installing.
 target_compile_definitions(objectica PRIVATE
@@ -157,12 +171,14 @@ if(OBJ_BUILD_TESTS)
     foreach(name utc_time angle bayer fits_file dialect observatory
         xisf_file wbpp_log calibrate parallel sequence master selection
         bad_pixels detection background find small_solve profile fit
-        psf_field measure)
+        psf_field measure reference_catalog catalog_rows catalog_cache
+        gaia_catalog)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
         target_link_libraries(${name}_test PRIVATE
-            obj_extract obj_calib obj_frame PkgConfig::CFITSIO)
+            obj_catalog obj_extract obj_calib obj_frame
+            PkgConfig::CFITSIO)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()
     # The shipped dialect table must load, and the frame command must work on
