@@ -464,7 +464,7 @@ step as measurements.
 | Language, build | C++17, CMake 3.16 or later | | Same as NightWatcher2 and StarBase |
 | FITS | CFITSIO | MIT-style | Already installed |
 | Sky coordinates | Written here (tangent plane with SIP distortion) | | WCSLIB (LGPL-3.0) is not linked in milestone 2; it may be added if more conventions are needed |
-| Linear algebra | Eigen | MPL-2.0 | Already installed |
+| Linear algebra | A small Cholesky solver written here (`src/core/small_solve.hpp`) | | Enough for fits of a dozen unknowns. Eigen (MPL-2.0) is not linked so far and may be added if larger systems need it |
 | HTTP client | libcurl | MIT-style | VizieR, MPC uploads and downloads |
 | XML and schema validation | libxml2 | MIT | The IAU's own C validator uses it |
 | Database | MariaDB Connector/C | LGPL-2.1 | Not Oracle's client, for GPL compatibility |

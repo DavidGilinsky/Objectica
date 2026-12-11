@@ -59,8 +59,9 @@ struct Candidate {
     double y = 0.0;
     float snr = 0.0f;       // smoothed peak over smoothed noise
     float peak = 0.0f;      // smoothed peak above the sky, camera units
-    float flux = 0.0f;      // sum above the sky over the source's pixels,
-                            // per frame pixel averaged: a rough figure
+    float flux = 0.0f;      // light above the sky within the source's
+                            // pixels, as if every frame pixel saw what a
+                            // measured one does: a rough figure
     long pixels = 0;        // detection pixels belonging to the source
     long x_min = 0;
     long x_max = 0;

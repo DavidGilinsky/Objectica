@@ -348,7 +348,8 @@ find_sources(const Detection_image &detection, const Background &background,
         c.y = detection.frame_y(static_cast<double>(py) + dy);
         c.snr = p.height;
         c.peak = smooth[at];
-        c.flux = static_cast<float>(t.flux * detection.averaged);
+        c.flux = static_cast<float>(
+            t.flux * detection.step * detection.step);
         c.pixels = t.pixels;
         c.x_min = step * t.x_min;
         c.x_max = step * t.x_max + step - 1;
