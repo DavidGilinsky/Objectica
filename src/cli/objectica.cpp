@@ -18,7 +18,9 @@
 #include <exception>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -31,6 +33,7 @@
 #include "calibrate.hpp"
 #include "detection.hpp"
 #include "dialect.hpp"
+#include "find.hpp"
 #include "fits_file.hpp"
 #include "master.hpp"
 #include "objectica/version.hpp"
@@ -1163,6 +1166,7 @@ cmd_calibrate(int argc, char **argv)
     std::string mask_output;
     bool repair = true;
     double hot_adu = 100.0;
+    double raw_saturation = 0.0;    // 0: from the light frame's pixel type
     std::vector<std::string> wbpp_dirs;
     bool plan_only = false;
     bool from_wbpp = false;
@@ -1191,6 +1195,8 @@ cmd_calibrate(int argc, char **argv)
             repair = false;
         } else if (arg == "--hot-adu" && has_value) {
             hot_adu = std::atof(argv[++i]);
+        } else if (arg == "--saturation" && has_value) {
+            raw_saturation = std::atof(argv[++i]);
         } else if (arg == "--mask" && has_value) {
             mask_output = argv[++i];
         } else if (arg == "--from-wbpp") {
@@ -1230,6 +1236,10 @@ cmd_calibrate(int argc, char **argv)
                "                folders named in the observatory file\n"
                "  --plan        show which masters would be used; write "
                "nothing\n"
+               "  --saturation <n>  the camera's highest raw value, if not "
+               "65535; the level\n"
+               "                it becomes after calibration is recorded "
+               "as SATURATE\n"
                "  Bad pixels (hot in the master dark, or of abnormal "
                "response in the\n"
                "  master flat) are replaced from good neighbors of their "
@@ -1416,6 +1426,37 @@ cmd_calibrate(int argc, char **argv)
     Calibration_result result =
         calibrate(light.image, bias, dark, flat, options);
 
+    // Where saturation lies after calibration. A saturated pixel holds the
+    // camera's highest value before the dark is subtracted and the flat
+    // divided out, so afterwards the level differs from pixel to pixel. The
+    // same arithmetic is applied to a frame filled with that highest value,
+    // and the level recorded is the one 99% of its pixels reach: a pixel at
+    // or above it may have been saturated.
+    if (!(raw_saturation > 0.0)) {
+        const auto bitpix = light.header.number("BITPIX");
+        if (bitpix && *bitpix == 16.0) {
+            raw_saturation = 65535.0;
+        }
+    }
+    std::optional<double> saturation;
+    if (raw_saturation > 0.0) {
+        Image full;
+        full.width = light.image.width;
+        full.height = light.image.height;
+        full.pixels.assign(light.image.pixels.size(),
+            static_cast<float>(raw_saturation));
+        const Calibration_result top =
+            calibrate(full, bias, dark, flat, options);
+        std::vector<float> sample;
+        for (std::size_t i = 0; i < top.image.pixels.size(); i += 61) {
+            sample.push_back(top.image.pixels[i]);
+        }
+        const std::size_t k = sample.size() / 100;
+        std::nth_element(sample.begin(),
+            sample.begin() + static_cast<long>(k), sample.end());
+        saturation = sample[k];
+    }
+
     // Bad pixels, from the same masters that were just applied. The map
     // belongs to them: it needs no separate choosing.
     Bad_pixel_map bad;
@@ -1464,6 +1505,16 @@ cmd_calibrate(int argc, char **argv)
     } else {
         history.push_back("bad pixels: not looked for");
     }
+    if (saturation) {
+        Card level;
+        level.key = "SATURATE";
+        level.value = number_text(*saturation, 1);
+        level.comment = "at or above this a pixel may be saturated";
+        extra.push_back(level);
+        history.push_back("saturation: raw level " +
+            number_text(raw_saturation, 0) + ", after calibration the "
+            "level 99% of pixels reach");
+    }
     write_fits_float(output, result.image, light.header, extra, history);
     if (!mask_output.empty()) {
         if (!can_repair) {
@@ -1492,6 +1543,13 @@ cmd_calibrate(int argc, char **argv)
     std::printf("%-18s%ld (%.4f%%)\n", "below zero", result.negative_pixels,
         100.0 * static_cast<double>(result.negative_pixels) / pixels);
     std::printf("%-18s%ld\n", "flat too low", result.flat_floor_pixels);
+    if (saturation) {
+        std::printf("%-18s%.1f (raw %.0f)\n", "saturation", *saturation,
+            raw_saturation);
+    } else {
+        std::printf("%-18s%s\n", "saturation", "not recorded: the light "
+            "frame is not 16-bit; name the level with --saturation");
+    }
     if (can_repair) {
         std::printf("%-18s%ld hot, %ld low response, %ld high response "
             "(%.4f%% of the frame)\n", "bad pixels", bad.hot,
@@ -1509,6 +1567,116 @@ cmd_calibrate(int argc, char **argv)
 }
 
 // One row per subcommand. Pipeline stages are added here as they are built.
+// The level at or above which a pixel of this frame may be saturated: the
+// SATURATE card when calibration recorded one, else the highest value of a
+// 16-bit frame. Nothing when neither is known, and then no pixel is flagged.
+std::optional<double>
+saturation_of(const objectica::Fits_frame &frame)
+{
+    if (const auto card = frame.header.number("SATURATE")) {
+        return card;
+    }
+    const auto bitpix = frame.header.number("BITPIX");
+    if (bitpix && *bitpix == 16.0) {
+        return 65535.0;
+    }
+    return std::nullopt;
+}
+
+// What `background` and `extract` both need of a frame: the detection
+// image and the sky and noise under it.
+struct Prepared_frame {
+    objectica::Fits_frame frame;
+    bool mosaic = false;
+    std::optional<double> saturation;
+    objectica::Detection_image detection;
+    objectica::Background background;
+};
+
+Prepared_frame
+prepare_frame(const std::string &path, const std::string &dialects_option,
+    const std::string &mask_path, double saturation_option,
+    const objectica::Background_options &options)
+{
+    using namespace objectica;
+    const Dialect_table table =
+        load_dialect_table(find_dialect_table(dialects_option));
+    Prepared_frame out;
+    out.frame = read_frame(path, true);
+    const Frame_meta meta = resolve_frame_meta(out.frame.header, table);
+
+    std::optional<Cfa_layout> layout;
+    if (meta.bayer_pattern) {
+        layout = make_cfa_layout(*meta.bayer_pattern, meta.bayer_x_offset,
+            meta.bayer_y_offset, meta.bottom_up, out.frame.image.height);
+        if (!layout) {
+            throw std::runtime_error(path + ": color mosaic pattern '" +
+                *meta.bayer_pattern + "' is not usable");
+        }
+    }
+    out.mosaic = layout.has_value();
+
+    std::vector<std::uint8_t> bad;
+    if (!mask_path.empty()) {
+        const Fits_frame mask = read_frame(mask_path, true);
+        if (mask.image.width != out.frame.image.width ||
+            mask.image.height != out.frame.image.height) {
+            throw std::runtime_error(mask_path + ": the bad pixel map is "
+                "not the size of the frame");
+        }
+        bad.resize(mask.image.pixels.size());
+        for (std::size_t i = 0; i < bad.size(); ++i) {
+            bad[i] = mask.image.pixels[i] != 0.0f ? 1 : 0;
+        }
+    }
+
+    out.saturation = saturation_option > 0.0 ?
+        std::optional<double>(saturation_option) :
+        saturation_of(out.frame);
+    const float level = out.saturation ?
+        static_cast<float>(*out.saturation) :
+        std::numeric_limits<float>::infinity();
+    out.detection = make_detection_image(out.frame.image,
+        layout ? &*layout : nullptr, bad.empty() ? nullptr : &bad, level);
+    out.background = estimate_background(out.detection.image,
+        &out.detection.flags, options);
+    return out;
+}
+
+void
+print_prepared(const std::string &path, const Prepared_frame &p, int cell)
+{
+    const objectica::Background &bg = p.background;
+    const objectica::Detection_image &det = p.detection;
+    const auto range = std::minmax_element(bg.sky.begin(), bg.sky.end());
+    const auto noise_range =
+        std::minmax_element(bg.noise.begin(), bg.noise.end());
+    std::printf("%-22s%s\n", "file", path.c_str());
+    std::printf("%-22s%ld x %ld\n", "frame", p.frame.image.width,
+        p.frame.image.height);
+    std::printf("%-22s%s\n", "pixels used",
+        p.mosaic ? "the 2 green pixels of each 2 x 2 cell, averaged"
+                 : "all (no color mosaic)");
+    std::printf("%-22s%ld x %ld\n", "detection image", det.image.width,
+        det.image.height);
+    std::printf("%-22s%ld x %ld cells of %d\n", "mesh", bg.nx, bg.ny, cell);
+    std::printf("%-22s%.1f (cells from %.1f to %.1f)\n", "sky, median",
+        bg.median_sky, *range.first, *range.second);
+    std::printf("%-22s%.2f (cells from %.2f to %.2f)\n", "noise, median",
+        bg.median_noise, *noise_range.first, *noise_range.second);
+    std::printf("%-22s%.2f\n", "noise, 1 frame pixel", bg.median_noise *
+        std::sqrt(static_cast<double>(det.averaged)));
+    if (p.saturation) {
+        std::printf("%-22s%ld of %ld detection pixels, at or above %.0f\n",
+            "saturated", det.saturated,
+            det.image.width * det.image.height, *p.saturation);
+    } else {
+        std::printf("%-22s%s\n", "saturated", "unknown: the frame does "
+            "not state a level; name one with --saturation");
+    }
+    std::printf("%-22s%ld\n", "cells filled in", bg.cells_filled);
+}
+
 // The sky level and noise of one frame, as source finding will see them.
 // A check on the first step of extraction, and a way to look at a frame's
 // sky before trusting anything measured on it.
@@ -1519,7 +1687,7 @@ cmd_background(int argc, char **argv)
     std::string path;
     std::string sky_path;
     objectica::Background_options options;
-    float saturation = 60000.0f;
+    double saturation = 0.0;
     for (int i = 0; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--dialects" && i + 1 < argc) {
@@ -1527,7 +1695,7 @@ cmd_background(int argc, char **argv)
         } else if (arg == "--cell" && i + 1 < argc) {
             options.cell = std::atoi(argv[++i]);
         } else if (arg == "--saturation" && i + 1 < argc) {
-            saturation = static_cast<float>(std::atof(argv[++i]));
+            saturation = std::atof(argv[++i]);
         } else if (arg == "--sky" && i + 1 < argc) {
             sky_path = argv[++i];
         } else if (!arg.empty() && arg[0] == '-') {
@@ -1550,53 +1718,144 @@ cmd_background(int argc, char **argv)
     }
 
     using namespace objectica;
-    const Dialect_table table =
-        load_dialect_table(find_dialect_table(dialects_option));
-    const Fits_frame frame = read_frame(path, true);
-    const Frame_meta meta = resolve_frame_meta(frame.header, table);
+    const Prepared_frame p =
+        prepare_frame(path, dialects_option, "", saturation, options);
+    print_prepared(path, p, options.cell);
+    if (!sky_path.empty()) {
+        write_fits_float(sky_path, render_sky(p.background), p.frame.header,
+            {}, {"Objectica: sky level of the detection image of " + path});
+        std::printf("%-22s%s\n", "sky image", sky_path.c_str());
+    }
+    return EXIT_SUCCESS;
+}
 
-    std::optional<Cfa_layout> layout;
-    if (meta.bayer_pattern) {
-        layout = make_cfa_layout(*meta.bayer_pattern, meta.bayer_x_offset,
-            meta.bayer_y_offset, meta.bottom_up, frame.image.height);
-        if (!layout) {
-            throw std::runtime_error(path + ": color mosaic pattern '" +
-                *meta.bayer_pattern + "' is not usable");
+// Finds the sources in one frame. Measuring them comes with the next build
+// steps; for now the list holds where each source is and how far it stands
+// above the noise.
+int
+cmd_extract(int argc, char **argv)
+{
+    std::string dialects_option;
+    std::string path;
+    std::string list_path;
+    std::string mask_path;
+    objectica::Background_options bg_options;
+    objectica::Find_options options;
+    double saturation = 0.0;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "--dialects" && has_value) {
+            dialects_option = argv[++i];
+        } else if (arg == "--fwhm" && has_value) {
+            options.fwhm = std::atof(argv[++i]);
+        } else if (arg == "--threshold" && has_value) {
+            options.threshold = std::atof(argv[++i]);
+        } else if (arg == "--dip-sigma" && has_value) {
+            options.dip_sigma = std::atof(argv[++i]);
+        } else if (arg == "--dip-fraction" && has_value) {
+            options.dip_fraction = std::atof(argv[++i]);
+        } else if (arg == "--saturation" && has_value) {
+            saturation = std::atof(argv[++i]);
+        } else if (arg == "--mask" && has_value) {
+            mask_path = argv[++i];
+        } else if (arg == "--list" && has_value) {
+            list_path = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica extract: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else if (path.empty()) {
+            path = arg;
+        } else {
+            std::cerr << "objectica extract: takes one file\n";
+            return EXIT_FAILURE;
         }
     }
-    const Detection_image det = make_detection_image(frame.image,
-        layout ? &*layout : nullptr, nullptr, saturation);
-    const Background bg = estimate_background(det.image, &det.flags, options);
+    if (path.empty() || !(options.fwhm > 0.0) ||
+        !(options.threshold >= options.grow_threshold)) {
+        std::cerr
+            << "Usage: objectica extract [--fwhm <pixels>] "
+               "[--threshold <sigma>]\n"
+               "           [--mask <bad pixel map>] [--saturation <level>]\n"
+               "           [--list <out.txt>] [--dialects <table>] <file>\n"
+               "  --fwhm        expected star width in frame pixels "
+               "(default 5.5)\n"
+               "  --threshold   how far a source must stand above the "
+               "noise (default 4,\n"
+               "                at least 2)\n"
+               "  --mask        the map 'objectica calibrate --mask' wrote, "
+               "so sources\n"
+               "                with repaired pixels are marked\n"
+               "  --dip-sigma, --dip-fraction\n"
+               "                2 peaks that run together are separate "
+               "sources when the\n"
+               "                lower stands above the dip between them by "
+               "this many times\n"
+               "                the noise (default 3) and this share of its "
+               "height (0.1)\n"
+               "  --list        write the sources as text, one per line\n";
+        return EXIT_FAILURE;
+    }
 
-    const auto range = std::minmax_element(bg.sky.begin(), bg.sky.end());
-    const auto noise_range =
-        std::minmax_element(bg.noise.begin(), bg.noise.end());
-    const double single = std::sqrt(static_cast<double>(det.averaged));
-    std::printf("%-22s%s\n", "file", path.c_str());
-    std::printf("%-22s%ld x %ld\n", "frame", frame.image.width,
-        frame.image.height);
-    std::printf("%-22s%s\n", "pixels used",
-        layout ? "the 2 green pixels of each 2 x 2 cell, averaged"
-               : "all (no color mosaic)");
-    std::printf("%-22s%ld x %ld\n", "detection image", det.image.width,
-        det.image.height);
-    std::printf("%-22s%ld x %ld cells of %d\n", "mesh", bg.nx, bg.ny,
-        options.cell);
-    std::printf("%-22s%.1f (cells from %.1f to %.1f)\n", "sky, median",
-        bg.median_sky, *range.first, *range.second);
-    std::printf("%-22s%.2f (cells from %.2f to %.2f)\n", "noise, median",
-        bg.median_noise, *noise_range.first, *noise_range.second);
-    std::printf("%-22s%.2f\n", "noise, 1 frame pixel",
-        bg.median_noise * single);
-    std::printf("%-22s%ld of %ld detection pixels, at or above %.0f\n",
-        "saturated", det.saturated,
-        det.image.width * det.image.height, saturation);
-    std::printf("%-22s%ld\n", "cells filled in", bg.cells_filled);
+    using namespace objectica;
+    const Prepared_frame p = prepare_frame(path, dialects_option, mask_path,
+        saturation, bg_options);
+    const Find_result found =
+        find_sources(p.detection, p.background, options);
 
-    if (!sky_path.empty()) {
-        write_fits_float(sky_path, render_sky(bg), frame.header, {},
-            {"Objectica: sky level of the detection image of " + path});
-        std::printf("%-22s%s\n", "sky image", sky_path.c_str());
+    long over5 = 0;
+    long over10 = 0;
+    long over50 = 0;
+    long edge = 0;
+    long saturated = 0;
+    long repaired = 0;
+    long blended = 0;
+    for (const Candidate &c : found.sources) {
+        over5 += c.snr >= 5.0f;
+        over10 += c.snr >= 10.0f;
+        over50 += c.snr >= 50.0f;
+        edge += (c.flags & k_src_edge) != 0;
+        saturated += (c.flags & k_src_saturated) != 0;
+        repaired += (c.flags & k_src_bad) != 0;
+        blended += (c.flags & k_src_blended) != 0;
+    }
+    print_prepared(path, p, bg_options.cell);
+    std::printf("%-22s%.2f frame pixels\n", "star width assumed",
+        options.fwhm);
+    std::printf("%-22s%zu standing %.1f times above the noise or more\n",
+        "sources", found.sources.size(), options.threshold);
+    std::printf("%-22s%ld at 5 or more, %ld at 10 or more, %ld at 50 or "
+        "more\n", "", over5, over10, over50);
+    std::printf("%-22s%ld on the edge, %ld saturated, %ld blended",
+        "flagged", edge, saturated, blended);
+    if (mask_path.empty()) {
+        std::printf("; repaired pixels not known (no --mask)\n");
+    } else {
+        std::printf(", %ld with repaired pixels\n", repaired);
+    }
+    std::printf("%-22s%ld bumps absorbed into a brighter neighbor\n", "",
+        found.absorbed);
+
+    if (!list_path.empty()) {
+        std::FILE *out = std::fopen(list_path.c_str(), "w");
+        if (out == nullptr) {
+            throw std::runtime_error(list_path + ": cannot be written");
+        }
+        std::fprintf(out, "# objectica extract " OBJECTICA_VERSION
+            ": sources found in %s\n"
+            "# positions in frame pixels, (0, 0) the center of the first "
+            "stored pixel\n"
+            "# flags: 1 edge, 2 saturated, 4 repaired pixels, 8 blended\n"
+            "# x y snr peak flux pixels flags\n", path.c_str());
+        for (const Candidate &c : found.sources) {
+            std::fprintf(out, "%.3f %.3f %.2f %.1f %.1f %ld %d\n", c.x, c.y,
+                static_cast<double>(c.snr), static_cast<double>(c.peak),
+                static_cast<double>(c.flux), c.pixels,
+                static_cast<int>(c.flags));
+        }
+        std::fclose(out);
+        std::printf("%-22s%s\n", "list", list_path.c_str());
     }
     return EXIT_SUCCESS;
 }
@@ -1618,6 +1877,7 @@ const Command k_commands[] = {
         "frames", cmd_master},
     {"background", "show the sky level and noise of one frame",
         cmd_background},
+    {"extract", "find the sources in one frame", cmd_extract},
     {"calibrate", "apply the chosen master dark and flat to a light frame",
         cmd_calibrate},
 };

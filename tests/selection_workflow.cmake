@@ -91,6 +91,21 @@ endif()
 # The calibrated file keeps the light frame's header.
 run(0 "Test Camera" ${OBJECTICA} frame ${WORK}/cal.fits)
 
+# Finding sources. The calibrated frame above is 8 x 6 pixels, too small to
+# hold a sky mesh, and is refused. The synthetic star frame has 20 stars far
+# above the noise; all 20 are found and nothing else stands that high. It
+# does not state a saturation level, and the program says so.
+run(fail "smaller than one mesh cell" ${OBJECTICA} extract ${WORK}/cal.fits)
+run(0 "20 at 50 or more" ${OBJECTICA} extract --list ${WORK}/stars.txt
+    ${WORK}/stars.fits)
+run(0 "does not state a level" ${OBJECTICA} background ${WORK}/stars.fits)
+run(0 "at or above 65535" ${OBJECTICA} background --saturation 65535
+    ${WORK}/stars.fits)
+if(NOT EXISTS ${WORK}/stars.txt)
+    message(FATAL_ERROR "extract did not write its list")
+endif()
+run(fail "Usage" ${OBJECTICA} extract --threshold 1 ${WORK}/stars.fits)
+
 # Choosing again replaces the choice: dark only, no flat.
 run(0 "none, as given" ${OBJECTICA} select --dark ${WORK}/mdark.fits
     --flat none ${WORK}/light)
