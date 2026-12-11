@@ -1,0 +1,518 @@
+<!--
+  Author:        David Gilinsky
+  File:          docs/design-known-objects.md
+  Purpose:       Design for review: how milestone 3 predicts where known
+                 minor planets fall in a frame, measures them, checks the
+                 measurements against their orbits, and writes a validated
+                 report, with the interfaces, the decisions made and the
+                 order of building.
+  Created:       2026-12-11
+  Last Modified: 2026-12-11
+  Version:       0.1 (draft for review; step 1 of 10 built)
+  License:       GPL-3.0-or-later
+-->
+
+# Design: known objects, from orbit to report
+
+Draft for review, as of 2026-12-11. It covers milestone 3 of the
+[architecture](architecture.md): the `orbit` and `report` libraries, the
+command-line part of `data`, the measurement of known objects (the
+architecture's path A), and the target planner. Section 11 lists the
+decisions already made and the ones still David's to make, and section 12
+the order of building.
+
+Two research reports and one survey stand behind it, all saved locally under
+`evidence/m3/` with checksum ledgers: `mpc/REPORT.md` (orbit files,
+designations, ADES, the observatory code application; 563 quotations
+machine-checked), `ephem/REPORT.md` (ASSIST, REBOUND, the correction terms,
+JPL Horizons; 227 quotations machine-checked) and `archive/` (known objects
+in the frames already taken). They are cited below as the MPC report and the
+ephemeris report with a section number. A figure marked **observed** was
+read from a saved file; one marked **derived** was computed, and says from
+what. Text in quotation marks is copied from a saved source and was checked
+against the saved copy. Neither report has had an independent review.
+
+## 1. What goes in and what comes out
+
+In:
+
+- The solved frames of a sequence, each with its source table (positions on
+  the sky with checked uncertainties, magnitudes) and its mid-exposure time,
+  as milestone 2 writes them.
+- The observing site: longitude, latitude and height from the observatory
+  file.
+- The MPC's orbit file for minor planets, and JPL's 2 planetary data files.
+
+Out:
+
+- For each frame, the known objects predicted to lie in it, with predicted
+  position, motion and magnitude.
+- For each object found, a measurement per frame: position, magnitude,
+  uncertainties, and the residual against the orbit (measured minus
+  predicted, along and across the direction of motion).
+- For a night, a report in ADES form that passes the MPC's schema and
+  Objectica's own checks of the rules the schema cannot express. Nothing is
+  sent anywhere in this milestone.
+
+The first use is the observatory code application: measurements of at least
+10 numbered near-Earth asteroids, each on 2 nights, whose residuals show
+that the site, the clock and the reductions are sound (requirement R-506).
+
+## 2. What the archive already holds
+
+**Derived** on 2026-12-11 (`evidence/m3/archive/`): the 93 sequences of the
+archive were screened against the 1599031 orbits of the MPC's file by
+two-body motion seen from the Earth's center.
+
+| | |
+|---|---|
+| Object-in-sequence cases brighter than V 19 | 242, in 43 of the 93 sequences |
+| Distinct objects | 103 |
+| Brighter than V 16 / 17 / 18 | 5 / 10 / 27 objects |
+| Motion on the sky | median 0.55 arcsecond per minute, fastest 7.65 |
+| Fields with the most cases | M1 (82), M104 (53), NGC 4438 (44), NGC 1514 (30) |
+
+These are frames taken for other purposes, so they are test material and not
+a plan for the code application, which needs numbered near-Earth asteroids
+fainter than magnitude 16 on 2 nights each (MPC report, section 9). The
+103 move at a median 0.55 arcsecond per minute, a main-belt rate, and how
+many of them are near-Earth asteroids was not counted. Slow objects exercise
+the same code but test the clock less sharply.
+
+One object was followed through by hand to see whether milestone 2's output
+is good enough to build on. (1241) Dysona is in 4 raw frames of 2025-11-09
+(UT) at magnitude 14.5 to 14.7. Measured minus JPL Horizons' prediction, in
+arcseconds; closer to 0 is better:
+
+| Frame | In right ascension | In declination | Uncertainty Objectica claimed |
+|---|---|---|---|
+| 1 | +0.001 | -0.009 | 0.028, 0.029 |
+| 20 | -0.000 | +0.041 | 0.044, 0.046 |
+| 40 | +0.047 | +0.021 | 0.075, 0.076 |
+| 60 | +0.090 | +0.156 | 0.129, 0.136 |
+
+Every residual is within 1.2 times its claimed uncertainty. The limits of
+this check: 1 object on 1 night, moving 16.5 arcseconds per hour, which
+tests the clock only to about 5 seconds; and Horizons was asked for the
+position seen from a public survey site standing in for the real one, a
+difference of about 0.02 arcsecond at that distance.
+
+## 3. Orbit data
+
+### 3.1 The MPC's orbit file
+
+`MPCORB.DAT` is fixed-width text, 202 characters a record, after a header
+that ends at a line of dashes (MPC report, section 1). It was 95 MB
+compressed on 2026-12-11 and nearly all of its records share 1 epoch of
+osculation (2026-06-09). `orbit` reads it once into a compact binary cache
+keyed by the file's checksum, since 1.6 million text records are slow to
+parse and the screening of section 4.1 wants them in memory.
+
+The record gives elements rounded to 0.00001 degree. **Derived** in the
+ephemeris report, section 5.4: 1 step of that rounding in mean anomaly is
+0.06 arcsecond for a main-belt object and 0.7 arcsecond for one 0.05 au
+from the Earth. The file therefore serves to find objects, and not to judge
+measurements.
+
+### 3.2 Orbits good enough for residuals
+
+Decided (section 11): the MPC's orbits API supplies the orbit for any object
+Objectica measures, as a Cartesian state with its covariance, 1 object per
+request (MPC report, section 4). Responses are cached on disk by object and
+by the orbit's epoch. The API is an outside service, so by requirement R-813
+it is a setting, off by default. With it off, residuals are computed from
+the rounded file and marked as limited by that rounding.
+
+### 3.3 Designations
+
+Packed and unpacked forms of numbers, provisional designations and comet
+designations are converted both ways by rule (MPC report, section 3), with
+the report's worked examples as test cases. 3 corners are open there:
+numbers above 15396335, 2-letter comet fragments, and the 10-character form
+the API returns.
+
+### 3.4 Comets
+
+The comet file has a different layout and no reliable brightness: for
+2P/Encke the MPC's and JPL's parameters give magnitudes 3.3 apart
+(ephemeris report, section 10.2). Comets also need non-gravitational
+forces, and where the MPC publishes those parameters is not established.
+Comets are read and screened in this milestone so that one in the field is
+reported as present; measuring them against an orbit waits (section 12,
+step 10).
+
+## 4. Predicting positions
+
+### 4.1 Stage 1: screening by two-body motion
+
+Every orbit in the file is advanced from its epoch to the frame's time as a
+fixed ellipse about the Sun and tested against the field, widened by a
+margin. The margin has to grow with the time between the orbit's epoch and
+the frame, because the planets' pull is left out. The ephemeris report,
+section 9, estimates the drift from a model of random orbits (**derived**,
+not from real objects): for main-belt orbits at most 1.3 arcseconds after
+30 days, 13 after 100 and 11 arcminutes after 500. The one real case in
+hand, Dysona at 212 days, was 24 arcseconds from its two-body position.
+
+The rule proposed: margin = 3 times the model's largest drift at that span,
+added to the field's half-diagonal. Near-Earth objects are few (43395
+records in the saved file) and drift far more near the Earth, so every one
+within a few degrees goes to stage 2 regardless. The margin rule is to be
+replaced by measurement once stage 2 exists: the distance between stage 1
+and stage 2 positions over the archive's 242 cases is the real drift.
+
+The survey script did this for 93 sequences in 6 minutes 19 seconds in
+Python. In C++ over all cores the target is under 1 second a frame.
+
+### 4.2 Stage 2: precise positions with ASSIST
+
+ASSIST integrates a test particle under the Sun, planets, Moon and 16
+massive asteroids read from JPL's files, with relativity, on top of
+REBOUND's integrator. A trial was built and run on 2026-12-11
+(`evidence/m3/assist_trial/`). All of the following is **observed** in that
+trial unless marked.
+
+| Question | Result |
+|---|---|
+| Which versions | REBOUND tag 4.6.0; ASSIST commit `69e003e` on `main`, whose `version.txt` reads 1.2.0 |
+| Does it build without REBOUND's display and web server | Yes: 32 and 5 C files, no errors, 38 compiler warnings, about 23 seconds on 1 core |
+| What it needs from the system | The C library and the math library only |
+| Earth's position against Horizons, 4 dates | 0.03 m apart |
+| Eros carried 186, 190 and 194 days from Horizons' own state | 1.8, 1.9 and 2.0 m from Horizons' state at those dates |
+| The same orbit run back to its start | 0.005 m from where it began |
+| Time for 1 orbit over 500 days | 0.005 second (62 steps) |
+| 100 orbits in 1 simulation, and in 100 simulations | 0.16 and 0.51 second |
+
+For scale, 2 m at Eros's distance that month (2.65 au) is 0.000001
+arcsecond. The model and the integration are therefore not what limits a
+residual; the orbit is (section 3.2). The timing replaces the ephemeris
+report's estimate, which was 2 to 100 milliseconds an orbit.
+
+3 things the trial settled that change how the libraries are used:
+
+- **The tags cannot be trusted.** ASSIST's tags `v1.2.0`, `v1.2.1` and
+  `v1.2.2` all name one commit whose `version.txt` reads 1.1.9. The
+  libraries are pinned by commit hash.
+- **The headers do not compile as C++** (61 errors from `rebound.h`). One C
+  file in `src/orbit/` includes them and offers plain C functions and
+  types; nothing else in Objectica sees REBOUND or ASSIST.
+- **Integrating replaces the program's SIGINT handler** on every call.
+  Objectica's daemon will want its own handling of an interrupt, so the C
+  file saves and restores the handler around each call. Whether that is safe
+  with several threads integrating at once is open; until it is tested,
+  integrations run on 1 thread, which the timing above allows.
+
+How they enter the build is a decision still open (section 11): as git
+submodules under `third_party/`, or fetched at configure time by pinned
+hash. Either way Objectica's own CMake compiles them as 2 static C
+libraries without the project's warning flags. Both are GPL version 3 or
+later (ephemeris report, section 3.6).
+
+JPL's 2 data files (`de440.bsp` and `sb441-n16.bsp`, 765527040 bytes
+together, **observed** on download) are found through the `data` command of
+section 8. A stage that needs them and does not find them stops and says
+which file is missing (requirement R-609).
+
+### 4.3 The observer
+
+Built (step 1, pull request 21): `src/orbit/` gives the site's position
+relative to the Earth's center in the star catalog's axes at a UTC instant,
+with the time scales it needs. It was written here from USNO Circular 179
+and the IERS Conventions' tables and tested against ERFA, which it matches
+within 0.11 m over 1990 to 2060. Its limits are stated in its headers; the 2
+that matter here:
+
+- UT1 - UTC and the pole's position are inputs. Left at 0 they cost up to
+  419 m and 11 m, which is 0.012 arcsecond for an object 0.05 au away and
+  0.0003 at 2 au. A reader for the IERS file comes with the `data` command.
+- Height is taken above the ellipsoid. The MPC asks for altitude above the
+  geoid, and its own pages name 3 different geoid models (MPC report,
+  conflict 6). The site record must say which height it holds.
+
+### 4.4 From a state to a position on the sky
+
+The steps, with what leaving each out costs for an object 0.05 au away and
+for one 2 au away (**derived**, ephemeris report, section 6.2):
+
+| Step | Cost if left out | Done |
+|---|---|---|
+| Light-time, iterated twice | 13.8 arcseconds at either distance | yes |
+| Observer at the site, not the Earth's center | up to 176 and 4.4 arcseconds | yes |
+| Leap seconds | 0.83 and 0.021 arcsecond per second | yes |
+| Precession and nutation of the site vector | 1.16 and 0.029 arcsecond | yes |
+| UT1 - UTC | up to 0.012 and 0.0003 arcsecond | when the file is at hand |
+| Bending of light by the Sun | 0.004 arcsecond at 90 degrees from the Sun | no |
+| Stellar aberration | none: object and reference stars shift alike | no |
+
+The result is the astrometric position, the kind the MPC's residuals and
+Horizons' first quantity both use. Motion on the sky is taken by
+differencing 2 such positions.
+
+### 4.5 Predicted brightness
+
+For minor planets the H, G formula, which reproduces Horizons' magnitude for
+Eros to its last printed digit (ephemeris report, section 10.1). It gives V,
+and the frames are on Gaia G. 2 readings of the V to G step differ by 0.1 to
+0.2 magnitude (ephemeris report, section 10.3); until that is settled the
+prediction is used only to decide whether an object is worth looking for,
+with a margin of 1 magnitude, and never as a measurement.
+
+## 5. Finding and measuring the object
+
+### 5.1 In single frames
+
+For each predicted object in each frame, the source table is searched within
+a radius of the prediction: 3 times the combined uncertainty of prediction
+and measurement, and not less than 2 arcseconds. Then:
+
+- 1 source inside: it is the candidate. Its position, magnitude and
+  uncertainties are already in the table.
+- None: the object is recorded as not found in that frame, with the frame's
+  limiting magnitude beside the prediction.
+- More than 1, or a source that is also a catalog star: the frame is set
+  aside for that object. A measurement blended with a star is worse than
+  none, and the MPC's note for it ("I Involved with star") exists for the
+  cases a person decides to keep.
+
+Across the frames of a night the candidates must then agree with each other:
+their residuals should not jump, and the motion they show should be the
+motion predicted. A candidate that disagrees with the rest is dropped and
+said to be.
+
+A source trailed by its own motion during the exposure is already fitted as
+a trail by milestone 2, and its middle is the position at mid-exposure.
+
+### 5.2 By stacking along the motion
+
+An object too faint for 1 frame can be measured in a stack of frames shifted
+to follow it (requirement R-304). The 3 objects screened in the NGC 891
+frames were all such cases or off the edge. The stack is built from
+calibrated frames resampled along the predicted motion, the reference stars
+come from the middle frame, and the time is the mean of the mid-exposure
+times. The MPC wants such measurements marked ("K Stacked image") and wants
+stacks to be independent: "the stacks have to be independent, so an image
+cannot be used in more than one stack."
+
+This is the largest piece of new image handling in the milestone, and the
+code application does not need it if the targets are chosen bright enough.
+It is built last (section 12, step 9).
+
+## 6. Residuals and what they say
+
+For every measurement: measured minus predicted, in right ascension (times
+the cosine of declination) and declination, and resolved along and across
+the predicted motion. Along-track residuals shared by every object on a
+night point to the clock: an error of 1 second moves an object by its motion
+in 1 second. Residuals shared across the field point to the site's position
+or the reduction.
+
+The night's summary reports, per object and overall, the mean and scatter of
+both components, the ratio of scatter to claimed uncertainty (1 when the
+claims are right), and the clock offset the along-track mean implies with
+its uncertainty. This is the check milestone 2 could not make: its
+uncertainties were tested only against the stars the solution was fitted to.
+If the ratio is above 1 here, the error model's floor is raised for moving
+objects, and never lowered.
+
+What residual the MPC counts as too large for a code application is not
+stated in any saved source (MPC report, open item 13).
+
+## 7. The report
+
+### 7.1 Writing ADES
+
+`report` writes ADES in XML and in PSV from the same records (requirement
+R-501). Settled by the MPC report, sections 5 to 8:
+
+- `version` is 2022. The MPC's sample files still say 2017, and whether the
+  live server accepts that is open; 2022 is what its schema says.
+- Times are UTC at mid-exposure, ISO 8601 ending in Z, with at most 6
+  decimals of a second.
+- `rmsRA` and `rmsDec` are in arcseconds, `rmsRA` includes the cosine of
+  declination, both have at most 2 significant figures and are never 0.
+- Photometry in Gaia G is band `G`; the catalog codes are `Gaia3` for DR3
+  and `Gaia3E` for the EDR3 that GRAPPA3E holds.
+- `mode` is `CMO` for a CMOS camera.
+- The header needs the observatory code (`XXX` until one is assigned),
+  submitter, measurers and telescope (design, aperture, detector).
+- When 1 file holds 2 nights of the same object, as the code application
+  does, each night's measurements carry a `trkSub` to tell the tracklets
+  apart.
+
+Nothing personal is compiled in. Names, the contact address and the
+telescope's description come from the observatory file (requirement R-813).
+
+### 7.2 Validation
+
+2 layers, both run before a report is called valid:
+
+1. The MPC's schema, `submit.xsd`, applied with libxml2, which Objectica
+   already links. The MPC report confirmed with `xmllint` that libxml2
+   accepts the schema, passes a correct example and rejects 4 deliberate
+   faults.
+2. Objectica's own checks of what the schema cannot express (MPC report,
+   section 11, lists 9): membership of `mode`, `band`, `astCat` and `stn` in
+   the MPC's lists; significant figures; no object with a single position on
+   a night, since "if a batch contains any single positions, the entire
+   batch will not be accepted"; no 2 positions of an object within 5 seconds
+   and 2 arcseconds; the header's code equal to the code on every line.
+
+The schema's license is not established (MPC report, open item 15). Until it
+is, the schema is fetched by the `data` command and not shipped in the
+repository.
+
+Objectica also keeps a record of every measurement it has put in a report,
+so that a later run cannot silently send a changed measurement of the same
+exposure. The MPC refuses a resubmitted tracklet that drops an observation
+of the one it overlaps, and asks to be contacted before remeasurements are
+sent.
+
+### 7.3 The code application
+
+Requirement R-506. The report for an application has extra rules (MPC
+report, section 9): "at least ten numbered Near-Earth Asteroids", every one
+"fainter than 16th magnitude", each on 2 nights, 3 to 5 positions each
+night, no comets or unnumbered objects, with the site's coordinates in a
+header comment in a fixed form. `report` checks those rules and refuses to call a file an
+application report when one is broken. Choosing which objects to observe is
+the target planner's job (section 12, step 8): from stage 1 and the MPC
+file's near-Earth flag, the numbered near-Earth asteroids of suitable
+brightness and motion that are well placed from the site on a given night.
+How many of those the 185 mm rig reaches on a typical night is not known
+yet; the planner's first output answers it.
+
+## 8. Data sets
+
+`objectica data` lists, fetches and checks the outside files this milestone
+needs (requirements R-608 and R-609). The web page for it comes in
+milestone 4.
+
+| Data set | Size | Refreshed |
+|---|---|---|
+| MPC orbit file | 95 MB compressed (**observed**) | daily at most; the MPC updates it daily |
+| JPL planetary and asteroid files | 766 MB (**observed**) | never; they are dated 2020 and 2021 |
+| Leap seconds | 3 KB | compiled in through 2027-06-30; a newer file replaces it |
+| UT1 - UTC and pole position | 34 KB (**observed**, the daily file) | weekly, when wanted |
+| MPC lists of bands, catalogs and codes | small | with the orbit file |
+| ADES schema | 30 KB | when the MPC changes it |
+
+Each has a location setting, a size and checksum check after download, and a
+date. A download resumes where it stopped, using the downloader written for
+GRAPPA3E.
+
+## 9. Interfaces
+
+| Library | Holds | New in this milestone |
+|---|---|---|
+| `obj_orbit` | time scales, Earth orientation, site position (built); orbit file reader and cache; designations; two-body screening; the C file over ASSIST; state to sky position; H, G brightness | all but the first |
+| `obj_report` | ADES records, XML and PSV writers, schema and rule validation, the record of what was reported | all |
+| `obj_data` | data set registry, fetch, verify | all |
+
+Commands: `objectica known <frame or sources.fits>` lists the predicted
+objects and, with a solved source table, the measurements and residuals;
+`objectica report <night>` writes and validates a report; `objectica data`
+manages the files; `objectica targets <date>` proposes objects for the code
+application.
+
+Measurements of known objects are written as a FITS table per sequence,
+`KNOWN`, beside the `SOURCES` table: object, frame, time, predicted and
+measured positions, residuals, magnitude, uncertainties, flags. The database
+of milestone 4 takes them over.
+
+## 10. Testing
+
+Every numerical piece follows the standard set in step 1: cited source,
+stated units and validity, measured accuracy, a reference that shares no
+code with Objectica.
+
+- Designations: the MPC's own worked examples, both ways.
+- Orbit file: an invented file in the real layout, written by a test
+  fixture; the real file when present, otherwise the test skips itself.
+- Two-body motion: against states from the saved Horizons tables with the
+  perturbations small (short spans).
+- Stage 2: the trial's Eros and Earth comparisons become tests that run when
+  JPL's files are present and skip themselves when not, so CI stays
+  self-contained.
+- State to sky: the saved Horizons observer tables for Eros, Vesta and Encke
+  from a site and from the Earth's center. They are not close objects; a
+  reference for one within 0.05 au is still to be fetched.
+- ADES: the schema itself, the MPC's sample files, and files with 1 fault
+  each that must be refused.
+- End to end: `tests/selection_workflow.cmake` grows an invented moving
+  object drawn into a sequence of synthetic frames, found, measured and
+  reported.
+
+## 11. Decisions
+
+Made by David, 2026-12-11:
+
+1. The MPC's orbits API supplies residual-grade orbits; JPL Horizons is the
+   reference in tests.
+2. The time scale and Earth orientation formulas are written here, with ERFA
+   as the test reference only.
+3. JPL requests made in the course of this work may carry his contact
+   address, as JPL's policy asks. In the program the address is a setting
+   (R-813).
+
+Carried over from the architecture: two-stage prediction with ASSIST and
+REBOUND; reports go to the MPC's test endpoint first and the live one is
+behind 2 locks; nothing is uploaded in this milestone.
+
+Still open, with a recommendation for each:
+
+1. **How ASSIST and REBOUND enter the build.** Git submodules pinned by
+   commit (recommended: the build needs no network, and the pin is visible
+   in the repository), or fetched at configure time by hash.
+2. **Whether they are required.** Recommended: optional at build time
+   (`OBJ_WITH_ASSIST`, on by default). Without them Objectica still screens
+   and measures but refuses to state residuals as precise.
+3. **Whether stacking along the motion is in this milestone** or moves to
+   milestone 5 with the rest of the moving-object work. Recommended: keep it
+   as the last step and decide when step 8 is done, on whether the code
+   application's targets need it.
+4. **The first targets.** Recommended: prove the whole path on archive
+   frames first (M1, M104 and NGC 1514 have the most objects), then use the
+   planner for 2 fresh nights.
+
+## 12. Build order within milestone 3
+
+1. **Done.** Time scales, Earth orientation, site position.
+2. Designations and the orbit file reader with its cache.
+3. Two-body motion and stage 1 screening; `objectica known` lists what is
+   predicted in a frame.
+4. The `data` command for the orbit file and JPL's files; the reader for
+   UT1 - UTC.
+5. ASSIST and REBOUND in the build behind the C file; stage 2; state to sky
+   position, tested against the saved Horizons tables.
+6. Matching predictions to sources, residuals, the `KNOWN` table and the
+   night's summary. The archive's 242 cases are the first run.
+7. ADES writing and both layers of validation; `objectica report`.
+8. The MPC orbits API client and cache; the code application's rules; the
+   target planner.
+9. Stacking along the motion.
+10. Comets against an orbit, if their force parameters can be found.
+
+Steps 2 to 4 need nothing from outside but the orbit file. Step 5 is the
+first to compile third-party code into the program.
+
+## 13. Open questions and conflicts
+
+The reports list 28 open items and 19 conflicts between sources between
+them (MPC report, sections 12 and 13; ephemeris report, sections 11 and 12).
+The ones that can change this design:
+
+- Whether the MPC still accepts ADES version 2017, and what to put in the
+  telescope's `detector` field for a CMOS camera. A question for the MPC's
+  helpdesk, or 1 post to its test endpoint in milestone 4.
+- How many positions a night: the MPC's pages say 3, 2, and 3 to 5. The
+  third is the page about code applications and governs there.
+- The force model behind the MPC's orbits (an older planetary ephemeris and
+  3 asteroids) differs from ASSIST's (the current one and 16). **Derived**
+  in the ephemeris report: under 2 km over a year, 0.0002 arcsecond at 2 au.
+  Step 6 will show whether residuals bear that out.
+- Which height the site record holds, and which geoid the MPC means.
+- The V to G step for predicted magnitudes.
+- Where the MPC publishes comets' non-gravitational parameters.
+- Thread safety of integrating with a signal handler being replaced.
+- A Horizons reference for an object within 0.05 au, which nothing saved so
+  far exercises.
