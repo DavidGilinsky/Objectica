@@ -365,11 +365,82 @@ test_gain_and_failures()
     test::check(threw, "a starting shape that is not one is refused");
 }
 
+// A trailed source fitted directly: its length, direction, middle and flux
+// come back from a start that is off in all of them.
+void
+test_trail()
+{
+    Scene s;
+    s.options.width = 512;
+    s.options.height = 512;
+    s.options.beta = 3.5;
+    for (int k = 0; k < 9; ++k) {
+        synth::Star trail;
+        trail.x = 80.3 + 120.0 * (k % 3);
+        trail.y = 90.6 + 130.0 * (k / 3);
+        trail.flux = 5.0e5;
+        trail.trail_length = 15.0;
+        trail.trail_angle_deg = 70.0;
+        s.stars.push_back(trail);
+    }
+    s.frame = synth::make_frame(s.options, s.stars);
+    prepare(s);
+    const Frame_view view = s.view(s.options.gain);
+    Fit_options options;
+    options.free = k_free_position | k_free_flux | k_free_trail;
+    int ok = 0;
+    double zz = 0.0;
+    for (const synth::Star &trail : s.stars) {
+        Fit_start start;
+        start.x = trail.x + 0.8;
+        start.y = trail.y - 0.6;
+        start.flux = 0.7 * trail.flux;
+        start.shape = make_shape(Profile_family::Moffat, 5.5, 1.0, 0.0, 3.5);
+        start.trail_length = 10.0;
+        start.trail_angle_deg = 60.0;
+        const Fit_result r = fit_source(view, start, options);
+        if (!r.ok()) {
+            continue;
+        }
+        ++ok;
+        test::check(std::fabs(r.trail_length - 15.0) < 0.5,
+            "trail: length 15, got " + std::to_string(r.trail_length));
+        test::check(std::fabs(r.trail_angle_deg - 70.0) < 1.5,
+            "trail: direction 70, got " + std::to_string(r.trail_angle_deg));
+        test::check(std::fabs(r.flux / trail.flux - 1.0) < 0.02,
+            "trail: flux within 2%");
+        test::check(r.reduced_chi2() > 0.8 && r.reduced_chi2() < 1.2,
+            "trail: chi2 per pixel near 1, got " +
+            std::to_string(r.reduced_chi2()));
+        zz += std::pow((r.x - trail.x) / r.sigma_x, 2) +
+            std::pow((r.y - trail.y) / r.sigma_y, 2);
+    }
+    test::check_eq(ok, 9, "trail: all 9 fitted");
+    const double z = std::sqrt(zz / (2.0 * std::max(ok, 1)));
+    test::check(z < 2.0, "trail: the middle is within its claimed "
+        "uncertainty, ratio " + std::to_string(z));
+
+    bool threw = false;
+    try {
+        Fit_start wrong;
+        wrong.x = 100.0;
+        wrong.y = 100.0;
+        wrong.flux = 1.0;
+        wrong.shape = true_shape();
+        wrong.trail_length = -1.0;
+        fit_source(view, wrong, options);
+    } catch (const std::runtime_error &) {
+        threw = true;
+    }
+    test::check(threw, "trail: a negative length is refused");
+}
+
 }  // namespace
 
 int
 main()
 {
+    test_trail();
     test_fixed_shape(true, 1.2e4);
     test_fixed_shape(true, 1.0e5);
     test_fixed_shape(true, 1.0e6);

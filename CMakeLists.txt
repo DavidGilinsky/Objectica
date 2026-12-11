@@ -115,6 +115,7 @@ add_library(obj_extract STATIC
     src/extract/detection.cpp
     src/extract/find.cpp
     src/extract/fit.cpp
+    src/extract/measure.cpp
     src/extract/profile.cpp
     src/extract/psf_field.cpp)
 target_include_directories(obj_extract PUBLIC
@@ -156,7 +157,7 @@ if(OBJ_BUILD_TESTS)
     foreach(name utc_time angle bayer fits_file dialect observatory
         xisf_file wbpp_log calibrate parallel sequence master selection
         bad_pixels detection background find small_solve profile fit
-        psf_field)
+        psf_field measure)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)

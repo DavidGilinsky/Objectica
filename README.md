@@ -20,9 +20,10 @@ worldwide and computes orbits from them.
 ## Status
 
 **Milestone 1 of 10 is complete: frames and calibration.** Milestone 2
-(finding sources, plate solving, photometry) is designed and 3 of its 9
-build steps are done. Objectica can now fit a star's position, but does not
-yet measure every source or tie positions to the sky. What exists:
+(finding sources, plate solving, photometry) is designed and 4 of its 9
+build steps are done. Objectica now measures the position and brightness of
+every source in a frame, in pixels and camera units; tying those to the sky
+and to a magnitude scale comes next. What exists:
 
 The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
@@ -80,16 +81,25 @@ pixels alone. On one 61-megapixel test frame it took 0.6 seconds, and its sky
 agreed with an independent estimate (astropy's clipped median) to a median
 difference of 0.01 camera units over 400 mesh cells, against a noise of 87.
 
-The `objectica extract` command finds the sources in a frame: everything
-whose smoothed peak stands 4 or more times above the noise, with close
-neighbors told apart and each source marked if it touches the edge, holds
-saturated or repaired pixels, or shares light with a neighbor. On the same
-test frame it found 9206 sources in 1.7 seconds, 8000 of them at 5 times the
-noise or more; an independent detection with scipy confirmed 98.89% of
-those 8000. About 350 of the 9206 are expected to be noise at that
-threshold (derived from synthetic frames), and are kept for later stages to
-reject. Positions at this stage are starting points for the fits that come
-next, not measurements.
+The `objectica extract` command finds and measures the sources of a frame
+and writes them as a FITS table. It finds everything whose smoothed peak
+stands 4 or more times above the noise, describes the frame's star profile,
+and fits that profile to each source's green pixels where they sit, giving
+a position, a flux and their uncertainties. Sources that moved during the
+exposure are fitted as trails, and each source is marked if it touches the
+edge, holds saturated or repaired pixels, shares light with a neighbor, or
+does not have a star's shape. On a 61-megapixel test frame this takes 2.9
+seconds for 9206 sources. About 350 of those are expected to be noise at
+that threshold (derived from synthetic frames), and are kept for later
+stages to reject.
+
+The uncertainties were checked on 2 real frames of one field taken 41
+minutes apart, by comparing the positions of 6931 stars. For stars up to
+100 times the noise, the positions differ by 1.04 to 1.10 times what the 2
+uncertainties predict. For the brightest stars the difference stops
+shrinking at a few hundredths of a pixel, about 0.01 to 0.02 arcsecond
+(derived), which no photon-noise estimate can account for; a later step
+measures that floor per frame.
 
 The `objectica psf` command describes a frame's star profile: how wide and
 how round its stars are, and how that changes from the center to the

@@ -30,8 +30,12 @@ enum {
     k_pb,
     k_pc,
     k_pbeta,
+    k_plength,    // trail length, pixels
+    k_pangle,     // trail direction, radians
     k_count
 };
+
+constexpr double k_pi = 3.14159265358979323846;
 
 struct Pixel {
     double x = 0.0;
@@ -43,7 +47,11 @@ struct Pixel {
 
 struct Model {
     Profile_family family = Profile_family::Moffat;
-    double p[k_count] = {0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 3.0};
+    double p[k_count] = {0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 3.0, 0.0, 0.0};
+    // A trail is summed at points no further apart than this along it:
+    // half the star's width, at which the sum of such profiles differs
+    // from the true integral by about 1 part in a million.
+    double trail_spacing = 1.0;
 
     Shape
     shape() const
@@ -59,19 +67,59 @@ struct Model {
     bool
     valid() const
     {
-        return p[k_pflux] > 0.0 && shape().valid(family);
+        return p[k_pflux] > 0.0 && p[k_plength] >= 0.0 &&
+            shape().valid(family);
     }
 };
 
 // The model at one pixel, the star's share of it, and the slope with
-// respect to each quantity.
+// respect to each quantity. A trailed source is the mean of the profile
+// over points spread evenly along the trail.
 void
 evaluate(const Model &m, const Pixel &px, double &value, double &star,
     double grad[k_count])
 {
-    const Profile_point pt = profile_over_pixel(m.family, m.shape(),
-        px.x - m.p[k_px], px.y - m.p[k_py], px.fine);
     const double flux = m.p[k_pflux];
+    const double dx = px.x - m.p[k_px];
+    const double dy = px.y - m.p[k_py];
+    const double length = m.p[k_plength];
+    Profile_point pt;
+    double d_length = 0.0;
+    double d_angle = 0.0;
+    if (length > 0.0) {
+        const double c = std::cos(m.p[k_pangle]);
+        const double s = std::sin(m.p[k_pangle]);
+        const int n = std::max(2, std::min(2000,
+            static_cast<int>(std::ceil(length / m.trail_spacing)) + 1));
+        const Shape shape = m.shape();
+        for (int k = 0; k < n; ++k) {
+            // Along the trail, from -1/2 to 1/2 of its length.
+            const double tau = (k + 0.5) / n - 0.5;
+            const Profile_point q = profile_over_pixel(m.family, shape,
+                dx - length * tau * c, dy - length * tau * s, px.fine);
+            pt.value += q.value;
+            pt.d_dx += q.d_dx;
+            pt.d_dy += q.d_dy;
+            pt.d_a += q.d_a;
+            pt.d_b += q.d_b;
+            pt.d_c += q.d_c;
+            pt.d_beta += q.d_beta;
+            d_length += -tau * (q.d_dx * c + q.d_dy * s);
+            d_angle += length * tau * (q.d_dx * s - q.d_dy * c);
+        }
+        const double inv = 1.0 / n;
+        pt.value *= inv;
+        pt.d_dx *= inv;
+        pt.d_dy *= inv;
+        pt.d_a *= inv;
+        pt.d_b *= inv;
+        pt.d_c *= inv;
+        pt.d_beta *= inv;
+        d_length *= inv;
+        d_angle *= inv;
+    } else {
+        pt = profile_over_pixel(m.family, m.shape(), dx, dy, px.fine);
+    }
     star = flux * pt.value;
     value = star + m.p[k_pback];
     grad[k_px] = -flux * pt.d_dx;
@@ -82,6 +130,8 @@ evaluate(const Model &m, const Pixel &px, double &value, double &star,
     grad[k_pb] = flux * pt.d_b;
     grad[k_pc] = flux * pt.d_c;
     grad[k_pbeta] = flux * pt.d_beta;
+    grad[k_plength] = flux * d_length;
+    grad[k_pangle] = flux * d_angle;
 }
 
 double
@@ -183,8 +233,13 @@ fit_source(const Frame_view &frame, const Fit_start &start,
     out.flux = start.flux;
     out.background = start.background;
     out.shape = start.shape;
+    out.trail_length = start.trail_length;
+    out.trail_angle_deg = start.trail_angle_deg;
     if (!start.shape.valid(options.family)) {
         throw std::runtime_error("fit: the starting shape is not a shape");
+    }
+    if (start.trail_length < 0.0) {
+        throw std::runtime_error("fit: a trail cannot have negative length");
     }
 
     const Shape_description initial =
@@ -192,17 +247,36 @@ fit_source(const Frame_view &frame, const Fit_start &start,
     const double radius = options.radius > 0.0 ? options.radius :
         std::max(6.0, 3.0 * initial.fwhm_major);
     const double fine_reach = 2.0 * initial.fwhm_major + 1.0;
+    // A trail's own length already smooths the model along it, and a long
+    // trail has many pixels, so the profile is averaged over each pixel
+    // only for a star or a short trail.
+    const bool may_be_fine = start.trail_length < 2.0 * initial.fwhm_major;
+    const double half = 0.5 * start.trail_length;
+    const double trail_c = std::cos(start.trail_angle_deg * k_pi / 180.0);
+    const double trail_s = std::sin(start.trail_angle_deg * k_pi / 180.0);
+    // Distance from the starting position, or from the starting trail.
+    const auto distance = [&](double x, double y) {
+        const double dx = x - start.x;
+        const double dy = y - start.y;
+        if (!(half > 0.0)) {
+            return std::hypot(dx, dy);
+        }
+        const double along = std::max(-half,
+            std::min(half, dx * trail_c + dy * trail_s));
+        return std::hypot(dx - along * trail_c, dy - along * trail_s);
+    };
 
     // The measured, trustworthy pixels within reach.
     std::vector<Pixel> pixels;
-    const long x0 = static_cast<long>(std::floor(start.x - radius));
-    const long x1 = static_cast<long>(std::ceil(start.x + radius));
-    const long y0 = static_cast<long>(std::floor(start.y - radius));
-    const long y1 = static_cast<long>(std::ceil(start.y + radius));
+    const double box = radius + half;
+    const long x0 = static_cast<long>(std::floor(start.x - box));
+    const long x1 = static_cast<long>(std::ceil(start.x + box));
+    const long y0 = static_cast<long>(std::floor(start.y - box));
+    const long y1 = static_cast<long>(std::ceil(start.y + box));
     for (long y = y0; y <= y1; ++y) {
         for (long x = x0; x <= x1; ++x) {
-            const double far = std::hypot(static_cast<double>(x) - start.x,
-                static_cast<double>(y) - start.y);
+            const double far = distance(static_cast<double>(x),
+                static_cast<double>(y));
             if (far > radius || !frame.measured(x, y)) {
                 continue;
             }
@@ -220,7 +294,7 @@ fit_source(const Frame_view &frame, const Fit_start &start,
             p.value = raw - frame.sky(p.x, p.y);
             const double n = frame.noise(p.x, p.y);
             p.noise2 = n * n;
-            p.fine = far <= fine_reach;
+            p.fine = may_be_fine && far <= fine_reach;
             pixels.push_back(p);
         }
     }
@@ -249,6 +323,10 @@ fit_source(const Frame_view &frame, const Fit_start &start,
     if ((free_mask & k_free_beta) != 0) {
         free.push_back(k_pbeta);
     }
+    if ((free_mask & k_free_trail) != 0) {
+        free.push_back(k_plength);
+        free.push_back(k_pangle);
+    }
     const int n = static_cast<int>(free.size());
     out.dof = out.pixels - n;
     if (out.pixels < options.min_pixels || out.dof < 1) {
@@ -271,6 +349,9 @@ fit_source(const Frame_view &frame, const Fit_start &start,
     model.p[k_pb] = start.shape.b;
     model.p[k_pc] = start.shape.c;
     model.p[k_pbeta] = start.shape.beta;
+    model.p[k_plength] = start.trail_length;
+    model.p[k_pangle] = start.trail_angle_deg * k_pi / 180.0;
+    model.trail_spacing = initial.fwhm_minor / 2.0;
 
     const std::size_t nn = static_cast<std::size_t>(n * n);
     std::vector<double> weights(pixels.size());
@@ -378,13 +459,19 @@ fit_source(const Frame_view &frame, const Fit_start &start,
     out.flux = model.p[k_pflux];
     out.background = model.p[k_pback];
     out.shape = model.shape();
+    out.trail_length = model.p[k_plength];
+    out.trail_angle_deg =
+        std::fmod(model.p[k_pangle] * 180.0 / k_pi, 180.0);
+    if (out.trail_angle_deg < 0.0) {
+        out.trail_angle_deg += 180.0;
+    }
     out.chi2 = chi2;
     if (!converged) {
         out.failure = moved ? Fit_failure::NotConverged :
             Fit_failure::NoDescent;
         return out;
     }
-    if (std::hypot(out.x - start.x, out.y - start.y) > 0.5 * radius) {
+    if (distance(out.x, out.y) > 0.5 * radius) {
         out.failure = Fit_failure::Wandered;
         return out;
     }
@@ -405,6 +492,7 @@ fit_source(const Frame_view &frame, const Fit_start &start,
     out.sigma_x = std::sqrt(variance_of(k_px));
     out.sigma_y = std::sqrt(variance_of(k_py));
     out.sigma_flux = std::sqrt(variance_of(k_pflux));
+    out.sigma_trail_length = std::sqrt(variance_of(k_plength));
     if ((free_mask & k_free_position) != 0 && out.sigma_x > 0.0 &&
         out.sigma_y > 0.0) {
         // Position is first among the free quantities when it is free.

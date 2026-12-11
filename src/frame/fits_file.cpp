@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 #include "fits_file.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -129,6 +130,39 @@ Header::number(const std::string &key) const
 
 namespace {
 
+// Reads every card of the header the file is positioned at.
+void
+read_cards(const std::string &path, fitsfile *f, Header &header)
+{
+    int status = 0;
+    int card_count = 0;
+    if (fits_get_hdrspace(f, &card_count, nullptr, &status)) {
+        fail(path, status);
+    }
+    for (int i = 1; i <= card_count; ++i) {
+        char key[FLEN_KEYWORD];
+        char value[FLEN_VALUE];
+        char comment[FLEN_COMMENT];
+        char record[FLEN_CARD];
+        if (fits_read_keyn(f, i, key, value, comment, &status) ||
+            fits_read_record(f, i, record, &status)) {
+            fail(path, status);
+        }
+        Card card;
+        card.key = key;
+        card.raw = record;
+        card.comment = trim(comment);
+        const std::string raw = trim(value);
+        if (!raw.empty() && raw[0] == '\'') {
+            card.is_string = true;
+            card.value = unquote(raw);
+        } else {
+            card.value = raw;
+        }
+        header.add(std::move(card));
+    }
+}
+
 // Opens `path`, moves to its first 2-dimensional image and reads its header.
 // On return guard.file is open at that image.
 void
@@ -174,32 +208,7 @@ open_image(const std::string &path, File_guard &guard, long &width,
         throw std::runtime_error(path + ": no 2-dimensional image found");
     }
 
-    int card_count = 0;
-    if (fits_get_hdrspace(f, &card_count, nullptr, &status)) {
-        fail(path, status);
-    }
-    for (int i = 1; i <= card_count; ++i) {
-        char key[FLEN_KEYWORD];
-        char value[FLEN_VALUE];
-        char comment[FLEN_COMMENT];
-        char record[FLEN_CARD];
-        if (fits_read_keyn(f, i, key, value, comment, &status) ||
-            fits_read_record(f, i, record, &status)) {
-            fail(path, status);
-        }
-        Card card;
-        card.key = key;
-        card.raw = record;
-        card.comment = trim(comment);
-        const std::string raw = trim(value);
-        if (!raw.empty() && raw[0] == '\'') {
-            card.is_string = true;
-            card.value = unquote(raw);
-        } else {
-            card.value = raw;
-        }
-        header.add(std::move(card));
-    }
+    read_cards(path, f, header);
     width = naxes[0];
     height = naxes[1];
 }
@@ -431,6 +440,138 @@ write_fits_bytes(const std::string &path, long width, long height,
     if (fits_close_file(closing, &status)) {
         fail(path, status);
     }
+}
+
+void
+write_fits_table(const std::string &path, const Header &copy_from,
+    const std::vector<Card> &extra, const std::vector<std::string> &history,
+    const Fits_table &table)
+{
+    const std::size_t rows =
+        table.columns.empty() ? 0 : table.columns.front().values.size();
+    for (const Table_column &column : table.columns) {
+        if (column.values.size() != rows) {
+            throw std::runtime_error(path + ": table column '" +
+                column.name + "' has a different number of rows");
+        }
+    }
+    std::remove(path.c_str());
+    int status = 0;
+    File_guard guard;
+    if (fits_create_diskfile(&guard.file, path.c_str(), &status)) {
+        fail(path, status);
+    }
+    fitsfile *f = guard.file;
+    // An empty primary image carrying the frame's own cards, so the table
+    // file says by itself when and where its frame was taken.
+    fits_create_img(f, BYTE_IMG, 0, nullptr, &status);
+    for (const Card &card : copy_from.cards()) {
+        if (!is_structural(card.key)) {
+            write_card(f, card, &status);
+        }
+    }
+    for (Card card : extra) {
+        card.raw.clear();
+        write_card(f, card, &status);
+    }
+    for (const std::string &line : history) {
+        fits_write_history(f, line.c_str(), &status);
+    }
+
+    const int count = static_cast<int>(table.columns.size());
+    std::vector<char *> names;
+    std::vector<char *> forms;
+    std::vector<char *> units;
+    char form_double[] = "D";
+    char form_int[] = "J";
+    for (const Table_column &column : table.columns) {
+        names.push_back(const_cast<char *>(column.name.c_str()));
+        forms.push_back(column.integer ? form_int : form_double);
+        units.push_back(const_cast<char *>(column.unit.c_str()));
+    }
+    fits_create_tbl(f, BINARY_TBL, static_cast<LONGLONG>(rows), count,
+        names.data(), forms.data(), units.data(), table.name.c_str(),
+        &status);
+    for (int c = 0; c < count && rows > 0; ++c) {
+        const Table_column &column =
+            table.columns[static_cast<std::size_t>(c)];
+        if (column.integer) {
+            std::vector<long> whole(rows);
+            for (std::size_t r = 0; r < rows; ++r) {
+                whole[r] = std::lround(column.values[r]);
+            }
+            fits_write_col(f, TLONG, c + 1, 1, 1,
+                static_cast<LONGLONG>(rows), whole.data(), &status);
+        } else {
+            fits_write_col(f, TDOUBLE, c + 1, 1, 1,
+                static_cast<LONGLONG>(rows),
+                const_cast<double *>(column.values.data()), &status);
+        }
+    }
+    if (status != 0) {
+        fail(path, status);
+    }
+    fitsfile *closing = guard.file;
+    guard.file = nullptr;
+    if (fits_close_file(closing, &status)) {
+        fail(path, status);
+    }
+}
+
+Fits_table
+read_fits_table(const std::string &path, const std::string &name,
+    Header &primary)
+{
+    int status = 0;
+    File_guard guard;
+    if (fits_open_diskfile(&guard.file, path.c_str(), READONLY, &status)) {
+        fail(path, status);
+    }
+    fitsfile *f = guard.file;
+    read_cards(path, f, primary);
+    if (fits_movnam_hdu(f, BINARY_TBL, const_cast<char *>(name.c_str()), 0,
+        &status)) {
+        throw std::runtime_error(path + ": no table named '" + name + "'");
+    }
+    long rows = 0;
+    int count = 0;
+    if (fits_get_num_rows(f, &rows, &status) ||
+        fits_get_num_cols(f, &count, &status)) {
+        fail(path, status);
+    }
+    Fits_table table;
+    table.name = name;
+    for (int c = 1; c <= count; ++c) {
+        char key[FLEN_KEYWORD];
+        char value[FLEN_VALUE];
+        Table_column column;
+        fits_make_keyn("TTYPE", c, key, &status);
+        if (fits_read_key(f, TSTRING, key, value, nullptr, &status)) {
+            fail(path, status);
+        }
+        column.name = value;
+        fits_make_keyn("TUNIT", c, key, &status);
+        int no_unit = 0;
+        if (!fits_read_key(f, TSTRING, key, value, nullptr, &no_unit)) {
+            column.unit = value;
+        }
+        int type = 0;
+        long repeat = 0;
+        long width = 0;
+        if (fits_get_coltype(f, c, &type, &repeat, &width, &status)) {
+            fail(path, status);
+        }
+        column.integer = type == TLONG || type == TINT32BIT ||
+            type == TSHORT || type == TBYTE;
+        column.values.resize(static_cast<std::size_t>(rows));
+        if (rows > 0 && fits_read_col(f, TDOUBLE, c, 1, 1,
+            static_cast<LONGLONG>(rows), nullptr, column.values.data(),
+            nullptr, &status)) {
+            fail(path, status);
+        }
+        table.columns.push_back(std::move(column));
+    }
+    return table;
 }
 
 }  // namespace objectica

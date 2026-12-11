@@ -96,7 +96,13 @@ run(0 "Test Camera" ${OBJECTICA} frame ${WORK}/cal.fits)
 # above the noise; all 20 are found and nothing else stands that high. It
 # does not state a saturation level, and the program says so.
 run(fail "smaller than one mesh cell" ${OBJECTICA} extract ${WORK}/cal.fits)
-run(0 "20 at 50 or more" ${OBJECTICA} extract --list ${WORK}/stars.txt
+run(0 "noise or more (20)" ${OBJECTICA} extract --gain 0.25
+    --list ${WORK}/stars.txt -o ${WORK}/stars.sources.fits
+    ${WORK}/stars.fits)
+if(NOT EXISTS ${WORK}/stars.sources.fits)
+    message(FATAL_ERROR "extract did not write its table")
+endif()
+run(0 "nothing: give -o or --list" ${OBJECTICA} extract --gain 0.25
     ${WORK}/stars.fits)
 run(0 "does not state a level" ${OBJECTICA} background ${WORK}/stars.fits)
 run(0 "at or above 65535" ${OBJECTICA} background --saturation 65535
