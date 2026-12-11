@@ -8,7 +8,7 @@
                  order of building.
   Created:       2026-12-11
   Last Modified: 2026-12-11
-  Version:       0.2 (draft for review; steps 1 and 2 of 10 built)
+  Version:       0.3 (draft for review; steps 1 to 3 of 10 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -183,8 +183,8 @@ margin. The margin has to grow with the time between the orbit's epoch and
 the frame, because the planets' pull is left out. The ephemeris report,
 section 9, estimates the drift from a model of random orbits (**derived**,
 not from real objects): for main-belt orbits at most 1.3 arcseconds after
-30 days, 13 after 100 and 11 arcminutes after 500. The one real case in
-hand, Dysona at 212 days, was 24 arcseconds from its two-body position.
+30 days, 13 after 100 and 11 arcminutes after 500. What real objects
+showed is in the record below.
 
 The rule proposed: margin = 3 times the model's largest drift at that span,
 added to the field's half-diagonal. Near-Earth objects are few (43395
@@ -195,6 +195,110 @@ and stage 2 positions over the archive's 242 cases is the real drift.
 
 The survey script did this for 93 sequences in 6 minutes 19 seconds in
 Python. In C++ over all cores the target is under 1 second a frame.
+
+#### As built (step 3)
+
+`src/orbit/two_body.cpp` solves Kepler's equation and places a body on its
+ellipse in the star catalog's axes. `earth_approx.cpp` gives the Earth's
+place about the Sun from JPL's approximate elements of the Earth-Moon
+barycenter, with no data file. `screening.cpp` forms the observer (at the
+site, or at the Earth's center when no site is known), allows for
+light-time, computes the H, G magnitude, and tests every orbit of the file
+against a field on all cores. `objectica known <frame or sources.fits>`
+lists the candidates; with `--date`, `--ra`, `--dec` and `--radius` it
+needs no frame. The orbit file is named with `--orbits` or
+`$OBJECTICA_ORBITS` until the `data` command exists.
+
+The margin of each object is 3 times the model's drift at its span, plus
+the observer's position error seen from the object's distance, and never
+more than 0.5 degree. A near-Earth object within 2 degrees of the field is
+kept whatever its margin. An orbit whose margin had to be cut to 0.5 degree
+is marked as too old to place.
+
+Each piece against a reference that shares no code with it (**observed**,
+`evidence/m3/screening/`, 2026-12-11; smaller is better throughout):
+
+| Piece | Reference | Largest difference |
+|---|---|---|
+| Position on the ellipse | 50-digit arithmetic, 40 ellipses, eccentricity to 0.99 | 2.8e-15 of the semimajor axis; 6.8e-13 with full Julian dates, whose rounding (40 microseconds) sets the limit |
+| Astrometric place, with Horizons' own Earth | Horizons, Eros and Phaethon, 2 days from the elements' epoch | 0.0094 arcsecond |
+| H, G magnitude | the same tables | 0.0006 magnitude (Horizons prints 3 decimals) |
+| Shift from the Earth's center to a site | 2 Horizons tables of Eros, 5 instants, shifts of 1.0 to 3.2 arcseconds | 0.0001 arcsecond |
+| The approximate Earth | Horizons' Earth, 3653 dates, 1990 to 2060 | 0.000135 au (20222 km); median 0.000047 au |
+
+The 0.0094 arcsecond is the Sun's own motion during the light-time, which
+a heliocentric calculation leaves out; stage 2 works from the solar
+system's barycenter and does not have it. The 4 constants of the H, G
+phase function are in no saved source; the agreement with Horizons'
+printed magnitudes is what holds them.
+
+The approximate Earth is the largest error of stage 1 at spans under 100
+days: 0.000135 au is 28 arcseconds seen from 1 au. JPL states its elements
+valid for 1800 to 2050; the measurement above runs to 2060 and the code
+refuses dates outside 1800 to 2060.
+
+**The whole command against Horizons on real objects** (40 objects from the
+archive's fields, each at its sequence's middle time, seen from the Earth's
+center; `drift_check_2026-12-11.txt`). A ratio under 1 means the margin
+held.
+
+| Objects | Span from the orbit's epoch | Distance | Off Horizons | Off, over the margin |
+|---|---|---|---|---|
+| 39 not near the Earth | 59 to 212 days | 0.76 to 4.32 au | 6.7 to 46 arcseconds, median 24.5 | at most 0.49 |
+| 2026 CC, a near-Earth object | 125 days | 0.021 au | 3259 arcseconds (0.9 degree) | 1.8 |
+
+The margin held for all 39. Within one night's set the distance off falls
+as 1 over the object's distance (**derived**: on 2026-03-26 the product is
+13.9 to 14.5 arcsecond au for 6 objects), which is the signature of the
+observer's position and not of the orbit; so most of what is seen here is
+the approximate Earth. 2026 CC passed 0.021 au from the Earth and was 0.9
+degree from its two-body place, outside its capped margin and inside the
+2 degree reach that keeps near-Earth objects; it is 1 case, and Horizons'
+orbit for an object observed for days may itself differ from the MPC's.
+(1241) Dysona, the object measured by hand in the research pass, is put
+11.0 to 11.2 arcseconds from where it was measured in 4 frames, 212 days
+before its orbit's epoch (**derived**, `summary_2026-12-11.txt`); the 24
+arcseconds quoted earlier came from the Python prototype, which left out
+light-time and the site.
+
+**Against the Python survey**: given the survey's fields, times and limit,
+`objectica known` finds 242 of its 242 cases and puts no other object in
+those fields (`compare_survey_2026-12-11.txt`).
+
+**Speed**: all 1599031 orbits are screened in 0.064 to 0.066 second on this
+machine's 80 threads (7 runs), and a whole run of the command, loading the
+binary copy included, takes 0.24 second. The target was under 1 second.
+
+16 deliberate faults were put into the 3 files one at a time. The tests
+caught 15; the one missed put the site on the wrong side of the Earth, and
+the site-shift row of the table above is the test added for it, after
+which all 16 are caught. The first run of that harness reported 16 of 16
+falsely, because a restored file kept its old time stamp and the faulty
+object was never rebuilt. Step 2's own fault injection had used the same
+method, so it was repeated with the corrected harness: 4 of its 6 faults
+were caught, not the 6 reported at the time. The orbit file tests now
+have a record whose numbers fill their columns and a binary copy tested
+for size and time separately, and catch all of 16 faults
+(`evidence/m3/orbit_file/fault_injection_repeat.txt`).
+
+What step 3 does not do:
+
+- Positions are for finding, not judging. Nothing here is compared with a
+  measurement, and `objectica known` says so in its output.
+- The drift figures in the margin are still the model's. The check above
+  mostly measured the approximate Earth; the drift of real orbits is to be
+  measured when stage 2 supplies an exact Earth (step 5), and the observer
+  is already an input to the screening so that it can be exchanged.
+- Orbits with epochs years from the frame (1818 records in the file have
+  an epoch other than the commonest) cannot be placed by two-body motion;
+  they are tested with the 0.5 degree margin and marked.
+- The near-Earth reach of 2 degrees rests on 1 real case.
+- UT1 - UTC and polar motion are taken as 0, which is far below what
+  screening can see. The site's height is taken as given in the
+  observatory file, above sea level, where the formula wants it above the
+  ellipsoid; the tens of meters between them do not matter here and will
+  in step 5.
+- Comets are not read or screened yet (step 10).
 
 ### 4.2 Stage 2: precise positions with ASSIST
 
@@ -510,8 +614,8 @@ Still open, with a recommendation for each:
 
 1. **Done.** Time scales, Earth orientation, site position.
 2. **Done.** Designations and the orbit file reader with its binary copy.
-3. Two-body motion and stage 1 screening; `objectica known` lists what is
-   predicted in a frame.
+3. **Done.** Two-body motion and stage 1 screening; `objectica known`
+   lists what is predicted in a frame.
 4. The `data` command for the orbit file and JPL's files; the reader for
    UT1 - UTC.
 5. ASSIST and REBOUND in the build behind the C file; stage 2; state to sky

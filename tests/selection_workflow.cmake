@@ -7,7 +7,7 @@
 #                defaults. Every step's result is checked.
 # Created:       2026-12-10
 # Last Modified: 2026-12-11
-# Version:       0.5.0
+# Version:       0.6.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
 file(REMOVE_RECURSE ${WORK})
@@ -368,8 +368,9 @@ file(WRITE ${WORK}/orbits.dat
 00007    5.51  0.15 K2669  12.34567  145.25000  259.50000    5.52000  0.2301234  0.26751234   2.3861234  0 E2026-AB1  7000  80 1990-2026 0.55 M-v 3Ek Objectica  0000 (7) Invented                20261101
 
 _EH00c3 20.44  0.15 K2669  92.92895  260.17831   65.85953    6.91515  0.4536747  0.27675593   2.3320513  9 E2026-AB1    12   1 1990-2026 0.55 M-v 3Ek Objectica  2804 2014 HK714                  20140425
+00123    9.00  0.15 K2669  48.30178    0.00000   95.60346    6.00000  0.0000000  0.34350357   2.0192118  0 E2026-AB1   900  20 1990-2026 0.55 M-v 3Ek Objectica  0000 (123) Invented              20261101
 ")
-run(0 "orbits                2 (1 numbered)" ${OBJECTICA} orbits
+run(0 "orbits                3 (2 numbered)" ${OBJECTICA} orbits
     ${WORK}/orbits.dat)
 run(0 "near-Earth            1 (0 numbered)" ${OBJECTICA} orbits
     --copy ${WORK}/orbits.objorb ${WORK}/orbits.dat)
@@ -380,5 +381,42 @@ run(0 "2014 HK714  [_EH00c3]  near-Earth" ${OBJECTICA} orbits
 run(fail "not in this file" ${OBJECTICA} orbits --find 99
     ${WORK}/orbits.dat)
 run(fail "cannot open" ${OBJECTICA} orbits ${WORK}/no_such_orbits.dat)
+
+# Known objects by two-body screening. Object 123's invented orbit is a
+# circle that crosses the solved star field on the field's date, so it is
+# predicted on the frame; object 7 is elsewhere, where a field named on the
+# command line finds it. With no site known the observer is the Earth's
+# center, and the command says so.
+unset(ENV{OBJECTICA_ORBITS})
+run(0 "1 on the frame" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
+    ${WORK}/field.sources.fits)
+run(0 "(123)" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
+    ${WORK}/field.sources.fits)
+run(0 "the frame's plate solution" ${OBJECTICA} known
+    --orbits ${WORK}/orbits.dat --copy ${WORK}/orbits.objorb
+    ${WORK}/field.sources.fits)
+run(0 "the frame's site is not known" ${OBJECTICA} known
+    --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
+run(0 "candidates            0" ${OBJECTICA} known
+    --orbits ${WORK}/orbits.dat --faintest 5 ${WORK}/field.sources.fits)
+run(0 "1 in the field" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
+    --date 2026-11-03T06:00:00 --ra 148.1 --dec 9.1 --radius 1.0
+    -o ${WORK}/known.tsv)
+file(STRINGS ${WORK}/known.tsv known_rows REGEX "^00007")
+if(NOT known_rows)
+    message(FATAL_ERROR "known -o did not list object 7")
+endif()
+set(ENV{OBJECTICA_ORBITS} ${WORK}/orbits.dat)
+run(0 "2 in the field" ${OBJECTICA} known --all
+    --date 2026-11-03T06:00:00 --ra 148.0 --dec 14.0 --radius 6.0)
+unset(ENV{OBJECTICA_ORBITS})
+run(fail "no orbit file" ${OBJECTICA} known ${WORK}/field.sources.fits)
+run(fail "go together" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
+    --ra 148.1 --date 2026-11-03T06:00:00)
+run(fail "not a date" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
+    --date yesterday --ra 148.1 --dec 9.1 --radius 1.0)
+run(fail "Usage" ${OBJECTICA} known --orbits ${WORK}/orbits.dat)
+run(fail "cannot open" ${OBJECTICA} known
+    --orbits ${WORK}/no_such_orbits.dat ${WORK}/field.sources.fits)
 
 file(REMOVE_RECURSE ${WORK})

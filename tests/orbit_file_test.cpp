@@ -9,10 +9,11 @@
 //                in it must unpack and pack back to itself.
 // Created:       2026-12-11
 // Last Modified: 2026-12-11
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -68,9 +69,12 @@ make_file()
     f.text += record_line("00007", " 5.51", " 0.15", "K2669", 12.34567,
         145.25, 259.5, 5.52, 0.2301234, 0.26751234, 2.3861234, '0', 7000,
         80, 0x0000, "(7) Invented", 20261101) + "\n";
-    f.text += record_line("~000t", "17.77", " 0.15", "K2669", 88.37216,
-        235.30583, 138.78161, 20.66508, 0.7063586, 0.21645852, 2.7471745,
-        '0', 607, 6, 0x9803, "(620055) Invented", 20260213) + "\n";
+    // Every number of this record fills its columns, so a reader whose
+    // columns are 1 off loses a digit and gets a different value.
+    f.text += record_line("~000t", "17.77", "-0.15", "K2669", 188.37216,
+        235.30583, 138.78161, 120.66508, 0.7063586, 10.21645852,
+        123.4567891, '0', 60712, 126, 0x9803, "(620055) Invented",
+        20260213) + "\n";
     f.text += "\n";
     // Blank H and G, a letter for U, an older epoch.
     f.text += record_line("K06W00D", "     ", "     ", "K06BL", 1.0, 2.0,
@@ -154,6 +158,26 @@ check_contents(const Orbit_catalog &c, const Fixture &f,
     test::check(b.flags == 0x9803 && b.is_near_earth() &&
         b.orbit_type() == 3 && b.is_numbered(),
         what + ": flags of a numbered Apollo");
+    test::check(near(b.mean_anomaly, 188.37216 * k_degree),
+        what + ": mean anomaly, columns 27 to 35");
+    test::check(near(b.arg_perihelion, 235.30583 * k_degree),
+        what + ": perihelion, columns 38 to 46");
+    test::check(near(b.ascending_node, 138.78161 * k_degree),
+        what + ": node, columns 49 to 57");
+    test::check(near(b.inclination, 120.66508 * k_degree),
+        what + ": inclination, columns 60 to 68");
+    test::check(near(b.eccentricity, 0.7063586),
+        what + ": eccentricity, columns 71 to 79");
+    test::check(near(b.mean_motion, 10.21645852 * k_degree),
+        what + ": mean motion, columns 81 to 91");
+    test::check(near(b.semimajor_axis_au, 123.4567891),
+        what + ": semimajor axis, columns 93 to 103");
+    test::check(std::fabs(b.h - 17.77f) < 1e-6f &&
+        std::fabs(b.g + 0.15f) < 1e-6f,
+        what + ": H and G, columns 9 to 13 and 15 to 19");
+    test::check(b.observations == 60712 && b.oppositions == 126 &&
+        b.last_observation == 20260213,
+        what + ": counts and date filling their columns");
 
     const Orbit_record &blank = c.records[2];
     test::check(std::isnan(blank.h) && std::isnan(blank.g),
@@ -203,7 +227,7 @@ test_reading(const std::string &dir, const Fixture &f)
     check_contents(read_orbit_file(zipped), f, "gzip");
 
     const Orbit_record *found = find_orbit(c, "~000t");
-    test::check(found != nullptr && found->observations == 607,
+    test::check(found != nullptr && found->observations == 60712,
         "found by packed designation");
     test::check(find_orbit(c, "99999") == nullptr, "absent");
 
@@ -249,6 +273,21 @@ test_binary_copy(const std::string &dir, const Fixture &f)
     const Orbit_catalog second = load_orbit_catalog(source, copy);
     test::check(second.from_binary_copy, "second read is from the copy");
     check_contents(second, f, "from the copy");
+
+    // The copy is tied to the source's size and to its time, each alone:
+    // a source of another size with the old time is read anew, and so is
+    // one of the same size with a new time.
+    const auto stamp = std::filesystem::last_write_time(source);
+    write_plain(source, f.text + "\n");
+    std::filesystem::last_write_time(source, stamp);
+    test::check(!load_orbit_catalog(source, copy).from_binary_copy,
+        "another size with the same time is read anew");
+    test::check(load_orbit_catalog(source, copy).from_binary_copy,
+        "and its copy then serves");
+    std::filesystem::last_write_time(source,
+        stamp + std::chrono::seconds(5));
+    test::check(!load_orbit_catalog(source, copy).from_binary_copy,
+        "the same size with another time is read anew");
 
     // A changed source must not be answered from the old copy.
     write_plain(source, f.text + record_line("00011", " 9.00", " 0.15",
