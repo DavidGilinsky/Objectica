@@ -6,12 +6,13 @@
 //                optionally its pixels as 32-bit floats. Also the types every
 //                frame reader shares.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
-// Version:       0.1.0
+// Last Modified: 2026-12-11
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -179,5 +180,13 @@ void write_fits_table(const std::string &path, const Header &copy_from,
 // Throws std::runtime_error.
 Fits_table read_fits_table(const std::string &path, const std::string &name,
     Header &primary);
+
+// Changes the primary header of a file where it stands, leaving the data
+// alone: every card whose keyword `remove` answers true for is deleted,
+// then `cards` are set (replacing any of the same keyword) and the
+// history lines added. Throws std::runtime_error.
+void update_fits_header(const std::string &path,
+    const std::function<bool(const std::string &)> &remove,
+    const std::vector<Card> &cards, const std::vector<std::string> &history);
 
 }  // namespace objectica

@@ -2,10 +2,11 @@
 // Author:        David Gilinsky
 // File:          solve.cpp
 // Purpose:       The plate solution of a frame: its measured sources matched
-//                to reference stars, and the linear fit between them.
+//                to reference stars, and the fit between them, linear with
+//                polynomial distortion as far as the stars show it.
 // Created:       2026-12-11
 // Last Modified: 2026-12-11
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -91,8 +92,9 @@ difference_deg(double a, double b)
 // Where each star falls on the tangent plane of the solution, arcseconds.
 // A star with no image there gets not-a-number.
 std::vector<Match_point>
-project_stars(const Linear_wcs &wcs, const std::vector<Reference_star> &stars)
+project_stars(const Sky_wcs &sky, const std::vector<Reference_star> &stars)
 {
+    const Linear_wcs &wcs = sky.linear;
     std::vector<Match_point> plane(stars.size());
     for (std::size_t i = 0; i < stars.size(); ++i) {
         double xi = 0.0;
@@ -108,10 +110,12 @@ project_stars(const Linear_wcs &wcs, const std::vector<Reference_star> &stars)
 }
 
 Match_point
-source_on_plane(const Linear_wcs &wcs, const Source &s)
+source_on_plane(const Sky_wcs &sky, const Source &s)
 {
-    const double u = s.x - wcs.crpix_x;
-    const double v = s.y - wcs.crpix_y;
+    const Linear_wcs &wcs = sky.linear;
+    double u = 0.0;
+    double v = 0.0;
+    sip_forward(sky, s.x - wcs.crpix_x, s.y - wcs.crpix_y, u, v);
     return {(wcs.cd11 * u + wcs.cd12 * v) * 3600.0,
         (wcs.cd21 * u + wcs.cd22 * v) * 3600.0};
 }
@@ -119,7 +123,7 @@ source_on_plane(const Linear_wcs &wcs, const Source &s)
 // Each source with the nearest star within its radius. A star that 2
 // sources claim goes to the nearer, and the other source goes unmatched.
 std::vector<Pair>
-match_pairs(const Linear_wcs &wcs, const std::vector<Source> &sources,
+match_pairs(const Sky_wcs &wcs, const std::vector<Source> &sources,
     const std::vector<int> &source_set, const std::vector<double> &radii,
     const std::vector<Match_point> &plane, const std::vector<int> &star_set)
 {
@@ -223,21 +227,30 @@ unexplained_scatter(const std::vector<double> &distance,
     return 0.5 * (low + high);
 }
 
-// The weighted linear fit of the pairs, about the frame's middle. The
-// tangent point is moved until it is the image of the middle pixel, so the
-// fit has no constant term left. False when the fit cannot be made.
+// The weighted fit of the pairs: on the tangent plane, each coordinate as
+// a polynomial of this order in the pixel offsets from the frame's middle.
+// Order 1 is the linear solution. The tangent point is moved until it is
+// the image of the middle pixel, so the fit has no constant term left; the
+// linear terms become the matrix and the rest the distortion. `covariance`
+// gets the inverse of the normal matrix, for offsets in units of `unit`,
+// and `chi2` the weighted sum of the squared residuals left. False when
+// the fit cannot be made.
 bool
-fit_linear(Linear_wcs &wcs, const std::vector<Source> &sources,
+fit_plate(Sky_wcs &sky, int order, const std::vector<Source> &sources,
     const std::vector<Reference_star> &stars,
     const std::vector<Pair> &fit_set, double scale_arcsec,
-    double unexplained)
+    double unexplained, double unit, std::vector<double> &covariance,
+    double &chi2)
 {
-    // Pixel offsets in thousands, to keep the sums of like size.
-    constexpr double k_unit = 1000.0;
+    const int n = poly_terms(order);
+    Linear_wcs &wcs = sky.linear;
+    std::vector<double> normal;
+    std::vector<double> rhs_xi;
+    std::vector<double> rhs_eta;
     for (int pass = 0; pass < 8; ++pass) {
-        std::vector<double> normal(9, 0.0);
-        std::vector<double> rhs_xi(3, 0.0);
-        std::vector<double> rhs_eta(3, 0.0);
+        normal.assign(static_cast<std::size_t>(n * n), 0.0);
+        rhs_xi.assign(static_cast<std::size_t>(n), 0.0);
+        rhs_eta.assign(static_cast<std::size_t>(n), 0.0);
         for (const Pair &pair : fit_set) {
             const Source &s = sources[static_cast<std::size_t>(pair.source)];
             const Reference_star &star =
@@ -251,11 +264,12 @@ fit_linear(Linear_wcs &wcs, const std::vector<Source> &sources,
             const double sigma = pair_sigma(s, star, scale_arcsec);
             const double weight =
                 1.0 / (sigma * sigma + unexplained * unexplained);
-            const double basis[3] = {1.0, (s.x - wcs.crpix_x) / k_unit,
-                (s.y - wcs.crpix_y) / k_unit};
-            for (int a = 0; a < 3; ++a) {
-                for (int b = 0; b < 3; ++b) {
-                    normal[static_cast<std::size_t>(a * 3 + b)] +=
+            double basis[21];
+            poly_basis(order, (s.x - wcs.crpix_x) / unit,
+                (s.y - wcs.crpix_y) / unit, basis);
+            for (int a = 0; a < n; ++a) {
+                for (int b = 0; b <= a; ++b) {
+                    normal[static_cast<std::size_t>(a * n + b)] +=
                         weight * basis[a] * basis[b];
                 }
                 rhs_xi[static_cast<std::size_t>(a)] +=
@@ -264,15 +278,22 @@ fit_linear(Linear_wcs &wcs, const std::vector<Source> &sources,
                     weight * basis[a] * eta * 3600.0;
             }
         }
-        if (!cholesky_factor(normal, 3)) {
+        for (int a = 0; a < n; ++a) {
+            for (int b = a + 1; b < n; ++b) {
+                normal[static_cast<std::size_t>(a * n + b)] =
+                    normal[static_cast<std::size_t>(b * n + a)];
+            }
+        }
+        std::vector<double> factor = normal;
+        if (!cholesky_factor(factor, n)) {
             return false;
         }
-        cholesky_solve(normal, 3, rhs_xi);
-        cholesky_solve(normal, 3, rhs_eta);
-        wcs.cd11 = rhs_xi[1] / k_unit / 3600.0;
-        wcs.cd12 = rhs_xi[2] / k_unit / 3600.0;
-        wcs.cd21 = rhs_eta[1] / k_unit / 3600.0;
-        wcs.cd22 = rhs_eta[2] / k_unit / 3600.0;
+        cholesky_solve(factor, n, rhs_xi);
+        cholesky_solve(factor, n, rhs_eta);
+        wcs.cd11 = rhs_xi[1] / unit / 3600.0;
+        wcs.cd12 = rhs_xi[2] / unit / 3600.0;
+        wcs.cd21 = rhs_eta[1] / unit / 3600.0;
+        wcs.cd22 = rhs_eta[2] / unit / 3600.0;
         double ra = 0.0;
         double dec = 0.0;
         tan_deproject(wcs.crval_ra, wcs.crval_dec, rhs_xi[0] / 3600.0,
@@ -283,13 +304,131 @@ fit_linear(Linear_wcs &wcs, const std::vector<Source> &sources,
             break;
         }
     }
-    return std::isfinite(wcs.cd11) && std::isfinite(wcs.cd12) &&
-        std::isfinite(wcs.cd21) && std::isfinite(wcs.cd22) &&
-        wcs.cd11 * wcs.cd22 - wcs.cd12 * wcs.cd21 != 0.0;
+    const double det = wcs.cd11 * wcs.cd22 - wcs.cd12 * wcs.cd21;
+    if (!std::isfinite(det) || det == 0.0) {
+        return false;
+    }
+    chi2 = 0.0;
+    for (const Pair &pair : fit_set) {
+        const Source &s = sources[static_cast<std::size_t>(pair.source)];
+        const Reference_star &star =
+            stars[static_cast<std::size_t>(pair.star)];
+        double xi = 0.0;
+        double eta = 0.0;
+        if (!tan_project(wcs.crval_ra, wcs.crval_dec, star.ra_deg,
+                star.dec_deg, xi, eta)) {
+            continue;
+        }
+        const double sigma = pair_sigma(s, star, scale_arcsec);
+        double basis[21];
+        poly_basis(order, (s.x - wcs.crpix_x) / unit,
+            (s.y - wcs.crpix_y) / unit, basis);
+        // The constant term went into the tangent point.
+        double left_xi = xi * 3600.0;
+        double left_eta = eta * 3600.0;
+        for (int k = 1; k < n; ++k) {
+            left_xi -= rhs_xi[static_cast<std::size_t>(k)] * basis[k];
+            left_eta -= rhs_eta[static_cast<std::size_t>(k)] * basis[k];
+        }
+        chi2 += (left_xi * left_xi + left_eta * left_eta) /
+            (sigma * sigma + unexplained * unexplained);
+    }
+    // The terms past the linear ones, taken back through the matrix, are
+    // the distortion in pixels.
+    sky.order = order < 2 ? 0 : order;
+    sky.a.fill(0.0);
+    sky.b.fill(0.0);
+    for (int d = 2; d <= order; ++d) {
+        for (int q = 0; q <= d; ++q) {
+            const std::size_t k =
+                static_cast<std::size_t>(poly_index(d - q, q));
+            const double per = std::pow(unit, d) * 3600.0;
+            const double xi = rhs_xi[k] / per;
+            const double eta = rhs_eta[k] / per;
+            sky.a[k] = (wcs.cd22 * xi - wcs.cd12 * eta) / det;
+            sky.b[k] = (wcs.cd11 * eta - wcs.cd21 * xi) / det;
+        }
+    }
+    for (int k = 0; k < 21; ++k) {
+        if (!std::isfinite(sky.a[static_cast<std::size_t>(k)]) ||
+            !std::isfinite(sky.b[static_cast<std::size_t>(k)])) {
+            return false;
+        }
+    }
+    return invert_spd(normal, n, covariance);
+}
+
+// How many of the frame's 9 parts, 3 by 3, hold a star of the fit.
+int
+cells_covered(const std::vector<Source> &sources,
+    const std::vector<Pair> &fit_set, int width, int height)
+{
+    bool seen[9] = {false, false, false, false, false, false, false, false,
+        false};
+    for (const Pair &pair : fit_set) {
+        const Source &s = sources[static_cast<std::size_t>(pair.source)];
+        const int cx = std::min(2, std::max(0,
+            static_cast<int>(3.0 * s.x / width)));
+        const int cy = std::min(2, std::max(0,
+            static_cast<int>(3.0 * s.y / height)));
+        seen[cy * 3 + cx] = true;
+    }
+    int count = 0;
+    for (bool cell : seen) {
+        count += cell ? 1 : 0;
+    }
+    return count;
+}
+
+// The lowest order from `lowest` to `highest` that fits these stars as
+// well as every higher one, within what chance makes of the difference.
+// Fitting more terms always leaves less: with nothing real for them to
+// follow, the weighted squares left fall by about 1 for each term added
+// in each coordinate, give or take the square root of twice that count.
+// A fall past 5 of those is taken as real.
+int
+evident_order(int lowest, int highest, const Sky_wcs &from,
+    const std::vector<Source> &sources,
+    const std::vector<Reference_star> &stars,
+    const std::vector<Pair> &fit_set, double scale_arcsec,
+    double unexplained, double unit)
+{
+    lowest = std::max(lowest, 1);
+    if (highest <= lowest) {
+        return std::max(highest, 1);
+    }
+    std::vector<double> left(static_cast<std::size_t>(highest + 1), 0.0);
+    std::vector<double> unused;
+    for (int order = lowest; order <= highest; ++order) {
+        Sky_wcs trial = from;
+        if (!fit_plate(trial, order, sources, stars, fit_set, scale_arcsec,
+                unexplained, unit, unused,
+                left[static_cast<std::size_t>(order)])) {
+            highest = order - 1;
+            break;
+        }
+    }
+    for (int order = lowest; order < highest; ++order) {
+        bool enough = true;
+        for (int higher = order + 1; higher <= highest; ++higher) {
+            const double added =
+                2.0 * (poly_terms(higher) - poly_terms(order));
+            if (left[static_cast<std::size_t>(order)] -
+                left[static_cast<std::size_t>(higher)] >
+                added + 5.0 * std::sqrt(2.0 * added)) {
+                enough = false;
+                break;
+            }
+        }
+        if (enough) {
+            return order;
+        }
+    }
+    return std::max(highest, 1);
 }
 
 Star_residual
-residual_of(const Linear_wcs &wcs, const Source &s,
+residual_of(const Sky_wcs &wcs, const Source &s,
     const Reference_star &star, const Pair &pair)
 {
     double ra = 0.0;
@@ -305,11 +444,37 @@ residual_of(const Linear_wcs &wcs, const Source &s,
 }
 
 std::string
-text(const char *format, double a, double b = 0.0)
+text(const char *format, double a, double b = 0.0, double c = 0.0,
+    double d = 0.0)
 {
-    char buffer[200];
-    std::snprintf(buffer, sizeof buffer, format, a, b);
+    char buffer[300];
+    std::snprintf(buffer, sizeof buffer, format, a, b, c, d);
     return buffer;
+}
+
+// The highest order, up to the one asked for, that the stars of the fit
+// support, and in `why` the reason when that is lower.
+int
+supported_order(int asked, int count, int cells,
+    const Solve_options &options, std::string &why)
+{
+    int order = asked;
+    while (order > 1 &&
+        count < options.stars_per_term * poly_terms(order)) {
+        --order;
+    }
+    if (order < asked) {
+        why = text("%.0f clean stars are too few for order %.0f, which "
+            "has %.0f terms and needs %.0f stars for each", count, asked,
+            poly_terms(asked), options.stars_per_term);
+    }
+    if (order > 1 && cells < options.min_cells) {
+        order = 1;
+        why = text("the clean stars lie in only %.0f of the frame's 9 "
+            "parts, and a polynomial cannot be trusted where no star "
+            "holds it", cells);
+    }
+    return order;
 }
 
 }  // namespace
@@ -391,12 +556,14 @@ solve_plate(const std::vector<Source> &sources,
         return static_cast<int>(std::min(wanted, limit));
     };
 
-    Linear_wcs start;
+    Sky_wcs start_sky;
+    Linear_wcs &start = start_sky.linear;
     start.crval_ra = hint.ra_deg;
     start.crval_dec = hint.dec_deg;
     start.crpix_x = 0.5 * (width - 1);
     start.crpix_y = 0.5 * (height - 1);
-    const std::vector<Match_point> hint_plane = project_stars(start, stars);
+    const std::vector<Match_point> hint_plane =
+        project_stars(start_sky, stars);
 
     // Triangles.
     const int n_tri = std::min<int>(options.bright_sources,
@@ -462,6 +629,9 @@ solve_plate(const std::vector<Source> &sources,
     }
 
     const double half_diagonal = 0.5 * std::hypot(width, height);
+    const int order_asked = std::min(k_sip_max_order,
+        std::max(1, options.distortion_order));
+    out.order_asked = order_asked;
     const double first_radius = 2.0 * options.ratio_tolerance *
         half_diagonal * hint.scale_arcsec;
     const int n_verify = std::min<int>(options.verify_sources,
@@ -474,11 +644,13 @@ solve_plate(const std::vector<Source> &sources,
         std::min<int>(n_verify, static_cast<int>(stars.size()))));
 
     std::string best_failure;
+    std::string refusal;
     for (std::size_t ci = 0; ci < candidates.size(); ++ci) {
         const Similarity &c = candidates[ci];
         out.candidates_tried = static_cast<int>(ci) + 1;
         // The transformation as a starting solution.
-        Linear_wcs wcs = start;
+        Sky_wcs sky = start_sky;
+        Linear_wcs &wcs = sky.linear;
         const double sign = c.flipped ? -1.0 : 1.0;
         const double turn = c.rotation_deg * k_pi / 180.0;
         wcs.cd11 = c.scale * std::cos(turn) / 3600.0;
@@ -495,12 +667,17 @@ solve_plate(const std::vector<Source> &sources,
         std::vector<Pair> pairs;
         std::vector<Pair> fit_set;
         std::vector<Pair> last_fit_set;
+        std::vector<double> covariance;
         std::string failure;
+        std::string count_reason;
         bool settled = false;
         int rounds = 0;
+        int order_fitted = 0;
+        int ceiling = order_asked;
+        double chi2 = 0.0;
         for (int round = 0; round < options.max_rounds; ++round) {
-            const std::vector<Match_point> plane = project_stars(wcs, stars);
-            pairs = match_pairs(wcs, sources,
+            const std::vector<Match_point> plane = project_stars(sky, stars);
+            pairs = match_pairs(sky, sources,
                 round == 0 ? verify_sources : positioned, radii, plane,
                 round == 0 ? verify_stars : all_stars);
             fit_set.clear();
@@ -521,19 +698,44 @@ solve_plate(const std::vector<Source> &sources,
                     static_cast<double>(fit_set.size()));
                 break;
             }
+            // The first 2 fits are linear: the distortion is fitted once
+            // every source has been matched under a linear solution. The
+            // highest order the stars can hold never rises again after it
+            // fell.
+            int order = 1;
+            if (round >= 2) {
+                std::string why;
+                const int supported = supported_order(order_asked,
+                    static_cast<int>(fit_set.size()),
+                    cells_covered(sources, fit_set, width, height), options,
+                    why);
+                if (supported < ceiling) {
+                    ceiling = supported;
+                    count_reason = why;
+                }
+                order = ceiling;
+                if (options.order_by_evidence) {
+                    order = evident_order(std::min(order_fitted, ceiling),
+                        ceiling, sky, sources, stars, fit_set,
+                        hint.scale_arcsec, unexplained, half_diagonal);
+                }
+            }
+            const bool order_reached = order == order_fitted &&
+                (round >= 2 || order_asked == 1);
             const bool same = round > 0 &&
                 fit_set.size() == last_fit_set.size() &&
                 std::equal(fit_set.begin(), fit_set.end(),
                 last_fit_set.begin(), [](const Pair &a, const Pair &b) {
                     return a.source == b.source && a.star == b.star;
                 });
-            if (same || settled) {
+            if ((same || settled) && order_reached) {
                 break;
             }
-            const Linear_wcs before = wcs;
-            if (!fit_linear(wcs, sources, stars, fit_set,
-                    hint.scale_arcsec, unexplained)) {
-                failure = "the linear fit could not be made";
+            const Sky_wcs before = sky;
+            if (!fit_plate(sky, order, sources, stars, fit_set,
+                    hint.scale_arcsec, unexplained, half_diagonal,
+                    covariance, chi2)) {
+                failure = "the fit could not be made";
                 break;
             }
             last_fit_set = fit_set;
@@ -550,11 +752,12 @@ solve_plate(const std::vector<Source> &sources,
                 double ra_after = 0.0;
                 double dec_after = 0.0;
                 pixel_to_sky(before, x, y, ra_before, dec_before);
-                pixel_to_sky(wcs, x, y, ra_after, dec_after);
+                pixel_to_sky(sky, x, y, ra_after, dec_after);
                 moved = std::max(moved, 3600.0 * angular_separation_deg(
                     ra_before, dec_before, ra_after, dec_after));
             }
-            settled = round > 0 && moved < 1.0e-3;
+            settled = round > 0 && order == order_fitted && moved < 1.0e-3;
+            order_fitted = order;
             // What the stars just fitted leave unexplained sets the
             // weights and the radii of the next round.
             std::vector<double> distance;
@@ -566,7 +769,7 @@ solve_plate(const std::vector<Source> &sources,
                     sources[static_cast<std::size_t>(pair.source)];
                 const Reference_star &star =
                     stars[static_cast<std::size_t>(pair.star)];
-                const Star_residual r = residual_of(wcs, s, star, pair);
+                const Star_residual r = residual_of(sky, s, star, pair);
                 distance.push_back(
                     std::hypot(r.d_ra_arcsec, r.d_dec_arcsec));
                 sigma.push_back(pair_sigma(s, star, hint.scale_arcsec));
@@ -597,18 +800,75 @@ solve_plate(const std::vector<Source> &sources,
                     static_cast<double>(pairs.size()), std::ceil(wanted));
             }
         }
+        // The refusals: a solution that is the frame's beyond doubt, but
+        // not one to measure with.
+        const double scale = wcs_scale_arcsec(wcs);
+        int bright_matched = 0;
+        const bool confirmed = failure.empty();
+        if (confirmed) {
+            std::vector<char> is_matched(sources.size(), 0);
+            for (const Pair &pair : pairs) {
+                is_matched[static_cast<std::size_t>(pair.source)] = 1;
+            }
+            for (int si : verify_sources) {
+                bright_matched += is_matched[static_cast<std::size_t>(si)];
+            }
+            const double off = scale / hint.scale_arcsec - 1.0;
+            if (std::fabs(off) > hint.scale_tolerance) {
+                failure = text("the fitted pixel scale, %.5f arcsec, is "
+                    "%+.2f%% from the guess, and %.2f%% is allowed", scale,
+                    100.0 * off, 100.0 * hint.scale_tolerance);
+            } else if (unexplained > options.max_unexplained_pixels * scale) {
+                failure = text("the stars scatter by %.3f arcsec (%.2f "
+                    "pixel) beyond their own uncertainties, and the limit "
+                    "is %.2f pixel", unexplained, unexplained / scale,
+                    options.max_unexplained_pixels);
+                failure += order_fitted < 2 ?
+                    "; no distortion was fitted" :
+                    text("; distortion was fitted to order %.0f",
+                    order_fitted);
+            } else if (bright_matched <
+                options.min_bright_share * n_verify) {
+                failure = text("only %.0f of the %.0f brightest sources "
+                    "are on a catalog star, and %.0f%% must be",
+                    bright_matched, n_verify,
+                    100.0 * options.min_bright_share);
+            }
+        }
         if (!failure.empty()) {
-            if (best_failure.empty()) {
+            if (confirmed && refusal.empty()) {
+                refusal = text("%.0f sources fell on a catalog star, and "
+                    "the solution is refused: ",
+                    static_cast<double>(pairs.size())) + failure;
+            } else if (best_failure.empty()) {
                 best_failure = failure;
             }
             continue;
         }
 
         out.solved = true;
-        out.wcs = wcs;
-        out.scale_arcsec = wcs_scale_arcsec(wcs);
+        out.reverse_error_pixels = fit_sip_reverse(sky, width, height);
+        out.distortion_pixels = sip_largest_shift(sky, width, height);
+        out.wcs = sky;
+        out.scale_arcsec = scale;
         out.rotation_deg = wcs_rotation_deg(wcs);
         out.mirrored = wcs_mirrored(wcs);
+        out.order_used = order_fitted;
+        if (order_fitted < order_asked) {
+            if (order_fitted < ceiling) {
+                out.order_reason = order_fitted < 2 ?
+                    "the stars show no distortion that a linear fit does "
+                    "not follow" :
+                    text("the stars show no distortion beyond order %.0f",
+                    order_fitted);
+            } else {
+                out.order_reason = count_reason;
+            }
+        }
+        out.covariance = covariance;
+        out.fit_unit = half_diagonal;
+        out.bright_tried = n_verify;
+        out.bright_matched = bright_matched;
         out.unexplained_arcsec = unexplained;
         out.match_radius_arcsec = std::min(first_radius,
             std::max(options.min_radius_arcsec, options.clip * unexplained));
@@ -629,7 +889,7 @@ solve_plate(const std::vector<Source> &sources,
             const Source &s = sources[static_cast<std::size_t>(pair.source)];
             const Reference_star &star =
                 stars[static_cast<std::size_t>(pair.star)];
-            Star_residual r = residual_of(wcs, s, star, pair);
+            Star_residual r = residual_of(sky, s, star, pair);
             r.used = fit_worthy(s, star);
             if (r.used) {
                 sum_ra += r.d_ra_arcsec * r.d_ra_arcsec;
@@ -643,9 +903,35 @@ solve_plate(const std::vector<Source> &sources,
         out.rms_dec = std::sqrt(sum_dec / out.stars_used);
         return out;
     }
-    out.reason = "no transformation was confirmed; the best: " +
-        best_failure;
+    out.reason = !refusal.empty() ? refusal :
+        "no transformation was confirmed; the best: " + best_failure;
     return out;
+}
+
+double
+solution_sigma_arcsec(const Plate_solution &solution, double x, double y)
+{
+    int order = 0;
+    while (order <= k_sip_max_order && static_cast<std::size_t>(
+        poly_terms(order) * poly_terms(order)) !=
+        solution.covariance.size()) {
+        ++order;
+    }
+    if (!solution.solved || order < 1 || order > k_sip_max_order) {
+        return std::nan("");
+    }
+    const int n = poly_terms(order);
+    double basis[21];
+    poly_basis(order, (x - solution.wcs.linear.crpix_x) / solution.fit_unit,
+        (y - solution.wcs.linear.crpix_y) / solution.fit_unit, basis);
+    double variance = 0.0;
+    for (int a = 0; a < n; ++a) {
+        for (int b = 0; b < n; ++b) {
+            variance += basis[a] * basis[b] *
+                solution.covariance[static_cast<std::size_t>(a * n + b)];
+        }
+    }
+    return std::sqrt(std::max(0.0, variance));
 }
 
 }  // namespace objectica

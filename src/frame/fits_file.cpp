@@ -4,8 +4,8 @@
 // Purpose:       Implementation of Header, read_fits and write_fits_float
 //                over CFITSIO, and the reader dispatch by file name.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
-// Version:       0.1.0
+// Last Modified: 2026-12-11
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include "fits_file.hpp"
@@ -349,7 +349,16 @@ write_card(fitsfile *f, const Card &card, int *status)
     } else {
         char *end = nullptr;
         double v = std::strtod(card.value.c_str(), &end);
-        if (!card.value.empty() &&
+        const bool whole = !card.value.empty() &&
+            card.value.find_first_not_of("+-0123456789") ==
+            std::string::npos && card.value.size() < 16;
+        if (whole && end == card.value.c_str() + card.value.size()) {
+            // A count stays a count: other software reads the order of a
+            // polynomial or a number of axes as an integer.
+            LONGLONG n = std::strtoll(card.value.c_str(), nullptr, 10);
+            fits_update_key(f, TLONGLONG, card.key.c_str(), &n, comment,
+                status);
+        } else if (!card.value.empty() &&
             end == card.value.c_str() + card.value.size()) {
             fits_update_key(f, TDOUBLE, card.key.c_str(), &v, comment,
                 status);
@@ -572,6 +581,47 @@ read_fits_table(const std::string &path, const std::string &name,
         table.columns.push_back(std::move(column));
     }
     return table;
+}
+
+void
+update_fits_header(const std::string &path,
+    const std::function<bool(const std::string &)> &remove,
+    const std::vector<Card> &cards, const std::vector<std::string> &history)
+{
+    int status = 0;
+    File_guard guard;
+    if (fits_open_diskfile(&guard.file, path.c_str(), READWRITE, &status)) {
+        fail(path, status);
+    }
+    fitsfile *f = guard.file;
+    fits_movabs_hdu(f, 1, nullptr, &status);
+    // From the last card back, so a deletion does not renumber the cards
+    // still to be looked at.
+    int count = 0;
+    fits_get_hdrspace(f, &count, nullptr, &status);
+    for (int n = count; n >= 1 && status == 0; --n) {
+        char name[FLEN_KEYWORD] = "";
+        char value[FLEN_VALUE] = "";
+        fits_read_keyn(f, n, name, value, nullptr, &status);
+        if (status == 0 && remove && !is_structural(name) && remove(name)) {
+            fits_delete_record(f, n, &status);
+        }
+    }
+    for (Card card : cards) {
+        card.raw.clear();
+        write_card(f, card, &status);
+    }
+    for (const std::string &line : history) {
+        fits_write_history(f, line.c_str(), &status);
+    }
+    if (status != 0) {
+        fail(path, status);
+    }
+    fitsfile *closing = guard.file;
+    guard.file = nullptr;
+    if (fits_close_file(closing, &status)) {
+        fail(path, status);
+    }
 }
 
 }  // namespace objectica

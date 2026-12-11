@@ -2,16 +2,21 @@
 // Author:        David Gilinsky
 // File:          projection.cpp
 // Purpose:       The tangent-plane projection between the sky and a flat
-//                frame, and the linear plate solution built on it.
+//                frame, the linear plate solution built on it, and the
+//                polynomial distortion (SIP convention) on top of that.
 // Created:       2026-12-11
 // Last Modified: 2026-12-11
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
 #include "projection.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
+
+#include "small_solve.hpp"
 
 namespace objectica {
 
@@ -102,6 +107,194 @@ bool
 wcs_mirrored(const Linear_wcs &wcs)
 {
     return wcs.cd11 * wcs.cd22 - wcs.cd12 * wcs.cd21 > 0.0;
+}
+
+void
+poly_basis(int order, double u, double v, double *out)
+{
+    // Row d holds u^d, u^(d-1) v, ..., v^d: each from the row before.
+    out[0] = 1.0;
+    for (int d = 1; d <= order; ++d) {
+        const int row = d * (d + 1) / 2;
+        const int before = (d - 1) * d / 2;
+        for (int q = 0; q < d; ++q) {
+            out[row + q] = out[before + q] * u;
+        }
+        out[row + d] = out[before + d - 1] * v;
+    }
+}
+
+void
+sip_forward(const Sky_wcs &wcs, double u, double v, double &big_u,
+    double &big_v)
+{
+    big_u = u;
+    big_v = v;
+    if (wcs.order < 2) {
+        return;
+    }
+    double basis[21];
+    poly_basis(wcs.order, u, v, basis);
+    for (int k = 3; k < poly_terms(wcs.order); ++k) {
+        big_u += wcs.a[static_cast<std::size_t>(k)] * basis[k];
+        big_v += wcs.b[static_cast<std::size_t>(k)] * basis[k];
+    }
+}
+
+bool
+sip_reverse(const Sky_wcs &wcs, double big_u, double big_v, double &u,
+    double &v)
+{
+    u = big_u;
+    v = big_v;
+    if (wcs.order < 2) {
+        return true;
+    }
+    // The distortion is a small part of the offset, so putting the last
+    // answer back in closes on the true one quickly.
+    for (int i = 0; i < 50; ++i) {
+        double got_u = 0.0;
+        double got_v = 0.0;
+        sip_forward(wcs, u, v, got_u, got_v);
+        const double du = big_u - got_u;
+        const double dv = big_v - got_v;
+        u += du;
+        v += dv;
+        if (!std::isfinite(u) || !std::isfinite(v)) {
+            return false;
+        }
+        if (std::fabs(du) < 1.0e-7 && std::fabs(dv) < 1.0e-7) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void
+pixel_to_sky(const Sky_wcs &wcs, double x, double y, double &ra_deg,
+    double &dec_deg)
+{
+    double big_u = 0.0;
+    double big_v = 0.0;
+    sip_forward(wcs, x - wcs.linear.crpix_x, y - wcs.linear.crpix_y, big_u,
+        big_v);
+    pixel_to_sky(wcs.linear, wcs.linear.crpix_x + big_u,
+        wcs.linear.crpix_y + big_v, ra_deg, dec_deg);
+}
+
+bool
+sky_to_pixel(const Sky_wcs &wcs, double ra_deg, double dec_deg, double &x,
+    double &y)
+{
+    double flat_x = 0.0;
+    double flat_y = 0.0;
+    if (!sky_to_pixel(wcs.linear, ra_deg, dec_deg, flat_x, flat_y)) {
+        return false;
+    }
+    double u = 0.0;
+    double v = 0.0;
+    if (!sip_reverse(wcs, flat_x - wcs.linear.crpix_x,
+            flat_y - wcs.linear.crpix_y, u, v)) {
+        return false;
+    }
+    x = wcs.linear.crpix_x + u;
+    y = wcs.linear.crpix_y + v;
+    return true;
+}
+
+double
+fit_sip_reverse(Sky_wcs &wcs, int width, int height)
+{
+    wcs.inverse_order = 0;
+    wcs.ap.fill(0.0);
+    wcs.bp.fill(0.0);
+    if (wcs.order < 2 || width < 2 || height < 2) {
+        return 0.0;
+    }
+    const int order = std::min(wcs.order + 2, k_sip_max_inverse);
+    const int n = poly_terms(order);
+    // Offsets in units of the half diagonal, to keep the sums of like size.
+    const double unit = 0.5 * std::hypot(width, height);
+    std::vector<double> normal(static_cast<std::size_t>(n * n), 0.0);
+    std::vector<double> rhs_u(static_cast<std::size_t>(n), 0.0);
+    std::vector<double> rhs_v(static_cast<std::size_t>(n), 0.0);
+    double basis[28];
+    constexpr int k_grid = 40;
+    for (int j = 0; j <= k_grid; ++j) {
+        for (int i = 0; i <= k_grid; ++i) {
+            const double u = (width - 1.0) * i / k_grid - wcs.linear.crpix_x;
+            const double v =
+                (height - 1.0) * j / k_grid - wcs.linear.crpix_y;
+            double big_u = 0.0;
+            double big_v = 0.0;
+            sip_forward(wcs, u, v, big_u, big_v);
+            poly_basis(order, big_u / unit, big_v / unit, basis);
+            for (int a = 0; a < n; ++a) {
+                for (int b = 0; b < n; ++b) {
+                    normal[static_cast<std::size_t>(a * n + b)] +=
+                        basis[a] * basis[b];
+                }
+                rhs_u[static_cast<std::size_t>(a)] += basis[a] * (u - big_u);
+                rhs_v[static_cast<std::size_t>(a)] += basis[a] * (v - big_v);
+            }
+        }
+    }
+    if (!cholesky_factor(normal, n)) {
+        return std::nan("");
+    }
+    cholesky_solve(normal, n, rhs_u);
+    cholesky_solve(normal, n, rhs_v);
+    for (int d = 0; d <= order; ++d) {
+        for (int q = 0; q <= d; ++q) {
+            const std::size_t k =
+                static_cast<std::size_t>(poly_index(d - q, q));
+            wcs.ap[k] = rhs_u[k] / std::pow(unit, d);
+            wcs.bp[k] = rhs_v[k] / std::pow(unit, d);
+        }
+    }
+    wcs.inverse_order = order;
+
+    // How well they do between the points fitted.
+    double worst = 0.0;
+    constexpr int k_fine = 97;
+    for (int j = 0; j <= k_fine; ++j) {
+        for (int i = 0; i <= k_fine; ++i) {
+            const double u = (width - 1.0) * i / k_fine - wcs.linear.crpix_x;
+            const double v =
+                (height - 1.0) * j / k_fine - wcs.linear.crpix_y;
+            double big_u = 0.0;
+            double big_v = 0.0;
+            sip_forward(wcs, u, v, big_u, big_v);
+            poly_basis(order, big_u, big_v, basis);
+            double back_u = big_u;
+            double back_v = big_v;
+            for (int k = 0; k < n; ++k) {
+                back_u += wcs.ap[static_cast<std::size_t>(k)] * basis[k];
+                back_v += wcs.bp[static_cast<std::size_t>(k)] * basis[k];
+            }
+            worst = std::max(worst, std::hypot(back_u - u, back_v - v));
+        }
+    }
+    return worst;
+}
+
+double
+sip_largest_shift(const Sky_wcs &wcs, int width, int height)
+{
+    double worst = 0.0;
+    constexpr int k_grid = 40;
+    for (int j = 0; j <= k_grid; ++j) {
+        for (int i = 0; i <= k_grid; ++i) {
+            const double u = (width - 1.0) * i / k_grid - wcs.linear.crpix_x;
+            const double v =
+                (height - 1.0) * j / k_grid - wcs.linear.crpix_y;
+            double big_u = 0.0;
+            double big_v = 0.0;
+            sip_forward(wcs, u, v, big_u, big_v);
+            worst = std::max(worst, std::hypot(big_u - u, big_v - v));
+        }
+    }
+    return worst;
 }
 
 }  // namespace objectica

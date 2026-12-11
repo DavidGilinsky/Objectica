@@ -12,7 +12,7 @@ Milestones 0 (scaffold) and 1 (frames and calibration) are done. Milestone 2
 (source extraction, the Gaia reference catalog, plate solving, photometry) is
 under way. Its design, decisions and 9 build steps are in
 [docs/design-extraction-solving.md](docs/design-extraction-solving.md);
-follow that order. Steps 1 to 6 are done (5a, GRAPPA3E, is not). Step 1: `obj_extract` builds the detection image
+follow that order. Steps 1 to 7 are done (5a, GRAPPA3E, is not). Step 1: `obj_extract` builds the detection image
 (the 2 greens of each mosaic cell averaged; used for finding sources, never
 for measuring them) and estimates sky and noise on a mesh, and `objectica
 background <frame>` shows the result. `tests/synth_frame.hpp` draws frames
@@ -40,9 +40,16 @@ never the network. Step 6: `obj_solve` matches a source table to the
 reference stars by triangles (`match.cpp`), confirms the transformation by
 how many sources land on a star, and fits the linear solution
 (`solve.cpp`, with the tangent-plane projection in `projection.cpp`);
-`objectica solve <sources.fits>` shows it. Distortion is not fitted and
-nothing is written to the frame until step 7. `tests/synth_sky.hpp` makes
-invented star fields of known solution. The design document, sections 4.3 to 4.5, 5 and 6, holds
+`objectica solve <sources.fits>` shows it. `tests/synth_sky.hpp` makes
+invented star fields of known solution. Step 7: the fit is a polynomial
+on the tangent plane, kept as a linear matrix with SIP distortion
+(`Sky_wcs` in `projection.hpp`); the order asked for is a ceiling, lowered
+when the stars cannot hold it or do not show it. `solve.cpp` refuses a
+solution for scatter, scale or too few bright matches, and
+`wcs_cards.cpp` turns a solution into the standard keywords and back;
+`solve --write` and `--frame` record it through `update_fits_header` in
+`obj_frame`, which first removes every keyword of an older solution. The
+SIP specification is saved under `evidence/sip/`. The design document, sections 4.3 to 4.5, 5 and 6, holds
 the measured behavior; keep it current. Measurement outputs cited there are saved under
 `evidence/m2/` with a ledger. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
 the dialect table in `config/dialects.json`, parses times and angles, and
@@ -124,8 +131,8 @@ src/extract/  detection image, sky background and noise, source finding,
 src/catalog/  reference stars: the catalog interface, proper motion to a
               date, the cache of fetched fields, the Gaia query client and
               the libcurl doorway to the network
-src/solve/    the tangent-plane projection, triangle matching, and the
-              plate solution (linear so far)
+src/solve/    the tangent-plane projection with SIP distortion, triangle
+              matching, the plate solution, and its FITS keywords
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values

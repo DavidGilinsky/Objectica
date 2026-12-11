@@ -2,14 +2,17 @@
 // Author:        David Gilinsky
 // File:          projection.hpp
 // Purpose:       The tangent-plane projection between the sky and a flat
-//                frame, and the linear plate solution built on it.
+//                frame, the linear plate solution built on it, and the
+//                polynomial distortion (SIP convention) on top of that.
 // Created:       2026-12-11
 // Last Modified: 2026-12-11
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
 #pragma once
+
+#include <array>
 
 namespace objectica {
 
@@ -54,5 +57,70 @@ bool sky_to_pixel(const Linear_wcs &wcs, double ra_deg, double dec_deg,
 double wcs_scale_arcsec(const Linear_wcs &wcs);
 double wcs_rotation_deg(const Linear_wcs &wcs);
 bool wcs_mirrored(const Linear_wcs &wcs);
+
+// Polynomials in 2 variables, as the distortion and the fit use them. The
+// coefficient of u^p v^q sits at poly_index(p, q); terms are in order of
+// total degree, and within a degree by rising power of v.
+constexpr int k_sip_max_order = 5;
+constexpr int k_sip_max_inverse = 6;
+
+constexpr int
+poly_terms(int order)
+{
+    return (order + 1) * (order + 2) / 2;
+}
+
+constexpr int
+poly_index(int p, int q)
+{
+    return (p + q) * (p + q + 1) / 2 + q;
+}
+
+// Every monomial u^p v^q of total degree up to `order`, into `out`, which
+// must hold poly_terms(order) values.
+void poly_basis(int order, double u, double v, double *out);
+
+// A plate solution with distortion, in the SIP convention: with u and v a
+// pixel's offsets from the reference pixel,
+//     U = u + sum of a[p, q] u^p v^q    (2 <= p + q <= order)
+//     V = v + sum of b[p, q] u^p v^q
+// and the linear solution is applied to (U, V). `order` 0 means none.
+// The reverse polynomials give (u, v) from (U, V) nearly:
+//     u = U + sum of ap[p, q] U^p V^q   (p + q <= inverse_order)
+// They are written for other software; sky_to_pixel here does not stop at
+// them.
+struct Sky_wcs {
+    Linear_wcs linear;
+    int order = 0;
+    std::array<double, 21> a{};
+    std::array<double, 21> b{};
+    int inverse_order = 0;
+    std::array<double, 28> ap{};
+    std::array<double, 28> bp{};
+};
+
+// (u, v) to (U, V): the pixel offsets as the linear solution wants them.
+void sip_forward(const Sky_wcs &wcs, double u, double v, double &big_u,
+    double &big_v);
+
+// (U, V) back to (u, v), to a millionth of a pixel. False if the
+// distortion is too strong to invert there.
+bool sip_reverse(const Sky_wcs &wcs, double big_u, double big_v, double &u,
+    double &v);
+
+void pixel_to_sky(const Sky_wcs &wcs, double x, double y, double &ra_deg,
+    double &dec_deg);
+
+bool sky_to_pixel(const Sky_wcs &wcs, double ra_deg, double dec_deg,
+    double &x, double &y);
+
+// Fits the reverse polynomials over a frame of this size, at 2 orders more
+// than the distortion's (6 at most). Returns the largest error they leave
+// anywhere on a grid finer than the one fitted, in pixels; 0 with no
+// distortion.
+double fit_sip_reverse(Sky_wcs &wcs, int width, int height);
+
+// The farthest the distortion moves any pixel of the frame, in pixels.
+double sip_largest_shift(const Sky_wcs &wcs, int width, int height);
 
 }  // namespace objectica
