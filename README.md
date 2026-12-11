@@ -20,7 +20,7 @@ worldwide and computes orbits from them.
 ## Status
 
 **Milestone 1 of 10 is complete: frames and calibration.** Milestone 2
-(finding sources, plate solving, photometry) is designed and 6 of its 9
+(finding sources, plate solving, photometry) is designed and 7 of its 9
 build steps are done. Objectica now measures the position and brightness of
 every source in a frame, lists the Gaia reference stars of the same field,
 and matches the two to find where the frame is on the sky. That first plate
@@ -114,18 +114,29 @@ later one a quarter of a second from the cache. A local copy of the catalog,
 for working with no network at all, is still to come.
 
 The `objectica solve` command takes the source table `extract -o` wrote,
-matches its sources to the reference stars, and fits the linear plate
-solution: where the frame's middle is on the sky, its pixel scale, its
-rotation, and whether it is mirrored. The starting guess comes from the
-frame's header and may be minutes of arc off. On one real 61-megapixel
-frame it matched 7536 of 9159 measured sources to a catalog star in under
-a second, where chance alone would match about 16; an independent refit with
-astropy agrees to 0.005 arcsecond at the frame's middle. The stars scatter
-about the linear fit by 0.3 arcsecond and the frame's corners go unmatched,
-both because lens distortion is not fitted yet. A third-order polynomial
-takes that scatter to 0.03 arcsecond for bright stars (measured outside the
-program), and the next step builds it in. Until then the solution is not
-used for measurements and nothing is written to the frame.
+matches its sources to the reference stars, and fits the plate solution:
+where the frame's middle is on the sky, its pixel scale, its rotation,
+whether it is mirrored, and the lens distortion as a polynomial. The
+starting guess comes from the frame's header and may be minutes of arc off.
+`--write` records the solution in the source table and `--frame` in the
+frame itself, as the standard keywords (a tangent plane with SIP
+distortion) that other astronomy software reads.
+
+On one real 61-megapixel frame it matched 8248 of 9159 measured sources to
+a catalog star in 0.7 second, where chance alone would match about 8. The
+lens moves a star at the frame's corner by 7 pixels, and with that fitted
+the bright stars scatter about the solution by 0.03 arcsecond, a twentieth
+of a pixel (lower is better; a linear fit left 0.2 to 0.3). astropy, reading
+the keywords Objectica wrote, places every matched star within 0.0001
+arcsecond of where Objectica does.
+
+No more distortion is fitted than the stars show: a polynomial of higher
+order is less certain wherever stars are thin, so the order asked for (3
+unless stated) is a ceiling. A solution is refused, with the reason, when
+too few stars match, when they scatter by more than a quarter pixel beyond
+their own uncertainties, when the fitted pixel scale is outside the guess's
+tolerance, or when under half of the brightest sources are on a star. This
+has been tried on 1 field with 1 rig so far.
 
 The `objectica psf` command describes a frame's star profile: how wide and
 how round its stars are, and how that changes from the center to the

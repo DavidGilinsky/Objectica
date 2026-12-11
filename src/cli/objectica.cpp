@@ -5,7 +5,7 @@
 //                subcommand in the table below.
 // Created:       2026-12-10
 // Last Modified: 2026-12-11
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <algorithm>
@@ -38,6 +38,7 @@
 #include "fits_file.hpp"
 #include "gaia_catalog.hpp"
 #include "solve.hpp"
+#include "wcs_cards.hpp"
 #include "master.hpp"
 #include "measure.hpp"
 #include "objectica/version.hpp"
@@ -273,6 +274,30 @@ cmd_frame(int argc, char **argv)
     }
     for (const std::string &w : meta.warnings) {
         std::printf("%-18s%s\n", "warning", w.c_str());
+    }
+
+    // A plate solution the header holds, whoever wrote it.
+    if (const auto held = wcs_from_header(frame.header)) {
+        double ra = 0.0;
+        double dec = 0.0;
+        pixel_to_sky(*held, 0.5 * (frame.image.width - 1),
+            0.5 * (frame.image.height - 1), ra, dec);
+        std::printf("%-18sra %.6f  dec %+.6f at the middle\n",
+            "plate solution", ra, dec);
+        std::printf("%-18s%.5f arcsec per pixel, turned %.3f deg, %s\n", "",
+            wcs_scale_arcsec(held->linear), wcs_rotation_deg(held->linear),
+            held->order >= 2 ?
+            ("distortion to order " + std::to_string(held->order)).c_str() :
+            "no distortion");
+        const auto fitted = frame.header.number("OBJNFIT");
+        const auto catalog = frame.header.text("OBJREFCA");
+        const auto rms_ra = frame.header.number("OBJRMSRA");
+        const auto rms_dec = frame.header.number("OBJRMSDE");
+        if (fitted && catalog && rms_ra && rms_dec) {
+            std::printf("%-18sby objectica: %.0f %s stars, scatter %.3f "
+                "arcsec in RA and %.3f in Dec\n", "", *fitted,
+                catalog->c_str(), *rms_ra, *rms_dec);
+        }
     }
 
     // What the observer's own file adds: which rig, which site, and the
@@ -2301,6 +2326,8 @@ cmd_solve(int argc, char **argv)
     std::optional<double> faintest_option;
     double search = 0.25;
     bool offline = false;
+    bool write_table = false;
+    std::string frame_path;
     Solve_hint hint;
     Solve_options options;
     for (int i = 0; i < argc; ++i) {
@@ -2328,6 +2355,16 @@ cmd_solve(int argc, char **argv)
             search = std::atof(argv[++i]);
         } else if (arg == "--faintest" && has_value) {
             faintest_option = std::atof(argv[++i]);
+        } else if (arg == "--order" && has_value) {
+            options.distortion_order = std::atoi(argv[++i]);
+        } else if (arg == "--max-scatter" && has_value) {
+            options.max_unexplained_pixels = std::atof(argv[++i]);
+        } else if (arg == "--frame" && has_value) {
+            frame_path = argv[++i];
+        } else if (arg == "--write") {
+            write_table = true;
+        } else if (arg == "--fixed-order") {
+            options.order_by_evidence = false;
         } else if (arg == "--offline") {
             offline = true;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -2343,13 +2380,17 @@ cmd_solve(int argc, char **argv)
     if (path.empty() || ra.has_value() != dec.has_value() ||
         (scale_option && !(*scale_option > 0.0)) ||
         !(hint.scale_tolerance > 0.0) || !(hint.scale_tolerance < 0.5) ||
-        !(search >= 0.0) || (faintest_option && !(*faintest_option > 0.0))) {
+        !(search >= 0.0) || (faintest_option && !(*faintest_option > 0.0)) ||
+        options.distortion_order < 1 ||
+        options.distortion_order > k_sip_max_order ||
+        !(options.max_unexplained_pixels > 0.0)) {
         std::cerr <<
             "Usage: objectica solve [options] <sources.fits>\n"
             "Matches the sources 'objectica extract -o' wrote to Gaia DR3 "
-            "reference stars\nand fits the linear plate solution. The "
-            "guess of where the frame points and\nits pixel scale come "
-            "from the frame's header, which the table carries.\n"
+            "reference stars\nand fits the plate solution: a tangent-plane "
+            "projection with polynomial\ndistortion. The guess of where "
+            "the frame points and its pixel scale come\nfrom the frame's "
+            "header, which the table carries.\n"
             "  --ra <deg> --dec <deg>   the field center, instead of the "
             "header's\n"
             "  --scale <arcsec>         the pixel scale, instead of the "
@@ -2362,12 +2403,29 @@ cmd_solve(int argc, char **argv)
             "                           fetches to, 19 unless configured)\n"
             "  --date <utc>             date for the star positions, "
             "instead of the frame's\n"
+            "  --order <n>              highest order of the distortion "
+            "polynomial, 2 to 5,\n"
+            "                           or 1 for none (3). No more is "
+            "fitted than the\n"
+            "                           stars show and can hold\n"
+            "  --fixed-order            fit that order whether the stars "
+            "show it or not,\n"
+            "                           so long as they can hold it\n"
+            "  --max-scatter <pixels>   refuse a solution whose stars "
+            "scatter by more\n"
+            "                           than this beyond their own "
+            "uncertainties (0.25)\n"
+            "  --write                  record the solution in the source "
+            "table's header\n"
+            "  --frame <frame.fits>     record it in that frame's header "
+            "too, as the\n"
+            "                           standard keywords other software "
+            "reads\n"
             "  --residuals <file>       write every matched star and its "
             "residual as text\n"
             "  --offline                use the catalog cache only\n"
             "  --cache <folder> --observatory <file> --dialects <table>\n"
-            "Distortion is not fitted yet and nothing is written to the "
-            "frame.\n";
+            "A solution that is refused is written nowhere.\n";
         return EXIT_FAILURE;
     }
 
@@ -2478,9 +2536,20 @@ cmd_solve(int argc, char **argv)
     }
     std::printf("%-22s%d pairs agree on the transformation taken, %d on "
         "the next best\n", "", solution.votes, solution.votes_next);
-    std::printf("%-22slinear fit; distortion is not fitted yet\n", "solved");
+    if (solution.order_used >= 2) {
+        std::printf("%-22swith distortion to order %d, which moves a pixel "
+            "by up to %.2f pixels\n", "solved", solution.order_used,
+            solution.distortion_pixels);
+    } else {
+        std::printf("%-22slinear fit, no distortion\n", "solved");
+    }
+    if (solution.order_used != solution.order_asked) {
+        std::printf("%-22sorder %d was asked for: %s\n", "",
+            solution.order_asked, solution.order_reason.c_str());
+    }
     std::printf("%-22sra %.6f  dec %+.6f, %.1f arcsec from the guess\n",
-        "frame middle", solution.wcs.crval_ra, solution.wcs.crval_dec,
+        "frame middle", solution.wcs.linear.crval_ra,
+        solution.wcs.linear.crval_dec,
         solution.hint_offset_arcsec);
     std::printf("%-22s%.5f arcsec per pixel, %+.2f%% from the guess\n",
         "scale", solution.scale_arcsec,
@@ -2496,8 +2565,24 @@ cmd_solve(int argc, char **argv)
         solution.stars_used, solution.rounds);
     std::printf("%-22s%.3f arcsec in RA, %.3f in Dec (rms of the stars "
         "fitted)\n", "scatter", solution.rms_ra, solution.rms_dec);
-    std::printf("%-22s%.3f arcsec beyond the stars' own uncertainties\n",
-        "unexplained", solution.unexplained_arcsec);
+    std::printf("%-22s%.3f arcsec (%.3f pixel) beyond the stars' own "
+        "uncertainties\n", "unexplained", solution.unexplained_arcsec,
+        solution.unexplained_arcsec / solution.scale_arcsec);
+    std::printf("%-22s%d of the %d brightest sources are on a catalog "
+        "star\n", "bright sources", solution.bright_matched,
+        solution.bright_tried);
+    {
+        double worst = 0.0;
+        for (int corner = 0; corner < 4; ++corner) {
+            worst = std::max(worst, solution_sigma_arcsec(solution,
+                (corner & 1) != 0 ? frame_width - 1.0 : 0.0,
+                (corner & 2) != 0 ? frame_height - 1.0 : 0.0));
+        }
+        std::printf("%-22s%.4f arcsec at the middle, %.4f at the worst "
+            "corner (1 sigma,\n%-22seach coordinate; the fit alone)\n",
+            "solution uncertain by", solution_sigma_arcsec(solution,
+            0.5 * (frame_width - 1), 0.5 * (frame_height - 1)), worst, "");
+    }
 
     if (!residuals_path.empty()) {
         std::FILE *out = std::fopen(residuals_path.c_str(), "w");
@@ -2522,6 +2607,47 @@ cmd_solve(int argc, char **argv)
         }
         std::fclose(out);
         std::printf("%-22s%s\n", "residuals", residuals_path.c_str());
+    }
+
+    if (write_table || !frame_path.empty()) {
+        if (!frame_path.empty()) {
+            // The frame named must be the one the sources came from.
+            const Fits_frame frame = read_frame(frame_path, false);
+            if (frame.image.width != frame_width ||
+                frame.image.height != frame_height) {
+                throw std::runtime_error(frame_path + ": is " +
+                    std::to_string(frame.image.width) + " by " +
+                    std::to_string(frame.image.height) + " pixels, and "
+                    "the sources are of a frame " +
+                    std::to_string(frame_width) + " by " +
+                    std::to_string(frame_height) + "; nothing written");
+            }
+            const auto taken = frame.header.text("DATE-OBS");
+            const auto source_taken = header.text("DATE-OBS");
+            if (source_taken && (!taken || *taken != *source_taken)) {
+                throw std::runtime_error(frame_path + ": " +
+                    (taken ? "was taken at " + *taken :
+                    std::string("does not say when it was taken")) +
+                    ", and the sources are of a frame taken at " +
+                    *source_taken + "; nothing written");
+            }
+        }
+        const std::vector<Card> cards = solution_cards(solution,
+            catalog.mpc_name(), request.epoch_year);
+        char line[160];
+        std::snprintf(line, sizeof line, "objectica solve "
+            OBJECTICA_VERSION ": plate solution from %d %s stars, "
+            "distortion order %d", solution.stars_used,
+            catalog.mpc_name().c_str(), solution.order_used);
+        const std::vector<std::string> history = {line};
+        if (write_table) {
+            update_fits_header(path, is_solution_key, cards, history);
+            std::printf("%-22s%s\n", "written to", path.c_str());
+        }
+        if (!frame_path.empty()) {
+            update_fits_header(frame_path, is_solution_key, cards, history);
+            std::printf("%-22s%s\n", "written to", frame_path.c_str());
+        }
     }
     return EXIT_SUCCESS;
 }

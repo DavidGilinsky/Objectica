@@ -141,7 +141,8 @@ target_link_libraries(obj_catalog PUBLIC obj_core obj_frame
 add_library(obj_solve STATIC
     src/solve/match.cpp
     src/solve/projection.cpp
-    src/solve/solve.cpp)
+    src/solve/solve.cpp
+    src/solve/wcs_cards.cpp)
 target_include_directories(obj_solve PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/solve)
 target_link_libraries(obj_solve PUBLIC obj_core obj_extract obj_catalog)
@@ -182,7 +183,7 @@ if(OBJ_BUILD_TESTS)
         xisf_file wbpp_log calibrate parallel sequence master selection
         bad_pixels detection background find small_solve profile fit
         psf_field measure reference_catalog catalog_rows catalog_cache
-        gaia_catalog projection match solve)
+        gaia_catalog projection match solve wcs_cards)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)

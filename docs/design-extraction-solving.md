@@ -7,7 +7,7 @@
                  those steps and the decisions made.
   Created:       2026-12-10
   Last Modified: 2026-12-11
-  Version:       0.7 (steps 1 to 6 built)
+  Version:       0.8 (steps 1 to 7 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -652,7 +652,9 @@ installed or also fails, the frame is reported unsolved. Nothing is assumed.
 4. Repeat 2 and 3 until the set of stars stops changing.
 
 The order used is lowered automatically when there are too few stars to
-support it, and the result says which order was used and why.
+support it, or when the stars show no distortion of that order ("As built
+(step 7)" below gives both rules), and the result says which order was
+used and why.
 
 Atmospheric refraction and the aberration of starlight shift all stars in a
 small field nearly alike, and the remainder varies smoothly, so the fitted
@@ -790,6 +792,157 @@ brings their scatter from 0.190 and 0.276 arcsecond down to 0.036 and 0.027
 - When the guess is far more uncertain than the frame is wide, the catalog
   list for the triangles is capped at 300 stars and holds a smaller share
   of the frame's stars. Not tried beyond 0.25 degree.
+
+### As built (step 7)
+
+Built on 2026-12-11: the distortion fit of section 6.3, the refusals of
+6.5, and the writing of the solution. It removes 2 of step 6's limits: the
+corners are matched, and the rounds no longer run to their cap on this
+frame. The astrometry.net fallback and the `hint` library are still not
+built, and a solved frame's solution is not yet the next frame's guess.
+
+**The fit.** Each coordinate on the tangent plane is fitted as a polynomial
+in the pixel offsets from the frame's middle, by the same weighted least
+squares as before. Its linear terms are the matrix and the rest, taken back
+through the matrix, are the distortion in pixels. The first 2 rounds are
+linear; from the third the polynomial is fitted and the matching repeated
+under it, so stars the linear solution left out at the corners come in.
+
+**The keywords** are the SIP convention's, checked against its
+specification (saved under `evidence/sip/`), which defines the distortion
+in these words: "We define u, v as relative pixel coordinates with origin
+at CRPIX1, CRPIX2." The quadratic and higher terms are added to u and v
+before the matrix is applied. The specification calls its reverse
+polynomials "only an approximation". Objectica writes them, 2 orders above
+the forward ones, for software that wants them, and does not stop at them
+itself: its own sky-to-pixel step repeats until it closes to a millionth of
+a pixel.
+
+**The order** asked for is 3 unless stated, and 2 rules can lower it.
+
+- *The stars must be able to hold it*: 5 clean stars for each term of the
+  polynomial (50 for order 3), in at least 7 of the frame's 9 parts, 3 by
+  3. Otherwise the order falls, to none if the stars are on one side.
+- *The stars must show it*: the order used is the lowest that fits them as
+  well as every order up to the one asked for. Adding terms always lowers
+  the weighted sum of squares, by about 1 for each term in each coordinate
+  when there is nothing real to follow; a fall beyond that by 5 standard
+  deviations is taken as real. This rule was added after the invented
+  frame of the workflow test, which has no distortion and 64 clean stars,
+  came back from an order 3 fit uncertain by 0.264 arcsecond at its worst
+  corner. Under the rule it gets a linear fit, uncertain by 0.041 there
+  (observed, `solve_distortion_invented_field_2026-12-11.txt`).
+  `--fixed-order` turns the rule off.
+
+The solution states the order used and, when it is not the one asked for,
+which rule lowered it.
+
+**The solution's own uncertainty** is kept as the covariance of the
+polynomial's coefficients, and `solve` prints what it comes to at the
+middle and at the worst corner. On 40 invented fields at each of 2 orders
+the real error was 0.81 to 0.92 of the stated one (derived by the saved
+program; under 1 means the statement errs on the safe side). The
+covariance lives in the solution in memory. It is not written to the
+header, where it would take 55 numbers at order 3; where it is kept is a
+question for step 9.
+
+**Refusals**, each with its reason in words. A refused solution is written
+nowhere.
+
+| Rule | Limit |
+|---|---|
+| Too few clean stars | 12, as before |
+| Too few matches to rule out chance | 10 times what chance gives, as before |
+| Scatter beyond the stars' own uncertainties | 0.25 pixel (`--max-scatter`) |
+| Fitted pixel scale against the guess | the guess's tolerance, 3% unless stated |
+| Bright sources on a star | half of the 300 brightest |
+
+The scatter limit is on the unexplained part and in pixels, so that a deep
+frame is not refused for its faint stars and the limit means the same on
+every rig. 0.25 pixel is a first value, not a measured one.
+
+**Writing.** `solve --write` records the solution in the source table's
+header and `--frame <file>` in a frame's, in place. Every keyword of any
+plate solution already there is removed first, the older CDELT and CROTA
+forms and another program's SIP terms included, so no part of an old
+solution contradicts the new. The frame must have the size the sources
+were measured on and the same `DATE-OBS`. Beside the standard keywords go
+Objectica's own: the catalog by its MPC name, the date the star positions
+were moved to, the star counts, the scatter, and the order. `objectica
+frame` shows a solution a header holds.
+
+**On the real frame** (the frame and catalog field of step 6; observed,
+saved in `evidence/m2/solve_distortion_runs_2026-12-11.txt`). Lower is
+better in every row but the counts.
+
+| | Linear (`--order 1`, let through) | Order 3 (the default) |
+|---|---|---|
+| Sources on a catalog star | 7536 | 8248 |
+| Clean stars fitted | 6367 | 6932 |
+| Rounds | 16 | 6 |
+| Scatter of the stars fitted, RA and Dec | 0.310 and 0.363 arcsecond | 0.226 and 0.217 |
+| Unexplained scatter | 0.258 arcsecond (0.43 pixel) | 0.050 (0.084 pixel), which is the floor it is never taken below |
+| Of the 300 brightest sources, on a star | 252 | 291 |
+| Solution's uncertainty, middle and worst corner | 0.0038 and 0.0109 arcsecond | 0.0021 and 0.0104 |
+| Time | 0.96 second | 0.71 second |
+
+The distortion moves a pixel by up to 7.28 pixels, at the corners. The
+linear solution is refused by default for its scatter, 0.43 pixel against
+the limit of 0.25. The scatter of the stars fitted at order 3 is mostly the
+faint stars' own: with the catalog cut at magnitude 15 it is 0.029 and
+0.022 arcsecond for 914 stars.
+
+Asked for order 2, the fit changes nothing (unexplained 0.260 arcsecond,
+27 rounds): this lens's distortion is of third order. Asked for order 5,
+order 4 is used, since the stars show a fourth-order term and nothing
+beyond; it moves the stated corner uncertainty from 0.0104 to 0.0162
+arcsecond and leaves the scatter where it was, so 3 stays the default.
+With the catalog cut at magnitude 13, 120 clean stars still carry order 3,
+and the frame's middle moves by 0.011 arcsecond (derived from the printed
+positions) with a stated corner uncertainty of 0.046. With the guess 383
+arcseconds off the solution is the same to every digit printed. The wrong
+scale and the 2 doubled frames are refused as in step 6. A frame taken 17
+minutes earlier (derived from the 2 times printed), and a bad pixel map
+that states no time, were both refused as places to write.
+
+**An independent reading** (`solve_distortion_check_2026-12-11.txt`).
+astropy, given the frame Objectica wrote, puts every one of the 8248
+matched sources within 0.0001 arcsecond of where Objectica put it. The
+polynomials evaluated from the keywords by the specification's formulas,
+with no library between, move a pixel by up to 7.28 pixels, and the
+reverse polynomials alone return a pixel to within 0.00001 of where it
+started. This checks that the keywords say what the fit found; it does not
+check the fit against anything but the catalog it was fitted to.
+
+**What is left** for the 1300 clean stars brighter than magnitude 15.5:
+0.034 arcsecond of scatter in RA and 0.026 in Dec, 0.05 pixel, against
+0.190 and 0.276 before. It is flat across the frame: the median residual
+is 0.026 to 0.030 arcsecond in every ring out to 5000 pixels and 0.036 in
+the corners (57 stars). A further polynomial of order 7 on those residuals
+takes off 0.002. Matching is now even as well: 90% of measured sources
+within 5000 pixels of the middle and 89% beyond (356 of 401), where the
+linear solution matched 7%.
+
+astropy's own unweighted fit of the same order to the same stars differs
+from Objectica's by 0.012 to 0.030 arcsecond at the corners and 0.009 at
+the middle. That is 1 to 3 times the corner uncertainty Objectica states.
+Its fit gives a faint star the weight of a bright one, which may account
+for it; I did not test that.
+
+**Limits.**
+
+- Still 1 field on 1 rig. The other rigs have no cached catalog field.
+- The unexplained scatter sits at its floor of 0.05 arcsecond, so this
+  frame does not say how far below that the truth is. The bright stars'
+  0.03 arcsecond suggests it is lower. The floor makes every stated
+  uncertainty a little large.
+- The refusal limits are first values. None has been tuned on frames that
+  ought to be refused, of which the 2 doubled ones are the only examples.
+- A linear or second-order fit of a frame with third-order distortion
+  takes 16 and 27 rounds. The default path does not go that way.
+- The header does not hold the covariance, so a solution read back from a
+  file cannot state its own uncertainty.
+- The guard on `--frame` compares size and `DATE-OBS` only.
 
 ## 7. Brightness scale
 

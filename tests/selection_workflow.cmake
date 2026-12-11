@@ -7,7 +7,7 @@
 #                defaults. Every step's result is checked.
 # Created:       2026-12-10
 # Last Modified: 2026-12-11
-# Version:       0.1.0
+# Version:       0.2.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
 file(REMOVE_RECURSE ${WORK})
@@ -191,12 +191,58 @@ run(fail "Usage" ${OBJECTICA} defaults unknown --dark sometimes)
 set(FIELD_CACHE ${WORK}/fieldcat)
 run(0 "written" ${OBJECTICA} extract --gain 0.25
     -o ${WORK}/field.sources.fits ${WORK}/field.fits)
-run(0 "solved                linear fit" ${OBJECTICA} solve
+run(0 "solved                linear fit, no distortion" ${OBJECTICA} solve
     --cache ${FIELD_CACHE} --search 0.1 --residuals ${WORK}/field.res.txt
     ${WORK}/field.sources.fits)
 if(NOT EXISTS ${WORK}/field.res.txt)
     message(FATAL_ERROR "solve did not write its residuals")
 endif()
+# Order 3 is asked for by default; the invented field has no distortion,
+# so none is fitted and the command says why. Asked for none, it says
+# nothing of the kind.
+run(0 "order 3 was asked for: the stars show no distortion" ${OBJECTICA}
+    solve --cache ${FIELD_CACHE} --search 0.1 ${WORK}/field.sources.fits)
+run(0 "solution uncertain by" ${OBJECTICA} solve --cache ${FIELD_CACHE}
+    --search 0.1 --order 1 ${WORK}/field.sources.fits)
+# Nothing has been written anywhere so far.
+run(0 "start" ${OBJECTICA} frame ${WORK}/field.fits)
+file(STRINGS ${WORK}/field.fits unsolved REGEX "RA---TAN")
+if(unsolved)
+    message(FATAL_ERROR "the frame holds a solution nobody wrote")
+endif()
+# The solution recorded in the table and in the frame, as the keywords
+# other software reads. 'frame' then shows it.
+run(0 "written to" ${OBJECTICA} solve --cache ${FIELD_CACHE} --search 0.1
+    --write --frame ${WORK}/field.fits ${WORK}/field.sources.fits)
+run(0 "plate solution    ra 80.0000" ${OBJECTICA} frame ${WORK}/field.fits)
+run(0 " arcsec per pixel, turned " ${OBJECTICA} frame ${WORK}/field.fits)
+run(0 " deg, no distortion" ${OBJECTICA} frame ${WORK}/field.fits)
+run(0 " Gaia3 stars, scatter " ${OBJECTICA} frame ${WORK}/field.fits)
+file(STRINGS ${WORK}/field.sources.fits in_table REGEX "RA---TAN")
+if(NOT in_table)
+    message(FATAL_ERROR "solve --write left no solution in the table")
+endif()
+# The table still reads as a table, and solving it again replaces the
+# solution it holds. With order 3 insisted on there are SIP keywords.
+run(0 "written to" ${OBJECTICA} solve --cache ${FIELD_CACHE} --search 0.1
+    --write --frame ${WORK}/field.fits --fixed-order
+    ${WORK}/field.sources.fits)
+run(0 "distortion to order 3" ${OBJECTICA} frame ${WORK}/field.fits)
+run(0 "written to" ${OBJECTICA} solve --cache ${FIELD_CACHE} --search 0.1
+    --frame ${WORK}/field.fits ${WORK}/field.sources.fits)
+run(0 "no distortion" ${OBJECTICA} frame ${WORK}/field.fits)
+file(STRINGS ${WORK}/field.fits leftover REGEX "A_ORDER")
+if(leftover)
+    message(FATAL_ERROR "a later solution left SIP keywords behind")
+endif()
+# A frame that is not the one the sources came from is not written to,
+# and a refused solution is written nowhere.
+run(fail "nothing written" ${OBJECTICA} solve --cache ${FIELD_CACHE}
+    --search 0.1 --frame ${WORK}/stars.fits ${WORK}/field.sources.fits)
+run(fail "not solved" ${OBJECTICA} solve --cache ${FIELD_CACHE}
+    --search 0.1 --max-scatter 0.001 --write ${WORK}/field.sources.fits)
+run(fail "Usage" ${OBJECTICA} solve --cache ${FIELD_CACHE} --order 6
+    ${WORK}/field.sources.fits)
 run(0 "scale                 1.5" ${OBJECTICA} solve
     --cache ${FIELD_CACHE} --search 0.1 ${WORK}/field.sources.fits)
 run(0 "mirrored              no" ${OBJECTICA} solve

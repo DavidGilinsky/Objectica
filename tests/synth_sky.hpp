@@ -5,7 +5,7 @@
 //                plate solution would show of it, for the solver's tests.
 // Created:       2026-12-11
 // Last Modified: 2026-12-11
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -91,7 +91,7 @@ struct Frame_options {
 inline std::vector<objectica::Source>
 make_sources(std::mt19937 &rng,
     const std::vector<objectica::Reference_star> &stars,
-    const objectica::Linear_wcs &wcs, int width, int height,
+    const objectica::Sky_wcs &wcs, int width, int height,
     const Frame_options &options, std::vector<int> *truth = nullptr)
 {
     std::uniform_real_distribution<double> unit(0.0, 1.0);
@@ -154,6 +154,40 @@ make_sources(std::mt19937 &rng,
         }
     }
     return sources;
+}
+
+inline std::vector<objectica::Source>
+make_sources(std::mt19937 &rng,
+    const std::vector<objectica::Reference_star> &stars,
+    const objectica::Linear_wcs &wcs, int width, int height,
+    const Frame_options &options, std::vector<int> *truth = nullptr)
+{
+    objectica::Sky_wcs sky;
+    sky.linear = wcs;
+    return make_sources(rng, stars, sky, width, height, options, truth);
+}
+
+// Distortion as a lens gives it, added to a solution: mostly a cubic
+// stretch outward that moves the frame's corner by `corner_pixels`, with a
+// little of second order as a tilted sensor adds.
+inline void
+add_distortion(objectica::Sky_wcs &wcs, int width, int height,
+    double corner_pixels)
+{
+    const double r = 0.5 * std::hypot(width, height);
+    const double cubic = corner_pixels / (r * r * r);
+    const double square = corner_pixels / (r * r);
+    wcs.order = 3;
+    wcs.a.fill(0.0);
+    wcs.b.fill(0.0);
+    wcs.a[static_cast<std::size_t>(objectica::poly_index(3, 0))] = cubic;
+    wcs.a[static_cast<std::size_t>(objectica::poly_index(1, 2))] = cubic;
+    wcs.b[static_cast<std::size_t>(objectica::poly_index(2, 1))] = cubic;
+    wcs.b[static_cast<std::size_t>(objectica::poly_index(0, 3))] = cubic;
+    wcs.a[static_cast<std::size_t>(objectica::poly_index(2, 0))] =
+        0.15 * square;
+    wcs.b[static_cast<std::size_t>(objectica::poly_index(1, 1))] =
+        -0.10 * square;
 }
 
 }  // namespace synth
