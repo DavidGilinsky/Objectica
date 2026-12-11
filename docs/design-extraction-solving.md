@@ -4,19 +4,19 @@
   Purpose:       Design for review: how milestone 2 finds and measures
                  sources, obtains reference stars, plate solves a frame and
                  sets its brightness scale, with the interfaces between
-                 those steps and the decisions still to be made.
+                 those steps and the decisions made.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.1 (draft for review)
+  Version:       0.2 (decisions recorded)
   License:       GPL-3.0-or-later
 -->
 
 # Design: source extraction and plate solving
 
-Draft for review, as of 2026-12-10. Nothing here is built. It covers milestone
-2 of the [architecture](architecture.md): the `extract`, `refcat`, `hint`,
-`solve` and `phot` libraries. Section 12 lists the decisions that need David's
-answer before code is written.
+As of 2026-12-10. It covers milestone 2 of the
+[architecture](architecture.md): the `extract`, `refcat`, `hint`, `solve`
+and `phot` libraries. Section 12 records the decisions David made on it, and
+section 13 the order in which it is built.
 
 Where a statement rests on general astrometric practice and not on a source
 saved for this project, it says so. Measurements of real frames were made on
@@ -447,12 +447,16 @@ memory budget in the architecture. Nothing in milestone 2 needs the GPU.
 - **Repeatability.** The same stars measured on consecutive frames of a
   sequence should scatter by no more than their claimed uncertainties.
 
-## 12. Decisions needed
+## 12. Decisions
 
-1. **Measure on the green pixels in place** (section 3). Recommended.
-2. **Star profile family.** Recommendation: Moffat, with Gaussian available.
-   Decide after both are tried on real frames in the first build step.
-3. **Reference catalog source.** Recommendation, in 2 steps:
+Decided by David on 2026-12-10, each as recommended in the draft:
+
+1. **The green pixels are measured in place** (section 3), with no
+   interpolation.
+2. **Star profile family.** Moffat, with Gaussian available. Both are tried
+   on real frames in build step 3, and the choice is revisited only if those
+   results argue against Moffat.
+3. **Reference catalog source**, in 2 steps:
    - First, ESA's archive queried online, with each field's stars cached on
      disk. It is the smallest thing to build, needs no download, and lets
      the solver be developed and tested at once.
@@ -460,21 +464,25 @@ memory budget in the architecture. Nothing in milestone 2 needs the GPU.
      no network needed at the telescope, fetched by declination band from
      the data page. Measurements made with it are reported to the MPC under
      the catalog name `Gaia3E`.
+   - The source and its location are settings, in the configuration file
+     and later on the data page.
    - The PixInsight files already on this machine are not used, for the
      license reasons in section 5, unless Pleiades Astrophoto gives written
      permission. Asking is David's call.
-4. **Projection code.** Recommendation: write the tangent-plane and SIP
-   arithmetic here, about 300 lines, and leave WCSLIB out of milestone 2. It
-   was listed in the architecture, but only these 2 conventions are needed
-   so far.
-5. **Source list file.** Recommendation: a FITS binary table, readable by
-   every astronomy tool.
-6. **Band reported to the MPC.** Still open in the requirements: Gaia G with
-   a color term, or a conversion to V. The design supports both; the choice
-   needs an answer from the MPC.
-7. **Read noise.** Not needed by the noise model above, which measures total
-   noise from the frame. No decision required unless a later stage wants it
-   separately.
+4. **Projection code.** The tangent-plane and SIP arithmetic is written
+   here, about 300 lines, and WCSLIB is left out of milestone 2. Only these
+   2 conventions are needed so far.
+5. **Source list file.** A FITS binary table, readable by every astronomy
+   tool.
+
+Still open:
+
+6. **Band reported to the MPC.** Gaia G with a color term, or a conversion
+   to V. The design supports both; the choice needs an answer from the MPC
+   and is not needed before milestone 4.
+
+Read noise needs no decision. The noise model measures total noise from the
+frame, so a separate figure matters only if a later stage wants one.
 
 ## 13. Build order within milestone 2
 

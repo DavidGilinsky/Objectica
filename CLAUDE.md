@@ -10,7 +10,13 @@ of David Gilinsky, GPL-3.0-or-later. Read [README.md](README.md) first, then
 
 Milestones 0 (scaffold) and 1 (frames and calibration) are done. Milestone 2
 (source extraction, the Gaia reference catalog, plate solving, photometry) is
-next and not started. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
+under way. Its design, decisions and 9 build steps are in
+[docs/design-extraction-solving.md](docs/design-extraction-solving.md);
+follow that order. Step 1 is done: `obj_extract` builds the detection image
+(the 2 greens of each mosaic cell averaged; used for finding sources, never
+for measuring them) and estimates sky and noise on a mesh, and `objectica
+background <frame>` shows the result. `tests/synth_frame.hpp` draws frames
+with known sky, noise and stars for the extraction tests. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
 the dialect table in `config/dialects.json`, parses times and angles, and
 extracts Bayer color planes. It also loads the observer's own observatory
 file (sites, rigs, each rig's time rule), matches a frame to its rig, applies
@@ -82,6 +88,7 @@ src/frame/    FITS and XISF input, FITS output, dialect table, observatory
 src/calib/    sequence grouping, master building, the calibration store
               (selections, rig defaults, suggestions), calibration
               arithmetic, bad pixel map and repair, WBPP log reader
+src/extract/  detection image, sky background and noise (milestone 2, growing)
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values

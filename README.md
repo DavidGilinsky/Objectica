@@ -20,8 +20,8 @@ worldwide and computes orbits from them.
 ## Status
 
 **Milestone 1 of 10 is complete: frames and calibration.** Milestone 2
-(finding sources, plate solving, photometry) has not started, so Objectica
-cannot yet measure anything. What exists:
+(finding sources, plate solving, photometry) is designed and its first of 9
+build steps is done, so Objectica cannot yet measure anything. What exists:
 
 The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
@@ -71,9 +71,17 @@ whose response in the master flat is far from their neighbors'. Each is
 replaced by the median of the nearest good pixels of its own color, and the
 map of repaired pixels can be written out, since a repaired pixel is an
 estimate. With its hot pixel limit set to match PixInsight's, the same test
-frame agreed within 0.5 camera units for 99.87% of pixels. Everything under "Planned features" describes what is planned, as
-of 2026-12-10. The two documents behind this page are drafts and have not had
-an independent review:
+frame agreed within 0.5 camera units for 99.87% of pixels.
+
+The `objectica background` command reports a frame's sky level and noise, the
+first step of source extraction. On a color camera it works from the green
+pixels alone. On one 61-megapixel test frame it took 0.6 seconds, and its sky
+agreed with an independent estimate (astropy's clipped median) to a median
+difference of 0.01 camera units over 400 mesh cells, against a noise of 87.
+
+Everything under "Planned features" describes what is planned, as of
+2026-12-10. The documents behind this page are drafts and have not had an
+independent review:
 
 - [docs/requirements.md](docs/requirements.md): what the MPC asks of a
   submission, the feature set of the Windows program Astrometrica, what the
@@ -81,6 +89,8 @@ an independent review:
 - [docs/architecture.md](docs/architecture.md): components, data flow,
   technology choices, the decisions made so far, and a build order of 10
   milestones.
+- [docs/design-extraction-solving.md](docs/design-extraction-solving.md):
+  the design of milestone 2, with its decisions and build steps.
 
 ## Goals
 
@@ -270,7 +280,8 @@ optional and read-only.
 ### Decisions made
 
 All as of 2026-12-10. The reasoning for each is in the architecture document,
-section 13.
+section 13, and for the 4 that concern milestone 2 in its design document,
+section 12.
 
 | Question | Decision |
 |---|---|
@@ -284,6 +295,10 @@ section 13.
 | Submission | Every report goes to the MPC's test endpoint; live submission is off until enabled, then needs approval per report |
 | Orbit fitting | Find_Orb, run as a separate program, enabled per installation after its terms are acknowledged |
 | External data files | Not shipped in the package; downloaded from the data page or the command line, with size shown first. A stage that lacks a file stops and names it |
+| Reference star catalog | ESA's Gaia archive online with a disk cache first, then GRAPPA3E as the local source; the source and its location are settings |
+| Star profile | Moffat (a core with wings), fitted to the green pixels where they sit, with no interpolation |
+| Sky projection code | Written here; WCSLIB is not linked in milestone 2 |
+| Source list files | FITS binary tables |
 | First goal | An MPC observatory code for the author's site, which shapes the build order |
 | Search-field scoring | Built last, because its value is the least certain |
 | Outside services | Each is a setting in the web interface, off by default; contact addresses are entered per installation and never hard-coded |
