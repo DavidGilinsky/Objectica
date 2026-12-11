@@ -7,7 +7,7 @@
 #                defaults. Every step's result is checked.
 # Created:       2026-12-10
 # Last Modified: 2026-12-11
-# Version:       0.3.0
+# Version:       0.4.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
 file(REMOVE_RECURSE ${WORK})
@@ -276,8 +276,44 @@ run(fail "turned off" ${OBJECTICA} solve --cache ${FIELD_CACHE}
     ${WORK}/field.sources.fits)
 run(fail "gives no pointing" ${OBJECTICA} solve --cache ${FIELD_CACHE}
     ${WORK}/stars.sources.fits)
-run(fail "SOURCES" ${OBJECTICA} solve --cache ${FIELD_CACHE}
+run(fail "" ${OBJECTICA} solve --cache ${FIELD_CACHE} --search 0.1
+    ${WORK}/observatory.json)
+# The uncertainties claimed are checked against the reference stars.
+run(0 "uncertainty check     positions: the stars are off by " ${OBJECTICA}
+    solve --cache ${FIELD_CACHE} --search 0.1 ${WORK}/field.sources.fits)
+run(0 "brightness: the stars are off by " ${OBJECTICA} solve
+    --cache ${FIELD_CACHE} --search 0.1 ${WORK}/field.sources.fits)
+# The table written by --write holds each source's place on the sky.
+file(STRINGS ${WORK}/field.sources.fits sky_columns REGEX "SIGMA_RA")
+if(NOT sky_columns)
+    message(FATAL_ERROR "solve --write left no sky columns in the table")
+endif()
+file(STRINGS ${WORK}/field.sources.fits check_cards REGEX "OBJPFLOR")
+if(NOT check_cards)
+    message(FATAL_ERROR "solve --write left no uncertainty check")
+endif()
+# Given the frame itself, solve finds and measures its sources first. -o
+# writes them with their sky positions, and --write records the solution
+# in the frame.
+run(0 "extracted" ${OBJECTICA} solve --cache ${FIELD_CACHE} --search 0.1
+    --gain 0.25 ${WORK}/field.fits)
+run(0 "zero point            Gaia G = 24.5" ${OBJECTICA} solve
+    --cache ${FIELD_CACHE} --search 0.1 --gain 0.25
+    -o ${WORK}/field.sky.fits --write ${WORK}/field.fits)
+file(STRINGS ${WORK}/field.sky.fits sky_table REGEX "STAR_DDEC")
+if(NOT sky_table)
+    message(FATAL_ERROR "solve -o wrote no sky columns")
+endif()
+run(0 "plate solution    ra 80.0000" ${OBJECTICA} frame ${WORK}/field.fits)
+# The table solve wrote is itself a source table.
+run(0 "solved" ${OBJECTICA} solve --cache ${FIELD_CACHE} --search 0.1
+    ${WORK}/field.sky.fits)
+# Options that belong to the other kind of file.
+run(fail "goes with a source table" ${OBJECTICA} solve
+    --cache ${FIELD_CACHE} --search 0.1 --frame ${WORK}/stars.fits
     ${WORK}/field.fits)
+run(fail "go with a frame" ${OBJECTICA} solve --cache ${FIELD_CACHE}
+    --search 0.1 -o ${WORK}/other.fits ${WORK}/field.sources.fits)
 run(fail "Usage" ${OBJECTICA} solve --cache ${FIELD_CACHE} --ra 80
     ${WORK}/field.sources.fits)
 run(fail "Usage" ${OBJECTICA} solve)

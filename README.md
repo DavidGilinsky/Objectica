@@ -20,8 +20,9 @@ worldwide and computes orbits from them.
 ## Status
 
 **Milestone 1 of 10 is complete: frames and calibration.** Milestone 2
-(finding sources, plate solving, photometry) is designed and 8 of its 9
-build steps are done. Objectica now measures the position and brightness of
+(finding sources, plate solving, photometry) has all 9 of its numbered
+build steps done; a local copy of the star catalog, for working with no
+network, is the one piece left. Objectica now measures the position and brightness of
 every source in a frame, lists the Gaia reference stars of the same field,
 and matches the two to find where the frame is on the sky. That first plate
 solution is linear; fitting the lens distortion, which positions good
@@ -149,6 +150,23 @@ assumption and is recorded with the result. On the same real frame, a
 scatter beyond their own noise, and the limiting magnitude came out at G
 18.24. An independent count agrees: the frame found half of the catalog's
 stars at about magnitude 18.2.
+
+`solve` then checks its own uncertainties against the reference stars. The
+MPC rejects measurements whose errors exceed what was claimed, so every
+uncertainty a frame produces is compared with how far its stars really
+fall from the catalog, and corrected: multiplied by a factor, with a floor
+added for the best measured stars. A claim is never made smaller. On the
+real frame the position uncertainties were 6% too small overall and needed
+a floor of 0.015 arcsecond; after it they match what the stars show. Each
+source is written with its place on the sky, its magnitude, and those
+corrected uncertainties.
+
+`solve` takes a calibrated frame directly (it finds and measures the
+sources first) or the table `extract -o` wrote; from pixels to a written
+solution took 7 seconds on the 61-megapixel frame. A frame in which the
+telescope moved during the exposure, so that every star appears twice, is
+recognized and refused. That test found 3 such frames among 6 of one real
+sequence.
 
 The `objectica psf` command describes a frame's star profile: how wide and
 how round its stars are, and how that changes from the center to the

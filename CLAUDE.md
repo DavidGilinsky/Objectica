@@ -12,7 +12,7 @@ Milestones 0 (scaffold) and 1 (frames and calibration) are done. Milestone 2
 (source extraction, the Gaia reference catalog, plate solving, photometry) is
 under way. Its design, decisions and 9 build steps are in
 [docs/design-extraction-solving.md](docs/design-extraction-solving.md);
-follow that order. Steps 1 to 8 are done (5a, GRAPPA3E, is not). Step 1: `obj_extract` builds the detection image
+follow that order. Steps 1 to 9 are done (5a, GRAPPA3E, is not). Step 1: `obj_extract` builds the detection image
 (the 2 greens of each mosaic cell averaged; used for finding sources, never
 for measuring them) and estimates sky and noise on a mesh, and `objectica
 background <frame>` shows the result. `tests/synth_frame.hpp` draws frames
@@ -54,7 +54,14 @@ SIP specification is saved under `evidence/sip/`. Step 8: `obj_phot`
 from the stars the solution matched, stated at a pivot color near the
 Sun's (an assumption, 0.82, `--color`), and the limiting magnitude;
 `solve` prints and writes them, and `magnitude_of` gives a source's
-magnitude on that scale. The design document, sections 4.3 to 4.5, 5, 6 and 7, holds
+magnitude on that scale. Step 9: `src/core/error_model.cpp` finds the
+factor and floor that make claimed uncertainties match residuals of known
+truth (the factor is never under 1); `src/phot/sky_sources.cpp` applies
+it per frame to positions and magnitudes and gives every source its place
+on the sky; `src/extract/frame_quality.cpp` recognizes a frame whose stars
+are doubled, which `solve` refuses unless `--any-quality`. `solve` takes
+a frame (extraction first, shared with `extract` through `run_extraction`
+in the CLI) or a source table, and writes the table with sky columns. The design document, sections 4.3 to 4.5 and 5 to 8, holds
 the measured behavior; keep it current. Measurement outputs cited there are saved under
 `evidence/m2/` with a ledger. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
 the dialect table in `config/dialects.json`, parses times and angles, and
@@ -123,7 +130,7 @@ CI adds `-DCMAKE_CXX_FLAGS=-Werror`. Keep the build free of warnings.
 
 ```
 src/core/     what every library needs: build information, parallel_ranges,
-              the small symmetric solver
+              the small symmetric solver, the error model
 src/frame/    FITS and XISF input, FITS output, dialect table, observatory
               file, time and angle parsing, Bayer planes
 src/calib/    sequence grouping, master building, the calibration store
@@ -138,8 +145,9 @@ src/catalog/  reference stars: the catalog interface, proper motion to a
               the libcurl doorway to the network
 src/solve/    the tangent-plane projection with SIP distortion, triangle
               matching, the plate solution, and its FITS keywords
-src/phot/     the brightness scale: zero point, color term, limiting
-              magnitude
+src/phot/     the brightness scale (zero point, color term, limiting
+              magnitude) and a solved frame's sources on the sky with
+              checked uncertainties
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values

@@ -62,7 +62,8 @@ target_include_directories(obj_json SYSTEM INTERFACE
 # What every other library needs: build information today; configuration and
 # logging arrive with the first library that uses them.
 add_library(obj_core STATIC
-    src/core/build_info.cpp)
+    src/core/build_info.cpp
+    src/core/error_model.cpp)
 target_include_directories(obj_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -116,6 +117,7 @@ add_library(obj_extract STATIC
     src/extract/detection.cpp
     src/extract/find.cpp
     src/extract/fit.cpp
+    src/extract/frame_quality.cpp
     src/extract/measure.cpp
     src/extract/profile.cpp
     src/extract/psf_field.cpp)
@@ -148,6 +150,7 @@ target_include_directories(obj_solve PUBLIC
 target_link_libraries(obj_solve PUBLIC obj_core obj_extract obj_catalog)
 
 add_library(obj_phot STATIC
+    src/phot/sky_sources.cpp
     src/phot/zero_point.cpp)
 target_include_directories(obj_phot PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/phot)
@@ -189,7 +192,8 @@ if(OBJ_BUILD_TESTS)
         xisf_file wbpp_log calibrate parallel sequence master selection
         bad_pixels detection background find small_solve profile fit
         psf_field measure reference_catalog catalog_rows catalog_cache
-        gaia_catalog projection match solve wcs_cards zero_point)
+        gaia_catalog projection match solve wcs_cards zero_point
+        error_model frame_quality sky_sources)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
