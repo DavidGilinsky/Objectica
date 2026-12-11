@@ -26,7 +26,12 @@ a brightness scale, and a position and magnitude for every source with
 uncertainties checked against the frame's own reference stars. It has done
 that on 18 real frames from 4 telescope and camera combinations, in 14
 fields. It does not yet find or report moving objects; that begins with
-milestone 3. What exists:
+milestone 3, whose first piece is built: where the telescope was in space
+at the moment of an exposure (time scales, the Earth's orientation and
+the site's position), written here from the IAU's published formulas and
+tested against ERFA, the IAU reference library's open copy. It places a
+site within 0.11 m of ERFA's answer over 1990 to 2060; 363 m would be
+needed to shift a very close asteroid by 0.01 arcsecond. What exists:
 
 The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
