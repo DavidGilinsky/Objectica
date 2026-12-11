@@ -74,7 +74,14 @@ by the leap second table, TT, TDB, UT1, as 2-part Julian dates),
 `earth_orientation.cpp` (frame bias, IAU 2006 precession, the 36 largest
 nutation terms, sidereal time, the Earth-fixed to celestial rotation) and
 `site_position.cpp` (a site's geocentric position in the star catalog's
-axes at a UTC instant). David chose to write these here instead of linking
+axes at a UTC instant), then `designation.cpp` (the MPC's packed
+designations and dates) and `orbit_file.cpp` (the MPC's orbit file, text
+or gzip through zlib, with a binary copy that loads in 0.15 s);
+`objectica orbits <file>` shows the file or one orbit. The milestone's
+design and build order are in
+[docs/design-known-objects.md](docs/design-known-objects.md); keep its
+"As built" records current. Orbit file tests use an invented file, and the
+real one only when `OBJ_TEST_MPCORB` names it. David chose to write these here instead of linking
 ERFA. Every formula cites USNO Circular 179 or the IERS Conventions
 tables, saved under `evidence/m3/earth/`, where `scripts/check_sources.py`
 checks each coefficient against the saved source; ERFA is the test
@@ -169,7 +176,8 @@ src/phot/     the brightness scale (zero point, color term, limiting
               magnitude) and a solved frame's sources on the sky with
               checked uncertainties
 src/orbit/    time scales, the Earth's orientation and a site's position
-              in space (milestone 3, growing)
+              in space; MPC designations and the orbit file reader
+              (milestone 3, growing)
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values

@@ -31,7 +31,9 @@ at the moment of an exposure (time scales, the Earth's orientation and
 the site's position), written here from the IAU's published formulas and
 tested against ERFA, the IAU reference library's open copy. It places a
 site within 0.11 m of ERFA's answer over 1990 to 2060; 363 m would be
-needed to shift a very close asteroid by 0.01 arcsecond. What exists:
+needed to shift a very close asteroid by 0.01 arcsecond. It also reads the
+Minor Planet Center's orbit file (1.6 million orbits in 2.7 seconds, or
+0.15 second from its own binary copy; `objectica orbits`). What exists:
 
 The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
@@ -207,6 +209,9 @@ independent review:
 - [docs/architecture.md](docs/architecture.md): components, data flow,
   technology choices, the decisions made so far, and a build order of 10
   milestones.
+- [docs/design-known-objects.md](docs/design-known-objects.md): the design
+  of milestone 3, from an orbit to a validated report, with what each built
+  step measured.
 - [docs/design-extraction-solving.md](docs/design-extraction-solving.md):
   the design of milestone 2, with its decisions and build steps.
 

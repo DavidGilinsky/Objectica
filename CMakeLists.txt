@@ -81,6 +81,8 @@ message(STATUS "CFITSIO: ${CFITSIO_VERSION}")
 # libxml2 reads the XML header of XISF files, and later validates ADES.
 pkg_check_modules(LIBXML2 REQUIRED IMPORTED_TARGET libxml-2.0)
 pkg_check_modules(LIBCURL REQUIRED IMPORTED_TARGET libcurl)
+# The MPC's orbit file is fetched and kept compressed.
+find_package(ZLIB REQUIRED)
 message(STATUS "libxml2: ${LIBXML2_VERSION}")
 
 add_library(obj_frame STATIC
@@ -158,17 +160,20 @@ target_include_directories(obj_phot PUBLIC
 target_link_libraries(obj_phot PUBLIC obj_core obj_solve)
 
 add_library(obj_orbit STATIC
+    src/orbit/designation.cpp
     src/orbit/earth_orientation.cpp
+    src/orbit/orbit_file.cpp
     src/orbit/site_position.cpp
     src/orbit/time_scales.cpp)
 target_include_directories(obj_orbit PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/orbit)
-target_link_libraries(obj_orbit PUBLIC obj_core obj_frame)
+target_link_libraries(obj_orbit PUBLIC obj_core obj_frame
+    PRIVATE ZLIB::ZLIB Threads::Threads)
 
 # ---- Command-line program ----
 add_executable(objectica src/cli/objectica.cpp)
 target_link_libraries(objectica PRIVATE obj_core obj_frame obj_calib
-    obj_extract obj_catalog obj_solve obj_phot)
+    obj_extract obj_catalog obj_solve obj_phot obj_orbit)
 # Where the program looks for its data files: the installed copy first, then
 # the source tree, so a build run in place works without installing.
 target_compile_definitions(objectica PRIVATE
@@ -211,11 +216,12 @@ if(OBJ_BUILD_TESTS)
             PkgConfig::CFITSIO)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()
-    foreach(name time_scales earth_orientation site_position)
+    foreach(name time_scales earth_orientation site_position designation
+        orbit_file)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-        target_link_libraries(${name}_test PRIVATE obj_orbit)
+        target_link_libraries(${name}_test PRIVATE obj_orbit ZLIB::ZLIB)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()
     # The shipped dialect table must load, and the frame command must work on
