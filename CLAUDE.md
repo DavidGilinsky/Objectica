@@ -12,7 +12,7 @@ Milestones 0 (scaffold) and 1 (frames and calibration) are done. Milestone 2
 (source extraction, the Gaia reference catalog, plate solving, photometry) is
 under way. Its design, decisions and 9 build steps are in
 [docs/design-extraction-solving.md](docs/design-extraction-solving.md);
-follow that order. Steps 1 to 5 are done (5a, GRAPPA3E, is not). Step 1: `obj_extract` builds the detection image
+follow that order. Steps 1 to 6 are done (5a, GRAPPA3E, is not). Step 1: `obj_extract` builds the detection image
 (the 2 greens of each mosaic cell averaged; used for finding sources, never
 for measuring them) and estimates sky and noise on a mesh, and `objectica
 background <frame>` shows the result. `tests/synth_frame.hpp` draws frames
@@ -36,7 +36,13 @@ reference star interface (`Reference_catalog::cone`), Gaia DR3 through a
 cache on disk and, only when the observatory file's `catalog.online` is
 true, a TAP query service through the `Http` interface (libcurl);
 `objectica catalog` lists a field's stars. Tests use a stand-in service and
-never the network. The design document, sections 4.3 to 4.5 and 5, holds
+never the network. Step 6: `obj_solve` matches a source table to the
+reference stars by triangles (`match.cpp`), confirms the transformation by
+how many sources land on a star, and fits the linear solution
+(`solve.cpp`, with the tangent-plane projection in `projection.cpp`);
+`objectica solve <sources.fits>` shows it. Distortion is not fitted and
+nothing is written to the frame until step 7. `tests/synth_sky.hpp` makes
+invented star fields of known solution. The design document, sections 4.3 to 4.5, 5 and 6, holds
 the measured behavior; keep it current. Measurement outputs cited there are saved under
 `evidence/m2/` with a ledger. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
 the dialect table in `config/dialects.json`, parses times and angles, and
@@ -118,6 +124,8 @@ src/extract/  detection image, sky background and noise, source finding,
 src/catalog/  reference stars: the catalog interface, proper motion to a
               date, the cache of fetched fields, the Gaia query client and
               the libcurl doorway to the network
+src/solve/    the tangent-plane projection, triangle matching, and the
+              plate solution (linear so far)
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values

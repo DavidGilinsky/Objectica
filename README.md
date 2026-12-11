@@ -4,7 +4,7 @@
   Purpose:       Project overview: goals, planned features, architecture
                  summary, requirements summary, and current status.
   Created:       2026-12-10
-  Last Modified: 2026-12-10
+  Last Modified: 2026-12-11
   Version:       0.2.0
   License:       GPL-3.0-or-later
 -->
@@ -20,11 +20,12 @@ worldwide and computes orbits from them.
 ## Status
 
 **Milestone 1 of 10 is complete: frames and calibration.** Milestone 2
-(finding sources, plate solving, photometry) is designed and 5 of its 9
+(finding sources, plate solving, photometry) is designed and 6 of its 9
 build steps are done. Objectica now measures the position and brightness of
-every source in a frame, in pixels and camera units, and can list the Gaia
-reference stars of the same field; matching the two, which ties a frame to
-the sky and to a magnitude scale, comes next. What exists:
+every source in a frame, lists the Gaia reference stars of the same field,
+and matches the two to find where the frame is on the sky. That first plate
+solution is linear; fitting the lens distortion, which positions good
+enough to report need, comes next. What exists:
 
 The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
@@ -110,7 +111,21 @@ is off until you set `online` in the `catalog` section of the observatory
 file; a request carries a sky position and radius and nothing about you or
 your site. On one real field the first request took 19 seconds and every
 later one a quarter of a second from the cache. A local copy of the catalog,
-for working with no network at all, is the next step.
+for working with no network at all, is still to come.
+
+The `objectica solve` command takes the source table `extract -o` wrote,
+matches its sources to the reference stars, and fits the linear plate
+solution: where the frame's middle is on the sky, its pixel scale, its
+rotation, and whether it is mirrored. The starting guess comes from the
+frame's header and may be minutes of arc off. On one real 61-megapixel
+frame it matched 7536 of 9159 measured sources to a catalog star in under
+a second, where chance alone would match about 16; an independent refit with
+astropy agrees to 0.005 arcsecond at the frame's middle. The stars scatter
+about the linear fit by 0.3 arcsecond and the frame's corners go unmatched,
+both because lens distortion is not fitted yet. A third-order polynomial
+takes that scatter to 0.03 arcsecond for bright stars (measured outside the
+program), and the next step builds it in. Until then the solution is not
+used for measurements and nothing is written to the frame.
 
 The `objectica psf` command describes a frame's star profile: how wide and
 how round its stars are, and how that changes from the center to the

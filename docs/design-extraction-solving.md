@@ -6,8 +6,8 @@
                  sets its brightness scale, with the interfaces between
                  those steps and the decisions made.
   Created:       2026-12-10
-  Last Modified: 2026-12-10
-  Version:       0.6 (steps 1 to 5 built)
+  Last Modified: 2026-12-11
+  Version:       0.7 (steps 1 to 6 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -682,6 +682,114 @@ number of stars remain, when the scatter exceeds a limit, when the fitted
 pixel scale is outside the tolerance of the guess, or when under half of the
 bright measured stars match anything. A frame without a solution produces no
 measurements.
+
+### As built (step 6)
+
+Built on 2026-12-11 as the `obj_solve` library and the `objectica solve`
+command: sections 6.1 to 6.3 as far as the linear fit. Distortion, the
+refusal rules of 6.5 in full, and writing the solution into the frame are
+step 7. The fallback to astrometry.net is not built.
+
+**The guess** is a field center, a pixel scale with a tolerance (3% unless
+stated), and optionally a rotation and whether the frame is mirrored. The
+command takes the center and the scale from the frame's header, which the
+source table carries, or from the command line. No `hint` library exists
+yet: with 1 source of guesses there is nothing to collect. A frame with no
+pixel scale is reported unsolved.
+
+**Triangles.** The 60 brightest sources and the brightest catalog stars of
+the guessed area form triangles; the catalog list is longer in proportion to
+the area it covers over the frame's, since it does not know where the frame
+is. Triangles are compared by the ratios of their sides within 0.005, and a
+pair is kept only if it implies a pixel scale within the tolerance. Each
+pair kept gives a rotation and a shift, and the pairs are counted in bins of
+those. The 3 fullest are tried in order.
+
+**The test of a transformation** is the linear fit itself. The 300
+brightest sources are matched to bright catalog stars within a wide radius,
+a linear solution is fitted, and the matching is repeated with every source
+and every star. A solution is accepted when the sources that land on a star
+number at least 12 and at least 10 times what chance would put there, given
+how dense the catalog is and how wide each source's radius.
+
+**Each source has its own matching radius**: 3 times its position
+uncertainty and the scatter the fit leaves unexplained, added in quadrature,
+and never under 0.3 arcsecond. A single radius for all sources either cuts
+faint stars, whose positions are uncertain, or admits wrong matches for
+bright ones. The unexplained scatter is measured each round: it is the amount that, added to every
+star's own uncertainty, accounts for the residuals at their median. It is
+reported, and it is where distortion not yet fitted shows up.
+
+**The fit** is weighted least squares on the tangent plane, with the
+tangent point moved until it is the image of the frame's middle pixel.
+Saturated, blended, trailed and edge sources are matched and listed but
+kept out of the fit, and so are catalog stars with no proper motion, the
+duplicated mark or a poor fit. The rounds stop when the set of stars fitted
+no longer changes, when no corner of the frame moves by a thousandth of an
+arcsecond, or after 20.
+
+**Terms.** The rotation reported is the direction of the frame's y axis on
+the sky, from north through east. A frame is called mirrored when east is
+clockwise from north as stored, x to the right and y upward.
+
+**On the real frame** (calibrated NGC 891 frame 6 of 2026-11-03, 9215
+sources, the Gaia field cached on 2026-12-10 with 29509 stars to magnitude
+19; all observed, saved in `evidence/m2/solve_runs_2026-12-11.txt`):
+
+| | |
+|---|---|
+| Triangle pairs alike in shape | 21428 |
+| Pairs agreeing on the transformation taken, and on the next best | 5345 and 11 |
+| Frame middle | RA 35.276676, Dec +42.309659, which is 38.3 arcseconds from the header's pointing |
+| Pixel scale | 0.59699 arcsecond, 0.32% under the header's 0.5989 |
+| Rotation | -88.387 degrees, not mirrored |
+| Sources on a catalog star | 7536; chance would put 16.5 there |
+| Clean stars fitted | 6367, in 16 rounds |
+| Scatter of the stars fitted | 0.310 arcsecond in RA, 0.363 in Dec |
+| Unexplained scatter | 0.258 arcsecond |
+| Time, reading the table and the cache included | 0.85 second |
+
+With the guess moved to 392.5 arcseconds from the truth, the solution is
+the same to every digit printed. With a pixel scale of 0.65 stated (8.9%
+off, derived) the frame is refused in 2.1 seconds. With the catalog cut at magnitude
+15 the middle moves by 0.012 arcsecond (derived from the 2 printed
+positions) and the fit stops at the limit of 20 rounds.
+
+**An independent refit.** astropy's `fit_wcs_from_points`, given the same
+6367 stars with catalog positions recomputed from the cached rows, puts the
+frame's middle within 0.005 arcsecond of Objectica's (derived), finds the
+same scale, and leaves the same scatter of 0.310 and 0.363. Its rotation
+differs by 0.011 degree; its fit is unweighted and Objectica's is not. This
+checks the projection and the fit, not the matching: it was given
+Objectica's matches. The matching rests on 7536 sources each within its
+radius of a star where chance gives 16.5.
+
+**The scatter is distortion.** A third-order polynomial in x and y, fitted
+to the residuals of the 1148 clean stars brighter than magnitude 15.5,
+brings their scatter from 0.190 and 0.276 arcsecond down to 0.036 and 0.027
+(the saved check script; orders 4 and 5 add nothing). 0.03 arcsecond is
+0.05 pixel. Step 7 fits that polynomial as part of the solution.
+
+**Limits.**
+
+- The corners go unmatched. Of the measured sources within 4000 pixels of
+  the middle 92% are matched (derived: 6195 of 6768); from 4000 to 5000,
+  66%; beyond 5000, 7% (27 of 401). The distortion there exceeds the matching radius, so the linear
+  solution describes the inner frame and must not be used for measurements.
+  The command says that distortion is not fitted.
+- The rounds converge slowly: 16 on this frame, and the limit of 20 with a
+  shallower catalog. Stars near the edge of their radius move in and out as
+  the fit shifts against the distortion.
+- The 2 doubled frames of the sequence (frames 5 and 7, section 4.5) are
+  not solved: 11 and 148 sources land on a star and 0 and 9 of them are
+  clean. Nearly all their sources are blended. Whether a doubled frame
+  should ever be solved is a question for the frame-quality test of step 9.
+- Tried on 1 field with 1 rig. The other 3 rigs have no cached catalog
+  field and were not tried; their stars are under 2 pixels wide and their
+  lenses may distort more than the 0.005 the triangles allow.
+- When the guess is far more uncertain than the frame is wide, the catalog
+  list for the triangles is capped at 300 stars and holds a smaller share
+  of the frame's stars. Not tried beyond 0.25 degree.
 
 ## 7. Brightness scale
 

@@ -4,7 +4,7 @@
 // Purpose:       The objectica command-line program. Each pipeline stage is a
 //                subcommand in the table below.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-11
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -37,6 +37,7 @@
 #include "find.hpp"
 #include "fits_file.hpp"
 #include "gaia_catalog.hpp"
+#include "solve.hpp"
 #include "master.hpp"
 #include "measure.hpp"
 #include "objectica/version.hpp"
@@ -1994,6 +1995,10 @@ cmd_extract(int argc, char **argv)
             "electrons per camera unit used, 0 if unknown");
         number_card("OBJNSRC", static_cast<double>(measured.sources.size()),
             0, "sources in the table");
+        number_card("OBJWIDTH", static_cast<double>(p.frame.image.width), 0,
+            "frame width, pixels");
+        number_card("OBJHEIGH", static_cast<double>(p.frame.image.height),
+            0, "frame height, pixels");
         write_fits_table(output, p.frame.header, cards,
             {"objectica extract " OBJECTICA_VERSION ": sources of " + path,
             "bad pixel map: " + or_none(mask_path),
@@ -2280,6 +2285,247 @@ cmd_catalog(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+int
+cmd_solve(int argc, char **argv)
+{
+    using namespace objectica;
+    std::string path;
+    std::string dialects_option;
+    std::string observatory_option;
+    std::string cache_option;
+    std::string residuals_path;
+    std::string date_option;
+    std::optional<double> ra;
+    std::optional<double> dec;
+    std::optional<double> scale_option;
+    std::optional<double> faintest_option;
+    double search = 0.25;
+    bool offline = false;
+    Solve_hint hint;
+    Solve_options options;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "--dialects" && has_value) {
+            dialects_option = argv[++i];
+        } else if (arg == "--observatory" && has_value) {
+            observatory_option = argv[++i];
+        } else if (arg == "--cache" && has_value) {
+            cache_option = argv[++i];
+        } else if (arg == "--residuals" && has_value) {
+            residuals_path = argv[++i];
+        } else if (arg == "--date" && has_value) {
+            date_option = argv[++i];
+        } else if (arg == "--ra" && has_value) {
+            ra = std::atof(argv[++i]);
+        } else if (arg == "--dec" && has_value) {
+            dec = std::atof(argv[++i]);
+        } else if (arg == "--scale" && has_value) {
+            scale_option = std::atof(argv[++i]);
+        } else if (arg == "--scale-tolerance" && has_value) {
+            hint.scale_tolerance = std::atof(argv[++i]) / 100.0;
+        } else if (arg == "--search" && has_value) {
+            search = std::atof(argv[++i]);
+        } else if (arg == "--faintest" && has_value) {
+            faintest_option = std::atof(argv[++i]);
+        } else if (arg == "--offline") {
+            offline = true;
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica solve: unknown option '" << arg << "'\n";
+            return EXIT_FAILURE;
+        } else if (path.empty()) {
+            path = arg;
+        } else {
+            std::cerr << "objectica solve: takes one file\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (path.empty() || ra.has_value() != dec.has_value() ||
+        (scale_option && !(*scale_option > 0.0)) ||
+        !(hint.scale_tolerance > 0.0) || !(hint.scale_tolerance < 0.5) ||
+        !(search >= 0.0) || (faintest_option && !(*faintest_option > 0.0))) {
+        std::cerr <<
+            "Usage: objectica solve [options] <sources.fits>\n"
+            "Matches the sources 'objectica extract -o' wrote to Gaia DR3 "
+            "reference stars\nand fits the linear plate solution. The "
+            "guess of where the frame points and\nits pixel scale come "
+            "from the frame's header, which the table carries.\n"
+            "  --ra <deg> --dec <deg>   the field center, instead of the "
+            "header's\n"
+            "  --scale <arcsec>         the pixel scale, instead of the "
+            "header's\n"
+            "  --scale-tolerance <%>    how far off the scale may be (3)\n"
+            "  --search <deg>           how far off the center may be "
+            "(0.25)\n"
+            "  --faintest <mag>         faintest G magnitude used (the "
+            "depth the cache\n"
+            "                           fetches to, 19 unless configured)\n"
+            "  --date <utc>             date for the star positions, "
+            "instead of the frame's\n"
+            "  --residuals <file>       write every matched star and its "
+            "residual as text\n"
+            "  --offline                use the catalog cache only\n"
+            "  --cache <folder> --observatory <file> --dialects <table>\n"
+            "Distortion is not fitted yet and nothing is written to the "
+            "frame.\n";
+        return EXIT_FAILURE;
+    }
+
+    Header header;
+    const std::vector<Source> sources =
+        sources_from_table(read_fits_table(path, "SOURCES", header));
+    const auto width = header.number("OBJWIDTH");
+    const auto height = header.number("OBJHEIGH");
+    if (!width || !height || !(*width > 0.0) || !(*height > 0.0)) {
+        throw std::runtime_error(path + ": the table does not state the "
+            "frame's size (OBJWIDTH, OBJHEIGH); write it again with this "
+            "version of 'objectica extract -o'");
+    }
+    const int frame_width = static_cast<int>(*width);
+    const int frame_height = static_cast<int>(*height);
+
+    const Dialect_table table =
+        load_dialect_table(find_dialect_table(dialects_option));
+    const Frame_meta meta = resolve_frame_meta(header, table);
+    Observatory obs;
+    const std::string obs_path = find_observatory(observatory_option);
+    if (!obs_path.empty()) {
+        obs = load_observatory(obs_path);
+    }
+
+    if (ra) {
+        hint.ra_deg = *ra;
+        hint.dec_deg = *dec;
+        hint.source = "the command line";
+    } else if (meta.ra_deg && meta.dec_deg) {
+        hint.ra_deg = *meta.ra_deg;
+        hint.dec_deg = *meta.dec_deg;
+        hint.source = "the header";
+    } else {
+        throw std::runtime_error(path + ": the header gives no pointing; "
+            "name the field center with --ra and --dec");
+    }
+    const auto header_scale = pixel_scale_arcsec(meta);
+    if (scale_option) {
+        hint.scale_arcsec = *scale_option;
+    } else if (header_scale) {
+        hint.scale_arcsec = *header_scale;
+    } else {
+        throw std::runtime_error(path + ": the header lacks the focal "
+            "length or the pixel size; name the pixel scale with --scale");
+    }
+
+    std::optional<Utc_time> when;
+    if (!date_option.empty()) {
+        when = parse_utc(date_option);
+        if (!when) {
+            std::cerr << "objectica solve: '" << date_option
+                      << "' is not a date and time\n";
+            return EXIT_FAILURE;
+        }
+    } else {
+        const Path_facts facts = read_archive_path(obs.archive,
+            std::filesystem::absolute(path).lexically_normal().string());
+        const Rig_identity rig = identify_rig(obs, meta, frame_width,
+            frame_height, facts);
+        when = resolve_timing(meta, rig.settings).mid_exposure;
+    }
+    if (!when) {
+        throw std::runtime_error("no date for the star positions: the "
+            "frame gives none; name one with --date");
+    }
+
+    Gaia_settings settings = gaia_settings_from(obs.catalog, cache_option);
+    if (offline) {
+        settings.online = false;
+    }
+    Cone request;
+    request.ra_deg = hint.ra_deg;
+    request.dec_deg = hint.dec_deg;
+    // Half the diagonal, and how far off the guess may be.
+    request.radius_deg = 0.5 * std::hypot(*width, *height) *
+        hint.scale_arcsec * (1.0 + hint.scale_tolerance) / 3600.0 + search;
+    request.faintest = faintest_option.value_or(settings.fetch_faintest);
+    // 2440587.5 is the Julian date of 1970-01-01T00:00:00.
+    request.epoch_year = julian_year(2440587.5 +
+        static_cast<double>(when->ns) / 86400.0e9);
+    Curl_http http;
+    Gaia_catalog catalog(settings, &http);
+    const Cone_result found = catalog.cone(request);
+
+    const Plate_solution solution = solve_plate(sources, found.stars,
+        frame_width, frame_height, hint, options);
+
+    std::printf("%-22s%zu, of a frame %d by %d pixels\n", "sources",
+        sources.size(), frame_width, frame_height);
+    std::printf("%-22sra %.5f  dec %+.5f, from %s\n", "guess", hint.ra_deg,
+        hint.dec_deg, hint.source.c_str());
+    std::printf("%-22s%.4f arcsec per pixel, within %.0f%%\n", "",
+        hint.scale_arcsec, 100.0 * hint.scale_tolerance);
+    std::printf("%-22s%s, %zu stars to G %.2f within %.4f deg\n", "catalog",
+        catalog.mpc_name().c_str(), found.stars.size(), request.faintest,
+        request.radius_deg);
+    std::printf("%-22s%s (epoch %.4f)\n", "positions at",
+        format_utc(*when, 0).c_str(), request.epoch_year);
+    std::printf("%-22s%s%s\n", "from",
+        found.from_cache ? "cache, " : "service, ", found.origin.c_str());
+    std::printf("%-22s%d sources and %d stars; %ld pairs alike in shape\n",
+        "triangles", solution.sources_in_triangles,
+        solution.stars_in_triangles, solution.triangle_pairs);
+    if (!solution.solved) {
+        std::printf("%-22s%s\n", "not solved", solution.reason.c_str());
+        return EXIT_FAILURE;
+    }
+    std::printf("%-22s%d pairs agree on the transformation taken, %d on "
+        "the next best\n", "", solution.votes, solution.votes_next);
+    std::printf("%-22slinear fit; distortion is not fitted yet\n", "solved");
+    std::printf("%-22sra %.6f  dec %+.6f, %.1f arcsec from the guess\n",
+        "frame middle", solution.wcs.crval_ra, solution.wcs.crval_dec,
+        solution.hint_offset_arcsec);
+    std::printf("%-22s%.5f arcsec per pixel, %+.2f%% from the guess\n",
+        "scale", solution.scale_arcsec,
+        100.0 * (solution.scale_arcsec / hint.scale_arcsec - 1.0));
+    std::printf("%-22s%.3f deg: the y axis, from north through east\n",
+        "rotation", solution.rotation_deg);
+    std::printf("%-22s%s\n", "mirrored", solution.mirrored ? "yes" :
+        "no: east is counterclockwise from north, as on the sky");
+    std::printf("%-22s%d sources on a catalog star; chance alone would "
+        "put %.1f there\n", "matched", solution.stars_matched,
+        solution.chance_matches);
+    std::printf("%-22s%d clean stars, in %d rounds\n", "fitted",
+        solution.stars_used, solution.rounds);
+    std::printf("%-22s%.3f arcsec in RA, %.3f in Dec (rms of the stars "
+        "fitted)\n", "scatter", solution.rms_ra, solution.rms_dec);
+    std::printf("%-22s%.3f arcsec beyond the stars' own uncertainties\n",
+        "unexplained", solution.unexplained_arcsec);
+
+    if (!residuals_path.empty()) {
+        std::FILE *out = std::fopen(residuals_path.c_str(), "w");
+        if (out == nullptr) {
+            throw std::runtime_error(residuals_path + ": cannot be written");
+        }
+        std::fprintf(out, "# objectica solve " OBJECTICA_VERSION
+            ": matched stars of %s\n"
+            "# residuals are measured less catalog, arcseconds on the "
+            "sky; used is 1 for\n# stars the fit used\n"
+            "# x y source_id g d_ra d_dec sigma_x sigma_y source_flags "
+            "star_flags used\n", path.c_str());
+        for (const Star_residual &r : solution.residuals) {
+            const Source &s = sources[static_cast<std::size_t>(r.source)];
+            const Reference_star &star =
+                found.stars[static_cast<std::size_t>(r.star)];
+            std::fprintf(out, "%.4f %.4f %lld %.4f %.4f %.4f %.4f %.4f %d "
+                "%d %d\n", s.x, s.y, static_cast<long long>(star.source_id),
+                star.g_mag, r.d_ra_arcsec, r.d_dec_arcsec, s.sigma_x,
+                s.sigma_y, static_cast<int>(s.flags),
+                static_cast<int>(star.flags), r.used ? 1 : 0);
+        }
+        std::fclose(out);
+        std::printf("%-22s%s\n", "residuals", residuals_path.c_str());
+    }
+    return EXIT_SUCCESS;
+}
+
 void
 print_psf(const objectica::Psf_field &f)
 {
@@ -2517,6 +2763,8 @@ const Command k_commands[] = {
         cmd_psf},
     {"catalog", "list the reference stars of a field, from the cache or "
         "a catalog service", cmd_catalog},
+    {"solve", "match a frame's sources to reference stars and fit the "
+        "plate solution", cmd_solve},
     {"calibrate", "apply the chosen master dark and flat to a light frame",
         cmd_calibrate},
 };
