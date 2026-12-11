@@ -10,7 +10,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(Objectica
-    VERSION 0.2.0
+    VERSION 0.3.0
     DESCRIPTION "Detection and measurement of solar system objects for the Minor Planet Center"
     HOMEPAGE_URL "https://github.com/DavidGilinsky/Objectica"
     LANGUAGES C CXX)
@@ -131,6 +131,7 @@ add_library(obj_catalog STATIC
     src/catalog/catalog_cache.cpp
     src/catalog/catalog_rows.cpp
     src/catalog/gaia_catalog.cpp
+    src/catalog/grappa_catalog.cpp
     src/catalog/http_curl.cpp
     src/catalog/reference_catalog.cpp)
 target_include_directories(obj_catalog PUBLIC
@@ -193,7 +194,7 @@ if(OBJ_BUILD_TESTS)
         bad_pixels detection background find small_solve profile fit
         psf_field measure reference_catalog catalog_rows catalog_cache
         gaia_catalog projection match solve wcs_cards zero_point
-        error_model frame_quality sky_sources)
+        error_model frame_quality sky_sources grappa_catalog)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)

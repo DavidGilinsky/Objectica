@@ -7,7 +7,7 @@
 #                defaults. Every step's result is checked.
 # Created:       2026-12-10
 # Last Modified: 2026-12-11
-# Version:       0.4.0
+# Version:       0.5.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
 file(REMOVE_RECURSE ${WORK})
@@ -308,6 +308,36 @@ run(0 "plate solution    ra 80.0000" ${OBJECTICA} frame ${WORK}/field.fits)
 # The table solve wrote is itself a source table.
 run(0 "solved" ${OBJECTICA} solve --cache ${FIELD_CACHE} --search 0.1
     ${WORK}/field.sky.fits)
+# The same field from GRAPPA3E files on disk: no cache and no service. The
+# catalog's MPC name is then Gaia3E. A field the folder does not hold is
+# refused with the archive it would come in, and the 10 archives are
+# listed with what is installed.
+run(0 "catalog               Gaia3E" ${OBJECTICA} solve
+    --grappa ${WORK}/grappa --search 0.1 ${WORK}/field.sources.fits)
+run(0 "from                  disk, " ${OBJECTICA} solve
+    --grappa ${WORK}/grappa --search 0.1 ${WORK}/field.sources.fits)
+run(0 "zero point            Gaia G = 24.5" ${OBJECTICA} solve
+    --grappa ${WORK}/grappa --search 0.1 ${WORK}/field.sources.fits)
+run(0 "Gaia3E" ${OBJECTICA} catalog --grappa ${WORK}/grappa --ra 80
+    --dec 25 --radius 0.3 --date 2026-03-02T04:00:00)
+run(fail "GRAPPA3E_086-105.7z" ${OBJECTICA} catalog
+    --grappa ${WORK}/grappa --ra 200 --dec 5 --radius 0.3
+    --date 2026-03-02T04:00:00)
+run(0 "GRAPPA3E_106-127.7z              2 of 22 parts: incomplete"
+    ${OBJECTICA} catalog --grappa-bands --grappa ${WORK}/grappa)
+run(0 "GRAPPA3E_034-044.7z              not installed" ${OBJECTICA}
+    catalog --grappa-bands --grappa ${WORK}/grappa)
+run(fail "name the folder" ${OBJECTICA} catalog --grappa-fetch 25)
+# The observatory file can make GRAPPA3E the catalog every command uses.
+set(GRAPPA_JSON "{\"catalog\": {\"source\": \"grappa3e\", ")
+string(APPEND GRAPPA_JSON "\"grappa3e_dir\": \"${WORK}/grappa\"}}")
+file(WRITE ${WORK}/observatory.json "${GRAPPA_JSON}")
+run(0 "catalog               Gaia3E" ${OBJECTICA} solve --search 0.1
+    ${WORK}/field.sources.fits)
+file(WRITE ${WORK}/observatory.json "{\"catalog\": {\"source\": \"other\"}}")
+run(fail "must be" ${OBJECTICA} solve --search 0.1
+    ${WORK}/field.sources.fits)
+file(WRITE ${WORK}/observatory.json "{}")
 # Options that belong to the other kind of file.
 run(fail "goes with a source table" ${OBJECTICA} solve
     --cache ${FIELD_CACHE} --search 0.1 --frame ${WORK}/stars.fits

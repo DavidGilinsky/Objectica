@@ -5,13 +5,14 @@
 //                and its answer. Catalog code is written against the
 //                interface, so tests run with no network at all.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
-// Version:       0.1.0
+// Last Modified: 2026-12-11
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
 #pragma once
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,5 +42,26 @@ public:
     Http_response post_form(const std::string &url,
         const Form_fields &fields, double timeout_s) override;
 };
+
+// A file fetched to disk, for the large data sets a person asks for by
+// name. What is sent is the same User-Agent and nothing else.
+struct Download_result {
+    bool ok = false;
+    std::string error;          // when not ok, why
+    long long bytes = 0;        // the file's size on disk afterward
+    long long expected = -1;    // the size the server stated, -1 if none
+    bool resumed = false;       // an earlier part was continued
+};
+
+// The size the server states for a file, without fetching it; -1 if it
+// states none or cannot be asked, with the reason in `error`.
+long long remote_size(const std::string &url, std::string &error);
+
+// Fetches `url` to `path`. A file already at `path` is taken as an earlier
+// part of the same download and continued. `progress`, if given, is
+// called now and then with the bytes on disk and the bytes expected.
+Download_result download_file(const std::string &url,
+    const std::string &path,
+    const std::function<void(long long, long long)> &progress);
 
 }  // namespace objectica

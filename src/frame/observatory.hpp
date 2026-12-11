@@ -6,8 +6,8 @@
 //                keeps; nothing here is built in (requirements R-104, R-105,
 //                R-108, R-813).
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
-// Version:       0.1.0
+// Last Modified: 2026-12-11
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #pragma once
@@ -92,6 +92,11 @@ struct Catalog_config {
     std::optional<double> margin_deg;
     std::optional<double> fetch_faintest;
     std::optional<double> timeout_s;
+    // Which catalog serves a field: "gaia" (the cache, and the service
+    // when online) or "grappa3e" (the copy on disk under grappa3e_dir,
+    // which needs no network). Empty is "gaia".
+    std::string source;
+    std::string grappa3e_dir;
 };
 
 struct Observatory {

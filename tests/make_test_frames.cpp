@@ -8,7 +8,7 @@
 //                Usage: make_test_frames <folder>.
 // Created:       2026-12-10
 // Last Modified: 2026-12-11
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <cmath>
@@ -21,6 +21,7 @@
 #include "catalog_cache.hpp"
 #include "fits_file.hpp"
 #include "fits_fixture.hpp"
+#include "grappa_fixture.hpp"
 #include "synth_frame.hpp"
 #include "synth_sky.hpp"
 
@@ -153,6 +154,10 @@ main(int argc, char **argv)
     entry.fetched = "2026-12-11T00:00:00Z";
     entry.origin = "invented by make_test_frames";
     objectica::write_cache_entry(root + "/fieldcat", entry, rows);
+    // The same field as a GRAPPA3E folder: 1 file for each square degree
+    // the field's cone touches.
+    grappa_fixture::write_catalog(root + "/grappa", rows);
+    grappa_fixture::fill_zones(root + "/grappa", field_ra, field_dec, 0.6);
     const auto number = [](const char *key, const std::string &value) {
         objectica::Card card;
         card.key = key;

@@ -4,8 +4,8 @@
 // Purpose:       Loading the observatory file, matching frames to rigs, and
 //                applying each rig's time rule and site check.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
-// Version:       0.1.0
+// Last Modified: 2026-12-11
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include "observatory.hpp"
@@ -139,6 +139,16 @@ parse_observatory(const std::string &json_text)
             obs.catalog.fetch_faintest =
                 optional_number(c, "fetch_faintest");
             obs.catalog.timeout_s = optional_number(c, "timeout_s");
+            obs.catalog.source = c.value("source", std::string());
+            obs.catalog.grappa3e_dir =
+                c.value("grappa3e_dir", std::string());
+            if (!obs.catalog.source.empty() &&
+                obs.catalog.source != "gaia" &&
+                obs.catalog.source != "grappa3e") {
+                throw std::runtime_error("catalog: source is '" +
+                    obs.catalog.source + "'; it must be \"gaia\" or "
+                    "\"grappa3e\"");
+            }
             if ((obs.catalog.margin_deg && *obs.catalog.margin_deg < 0.0) ||
                 (obs.catalog.timeout_s && !(*obs.catalog.timeout_s > 0.0))) {
                 throw std::runtime_error(
