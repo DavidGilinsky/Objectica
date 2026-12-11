@@ -20,8 +20,8 @@ worldwide and computes orbits from them.
 ## Status
 
 **Milestone 1 of 10 is complete: frames and calibration.** Milestone 2
-(finding sources, plate solving, photometry) is designed and its first of 9
-build steps is done, so Objectica cannot yet measure anything. What exists:
+(finding sources, plate solving, photometry) is designed and 2 of its 9
+build steps are done, so Objectica cannot yet measure anything. What exists:
 
 The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
@@ -78,6 +78,17 @@ first step of source extraction. On a color camera it works from the green
 pixels alone. On one 61-megapixel test frame it took 0.6 seconds, and its sky
 agreed with an independent estimate (astropy's clipped median) to a median
 difference of 0.01 camera units over 400 mesh cells, against a noise of 87.
+
+The `objectica extract` command finds the sources in a frame: everything
+whose smoothed peak stands 4 or more times above the noise, with close
+neighbors told apart and each source marked if it touches the edge, holds
+saturated or repaired pixels, or shares light with a neighbor. On the same
+test frame it found 9206 sources in 1.7 seconds, 8000 of them at 5 times the
+noise or more; an independent detection with scipy confirmed 98.89% of
+those 8000. About 350 of the 9206 are expected to be noise at that
+threshold (derived from synthetic frames), and are kept for later stages to
+reject. Positions at this stage are starting points for the fits that come
+next, not measurements.
 
 Everything under "Planned features" describes what is planned, as of
 2026-12-10. The documents behind this page are drafts and have not had an

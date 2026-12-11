@@ -7,7 +7,7 @@
                  those steps and the decisions made.
   Created:       2026-12-10
   Last Modified: 2026-12-10
-  Version:       0.2 (decisions recorded)
+  Version:       0.3 (steps 1 and 2 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -138,6 +138,65 @@ approximation.
    an object with 2 peaks separated by a dip.
 4. Flag each candidate that touches the frame edge, contains saturated
    pixels, or contains repaired pixels.
+
+#### As built (step 2, 2026-12-10)
+
+The smoothing kernel is a Gaussian of the star's width, and a pixel's
+significance is its smoothed value over the noise the smoothing leaves.
+Pixels at 2 or more belong to a source; the peak must reach 4. Peaks that
+run together are divided from the top down: the lower of 2 peaks stands as
+its own source only if it rises above the dip between them by 3 times the
+noise and by 10% of its own height. Otherwise it is absorbed. 2 standing
+sources are flagged as blended when the dip between them is at least 2% of
+the lower peak.
+
+Measured on 2026-12-10 on synthetic frames with a star width of 5.5 pixels,
+the same frames `tests/find_test.cpp` draws. The test asserts looser bounds
+than these figures; the figures themselves came from a one-off run and are
+not stored in the repository:
+
+| Question | Result |
+|---|---|
+| False sources from noise alone, peak at 4 or more | 66 to 78 per 3.1 million detection pixels, over 4 noise seeds |
+| The same at 5 or more | 0 or 1 |
+| Stars at about 6 times the noise | 394 of 400 found |
+| Stars at about 12 times | 400 of 400 found, starting positions good to 0.51 pixel rms |
+| Stars at about 100 times | 400 of 400, positions to 0.09 pixel rms |
+| 2 equal stars | 1 source up to 8 pixels apart; 2 sources in 91 of 100 pairs at 9 pixels; always 2 from 11 pixels |
+| A companion 10 times fainter | 1 source at 11 pixels; 2 sources at 16 pixels |
+
+Derived from the first row: a 61-megapixel frame has 15.3 million detection
+pixels, so about 350 of its sources at the default threshold are noise (72 x
+15.3 / 3.1). They are kept at this stage on purpose. A real faint object
+repeats from frame to frame along a track and noise does not, and the fit
+in step 4 rejects what does not have a star's shape.
+
+Pairs closer than the last 2 rows resolve are 1 source here. Telling them
+apart is left to the fit, which can see a second star in what the first
+leaves behind.
+
+On the calibrated test frame (section 2), in 1.7 seconds: 9206 sources at 4
+or more, 8000 at 5 or more, 5609 at 10 or more, 2063 at 50 or more; 167
+flagged saturated, 804 blended, 1653 with repaired pixels, 60 on the edge.
+As an independent check, the detection image was smoothed with scipy and
+its local maxima at 5 or more listed (8375). Of Objectica's 8006 sources at
+5 or more, 7917 (98.89%) have such a maximum within 2 frame pixels. In the
+other direction, 436 of the 8375 maxima are not among Objectica's sources.
+280 of those do not stand 4 times the noise above their own surroundings:
+they are the outskirts of brighter stars and of the galaxy. The other 156
+(1.9% of 8375) do, and lie a median 12 pixels from a source that was kept,
+which is the close-pair limit above. Whether each of those is a star or a
+bump in a neighbor's light was not determined.
+
+**Saturation.** A saturated pixel holds the camera's highest value before
+calibration and a different value at each pixel after it. `objectica
+calibrate` applies the same arithmetic to a frame filled with the highest
+raw value and records, as the `SATURATE` card, the level 99% of that
+frame's pixels reach. On the test frame the level is 63223.1. Of the 2390
+green pixels that were saturated in the raw frame and not repaired, 2360
+(98.7%) are at or above it, and 85 green pixels that were not saturated
+are too. A raw 16-bit frame without the card is taken to saturate at 65535;
+any other frame has no known level until one is named.
 
 ### 4.4 The frame's star profile
 

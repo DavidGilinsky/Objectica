@@ -98,7 +98,11 @@ make_frame(const Options &o, const std::vector<Star> &stars)
         o.fwhm / (2.0 * std::sqrt(std::pow(2.0, 1.0 / o.beta) - 1.0));
     const double peak = (o.beta - 1.0) / (pi * alpha * alpha);
     const long reach = static_cast<long>(std::ceil(6.0 * o.fwhm));
-    const int sub = 5;    // each pixel is integrated on a 5 x 5 grid
+    // Within 2 widths of the center each pixel is integrated on a 5 x 5
+    // grid; further out the profile is smooth enough that its value at the
+    // pixel's center serves, to better than 1 part in 1000 of the peak.
+    const int fine = 5;
+    const double fine_reach = 2.0 * o.fwhm;
     for (const Star &s : stars) {
         const long cx = std::lround(s.x);
         const long cy = std::lround(s.y);
@@ -107,6 +111,10 @@ make_frame(const Options &o, const std::vector<Star> &stars)
                 if (x < 0 || y < 0 || x >= o.width || y >= o.height) {
                     continue;
                 }
+                const double far = std::hypot(
+                    static_cast<double>(x) - s.x,
+                    static_cast<double>(y) - s.y);
+                const int sub = far <= fine_reach ? fine : 1;
                 double sum = 0.0;
                 for (int sy = 0; sy < sub; ++sy) {
                     for (int sx = 0; sx < sub; ++sx) {

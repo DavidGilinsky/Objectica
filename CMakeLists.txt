@@ -112,7 +112,8 @@ target_link_libraries(obj_calib PUBLIC obj_core obj_frame PRIVATE obj_json)
 # Finding and measuring the sources in a calibrated frame.
 add_library(obj_extract STATIC
     src/extract/background.cpp
-    src/extract/detection.cpp)
+    src/extract/detection.cpp
+    src/extract/find.cpp)
 target_include_directories(obj_extract PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/extract)
 target_link_libraries(obj_extract PUBLIC obj_core obj_frame)
@@ -151,7 +152,7 @@ if(OBJ_BUILD_TESTS)
 
     foreach(name utc_time angle bayer fits_file dialect observatory
         xisf_file wbpp_log calibrate parallel sequence master selection
-        bad_pixels detection background)
+        bad_pixels detection background find)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -189,7 +190,7 @@ if(OBJ_BUILD_TESTS)
     target_include_directories(make_test_frames PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tests)
     target_link_libraries(make_test_frames PRIVATE
-        obj_warnings PkgConfig::CFITSIO)
+        obj_frame PkgConfig::CFITSIO)
     add_test(NAME cli_selection_workflow
         COMMAND ${CMAKE_COMMAND}
             -DOBJECTICA=$<TARGET_FILE:objectica>

@@ -14,7 +14,9 @@
 #include <string>
 #include <vector>
 
+#include "fits_file.hpp"
 #include "fits_fixture.hpp"
+#include "synth_frame.hpp"
 
 namespace {
 
@@ -72,5 +74,25 @@ main(int argc, char **argv)
         test::write_fits(root + name, 8, 6, USHORT_IMG, false, 3000.0,
             cards("Light", 60.0, date));
     }
+
+    // A frame with something in it for `extract`: 20 stars about 100 times
+    // above the noise on an RGGB mosaic, drawn by the synthetic generator.
+    synth::Options o;
+    o.width = 512;
+    o.height = 512;
+    std::vector<synth::Star> stars;
+    for (int i = 0; i < 20; ++i) {
+        synth::Star s;
+        s.x = 60.3 + 97.0 * (i % 5);
+        s.y = 70.6 + 120.0 * (i / 5);
+        s.flux = 1.0e5;
+        stars.push_back(s);
+    }
+    objectica::Card pattern;
+    pattern.key = "BAYERPAT";
+    pattern.value = "RGGB";
+    pattern.is_string = true;
+    objectica::write_fits_float(root + "/stars.fits",
+        synth::make_frame(o, stars), objectica::Header(), {pattern}, {});
     return 0;
 }
