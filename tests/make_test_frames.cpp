@@ -3,20 +3,26 @@
 // File:          tests/make_test_frames.cpp
 // Purpose:       Writes a small set of invented frames for the command-line
 //                workflow test: darks, flats, a bias-level frame and lights
-//                of one sequence. Usage: make_test_frames <folder>.
+//                of one sequence, a star frame, and a frame of an invented
+//                star field with the catalog cache that holds the field.
+//                Usage: make_test_frames <folder>.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-11
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <random>
 #include <string>
 #include <vector>
 
+#include "catalog_cache.hpp"
 #include "fits_file.hpp"
 #include "fits_fixture.hpp"
 #include "synth_frame.hpp"
+#include "synth_sky.hpp"
 
 namespace {
 
@@ -94,5 +100,73 @@ main(int argc, char **argv)
     pattern.is_string = true;
     objectica::write_fits_float(root + "/stars.fits",
         synth::make_frame(o, stars), objectica::Header(), {pattern}, {});
+
+    // A frame of an invented star field for `solve`, and the catalog cache
+    // holding that field. The frame is turned 20 degrees, its header
+    // points 0.05 degree off, and its stated focal length gives a scale
+    // 0.7% from the true 1.54 arcseconds a pixel.
+    std::mt19937 rng(2026);
+    const double field_ra = 80.0;
+    const double field_dec = 25.0;
+    std::vector<objectica::Reference_star> sky =
+        synth::make_stars(rng, field_ra, field_dec, 0.45, 500);
+    for (std::size_t i = 0; i < sky.size(); ++i) {
+        sky[i].g_mag = 10.0 + 5.0 * static_cast<double>(i) /
+            static_cast<double>(sky.size());
+    }
+    synth::Options field;
+    field.width = 1024;
+    field.height = 768;
+    const objectica::Linear_wcs wcs = synth::make_wcs(field_ra, field_dec,
+        static_cast<int>(field.width), static_cast<int>(field.height), 1.54,
+        20.0, false);
+    std::vector<synth::Star> drawn;
+    std::vector<objectica::Catalog_row> rows;
+    for (const objectica::Reference_star &star : sky) {
+        objectica::Catalog_row row;
+        row.source_id = star.source_id;
+        row.ra_deg = star.ra_deg;
+        row.dec_deg = star.dec_deg;
+        row.ra_error_mas = 0.05;
+        row.dec_error_mas = 0.05;
+        row.pm_ra_error = 0.05;
+        row.pm_dec_error = 0.05;
+        row.g_mag = star.g_mag;
+        row.bp_mag = star.bp_mag;
+        row.rp_mag = star.rp_mag;
+        row.ruwe = 1.0;
+        rows.push_back(row);
+        synth::Star s;
+        if (objectica::sky_to_pixel(wcs, star.ra_deg, star.dec_deg, s.x,
+                s.y) && s.x > 8.0 && s.y > 8.0 && s.x < field.width - 9.0 &&
+            s.y < field.height - 9.0) {
+            s.flux = 1.0e5 * std::pow(10.0, -0.4 * (star.g_mag - 12.0));
+            drawn.push_back(s);
+        }
+    }
+    objectica::Cache_entry entry;
+    entry.catalog = "Gaia3";
+    entry.ra_deg = field_ra;
+    entry.dec_deg = field_dec;
+    entry.radius_deg = 0.45;
+    entry.faintest = 19.0;
+    entry.fetched = "2026-12-11T00:00:00Z";
+    entry.origin = "invented by make_test_frames";
+    objectica::write_cache_entry(root + "/fieldcat", entry, rows);
+    const auto number = [](const char *key, const std::string &value) {
+        objectica::Card card;
+        card.key = key;
+        card.value = value;
+        return card;
+    };
+    objectica::Card date;
+    date.key = "DATE-OBS";
+    date.value = "2026-03-02T04:00:00.000";
+    date.is_string = true;
+    objectica::write_fits_float(root + "/field.fits",
+        synth::make_frame(field, drawn), objectica::Header(),
+        {pattern, date, number("EXPTIME", "60.0"), number("RA", "80.04"),
+        number("DEC", "25.03"), number("FOCALLEN", "500.0"),
+        number("XPIXSZ", "3.76"), number("XBINNING", "1")}, {});
     return 0;
 }

@@ -6,7 +6,7 @@
 #                refused calibration, choose, calibrate, then set rig
 #                defaults. Every step's result is checked.
 # Created:       2026-12-10
-# Last Modified: 2026-12-10
+# Last Modified: 2026-12-11
 # Version:       0.1.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
@@ -184,6 +184,41 @@ file(REMOVE ${STORE})
 run(0 "registered" ${OBJECTICA} masters add ${WORK}/mdark.fits
     ${WORK}/mflat.fits)
 run(fail "Usage" ${OBJECTICA} defaults unknown --dark sometimes)
+# Plate solving. make_test_frames drew a frame of an invented star field,
+# turned 20 degrees at 1.54 arcseconds a pixel, and wrote that field into a
+# catalog cache. The frame's header points 0.05 degree off and its focal
+# length gives 1.551. The sources are extracted and solved with no network.
+set(FIELD_CACHE ${WORK}/fieldcat)
+run(0 "written" ${OBJECTICA} extract --gain 0.25
+    -o ${WORK}/field.sources.fits ${WORK}/field.fits)
+run(0 "solved                linear fit" ${OBJECTICA} solve
+    --cache ${FIELD_CACHE} --search 0.1 --residuals ${WORK}/field.res.txt
+    ${WORK}/field.sources.fits)
+if(NOT EXISTS ${WORK}/field.res.txt)
+    message(FATAL_ERROR "solve did not write its residuals")
+endif()
+run(0 "scale                 1.5" ${OBJECTICA} solve
+    --cache ${FIELD_CACHE} --search 0.1 ${WORK}/field.sources.fits)
+run(0 "mirrored              no" ${OBJECTICA} solve
+    --cache ${FIELD_CACHE} --search 0.1 ${WORK}/field.sources.fits)
+# A guess further off still, given on the command line.
+run(0 "from the command line" ${OBJECTICA} solve --cache ${FIELD_CACHE}
+    --search 0.05 --ra 79.95 --dec 24.96 ${WORK}/field.sources.fits)
+# A pixel scale that is not the frame's, a field the cache does not hold
+# (the default search radius reaches past it), a table with no pointing,
+# and a file that is no source table.
+run(fail "not solved" ${OBJECTICA} solve --cache ${FIELD_CACHE}
+    --search 0.05 --scale 1.7 ${WORK}/field.sources.fits)
+run(fail "turned off" ${OBJECTICA} solve --cache ${FIELD_CACHE}
+    ${WORK}/field.sources.fits)
+run(fail "gives no pointing" ${OBJECTICA} solve --cache ${FIELD_CACHE}
+    ${WORK}/stars.sources.fits)
+run(fail "SOURCES" ${OBJECTICA} solve --cache ${FIELD_CACHE}
+    ${WORK}/field.fits)
+run(fail "Usage" ${OBJECTICA} solve --cache ${FIELD_CACHE} --ra 80
+    ${WORK}/field.sources.fits)
+run(fail "Usage" ${OBJECTICA} solve)
+
 run(0 "hold for a person" ${OBJECTICA} defaults unknown --dark match
     --flat match)
 run(0 "rig default" ${OBJECTICA} sequences ${WORK}/light)

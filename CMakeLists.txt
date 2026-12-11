@@ -3,7 +3,7 @@
 # File:          CMakeLists.txt
 # Purpose:       Top-level CMake build: targets, options, and tests.
 # Created:       2026-12-10
-# Last Modified: 2026-12-10
+# Last Modified: 2026-12-11
 # Version:       0.1.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
@@ -136,10 +136,20 @@ target_include_directories(obj_catalog PUBLIC
 target_link_libraries(obj_catalog PUBLIC obj_core obj_frame
     PRIVATE PkgConfig::LIBCURL)
 
+# ---- Plate solving library ----
+# Matching a frame's sources to reference stars, and the fit between them.
+add_library(obj_solve STATIC
+    src/solve/match.cpp
+    src/solve/projection.cpp
+    src/solve/solve.cpp)
+target_include_directories(obj_solve PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/solve)
+target_link_libraries(obj_solve PUBLIC obj_core obj_extract obj_catalog)
+
 # ---- Command-line program ----
 add_executable(objectica src/cli/objectica.cpp)
 target_link_libraries(objectica PRIVATE obj_core obj_frame obj_calib
-    obj_extract obj_catalog)
+    obj_extract obj_catalog obj_solve)
 # Where the program looks for its data files: the installed copy first, then
 # the source tree, so a build run in place works without installing.
 target_compile_definitions(objectica PRIVATE
@@ -172,12 +182,12 @@ if(OBJ_BUILD_TESTS)
         xisf_file wbpp_log calibrate parallel sequence master selection
         bad_pixels detection background find small_solve profile fit
         psf_field measure reference_catalog catalog_rows catalog_cache
-        gaia_catalog)
+        gaia_catalog projection match solve)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
         target_link_libraries(${name}_test PRIVATE
-            obj_catalog obj_extract obj_calib obj_frame
+            obj_solve obj_catalog obj_extract obj_calib obj_frame
             PkgConfig::CFITSIO)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()
@@ -211,7 +221,7 @@ if(OBJ_BUILD_TESTS)
     target_include_directories(make_test_frames PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tests)
     target_link_libraries(make_test_frames PRIVATE
-        obj_frame PkgConfig::CFITSIO)
+        obj_solve obj_catalog obj_extract obj_frame PkgConfig::CFITSIO)
     add_test(NAME cli_selection_workflow
         COMMAND ${CMAKE_COMMAND}
             -DOBJECTICA=$<TARGET_FILE:objectica>
