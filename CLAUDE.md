@@ -68,7 +68,20 @@ name `Gaia3E`) from 1 file per square degree on disk, chosen with
 `--grappa` or `catalog.source`; `catalog --grappa-bands` and
 `--grappa-fetch` list and download its 10 archives (`download_file` in
 `http_curl.cpp`; unpacking runs a 7-Zip program, not linked).
-`tests/grappa_fixture.hpp` writes invented GRAPPA3E files. The design document, sections 4.3 to 4.5 and 5 to 8, holds
+`tests/grappa_fixture.hpp` writes invented GRAPPA3E files. Milestone 3
+has begun with `obj_orbit` (`src/orbit/`): `time_scales.cpp` (UTC to TAI
+by the leap second table, TT, TDB, UT1, as 2-part Julian dates),
+`earth_orientation.cpp` (frame bias, IAU 2006 precession, the 36 largest
+nutation terms, sidereal time, the Earth-fixed to celestial rotation) and
+`site_position.cpp` (a site's geocentric position in the star catalog's
+axes at a UTC instant). David chose to write these here instead of linking
+ERFA. Every formula cites USNO Circular 179 or the IERS Conventions
+tables, saved under `evidence/m3/earth/`, where `scripts/check_sources.py`
+checks each coefficient against the saved source; ERFA is the test
+reference only (`tests/erfa_reference.hpp`, made by
+`scripts/erfa_reference.py`), and measured accuracy is stated in the
+headers. Keep that standard for numerical code: cited source, stated
+units, validity and measured accuracy, an independent reference test. The design document, sections 4.3 to 4.5 and 5 to 8, holds
 the measured behavior; keep it current. Measurement outputs cited there are saved under
 `evidence/m2/` with a ledger. What milestone 1 built: `obj_frame` reads FITS through CFITSIO, resolves headers through
 the dialect table in `config/dialects.json`, parses times and angles, and
@@ -155,6 +168,8 @@ src/solve/    the tangent-plane projection with SIP distortion, triangle
 src/phot/     the brightness scale (zero point, color term, limiting
               magnitude) and a solved frame's sources on the sky with
               checked uncertainties
+src/orbit/    time scales, the Earth's orientation and a site's position
+              in space (milestone 3, growing)
 src/cli/      the objectica program; one row in k_commands per subcommand
 config/       data files read at run time: the dialect table, and an example
               observatory file with invented values

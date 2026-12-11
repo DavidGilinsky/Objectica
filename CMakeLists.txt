@@ -157,6 +157,14 @@ target_include_directories(obj_phot PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/phot)
 target_link_libraries(obj_phot PUBLIC obj_core obj_solve)
 
+add_library(obj_orbit STATIC
+    src/orbit/earth_orientation.cpp
+    src/orbit/site_position.cpp
+    src/orbit/time_scales.cpp)
+target_include_directories(obj_orbit PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/orbit)
+target_link_libraries(obj_orbit PUBLIC obj_core obj_frame)
+
 # ---- Command-line program ----
 add_executable(objectica src/cli/objectica.cpp)
 target_link_libraries(objectica PRIVATE obj_core obj_frame obj_calib
@@ -201,6 +209,13 @@ if(OBJ_BUILD_TESTS)
         target_link_libraries(${name}_test PRIVATE
             obj_phot obj_solve obj_catalog obj_extract obj_calib obj_frame
             PkgConfig::CFITSIO)
+        add_test(NAME ${name}_test COMMAND ${name}_test)
+    endforeach()
+    foreach(name time_scales earth_orientation site_position)
+        add_executable(${name}_test tests/${name}_test.cpp)
+        target_include_directories(${name}_test PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+        target_link_libraries(${name}_test PRIVATE obj_orbit)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()
     # The shipped dialect table must load, and the frame command must work on
