@@ -8,7 +8,7 @@
                  order of building.
   Created:       2026-12-11
   Last Modified: 2026-12-11
-  Version:       0.3 (draft for review; steps 1 to 3 of 10 built)
+  Version:       0.4 (draft for review; steps 1 to 4 of 10 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -360,7 +360,8 @@ that matter here:
 
 - UT1 - UTC and the pole's position are inputs. Left at 0 they cost up to
   419 m and 11 m, which is 0.012 arcsecond for an object 0.05 au away and
-  0.0003 at 2 au. A reader for the IERS file comes with the `data` command.
+  0.0003 at 2 au. The reader for the IERS file is built (step 4,
+  section 8); stage 2 is the first to use it.
 - Height is taken above the ellipsoid. The MPC asks for altitude above the
   geoid, and its own pages name 3 different geoid models (MPC report,
   conflict 6). The site record must say which height it holds.
@@ -536,6 +537,126 @@ Each has a location setting, a size and checksum check after download, and a
 date. A download resumes where it stopped, using the downloader written for
 GRAPPA3E.
 
+#### As built (step 4)
+
+`src/data/data_sets.cpp` (library `obj_data`) holds the registry, and
+`objectica data` lists the sets, `data fetch <set>` fetches one, and
+`data check` reads every installed file through. 4 sets are built:
+
+| Set | Files | From |
+|---|---|---|
+| `orbits` | `MPCORB.DAT.gz` | the Minor Planet Center |
+| `jpl` | `de440.bsp`, `sb441-n16.bsp` | JPL |
+| `earth` | `finals2000A.daily` | IERS, through the U.S. Naval Observatory |
+| `leap` | `tai-utc.dat`, `bulletinC.txt` | the U.S. Naval Observatory and IERS |
+
+The MPC's lists of bands, catalogs and codes and the ADES schema are not in
+it yet; they come with the report (step 7).
+
+How a fetch goes, which is where requirement R-608 is met on the command
+line:
+
+- The server is asked for the file's size, and the size is printed before
+  anything is fetched. A server that states none is refused, since the
+  download could not be checked.
+- The download goes to `<name>.part`. It replaces the installed file only
+  when its size is the server's and its content reads as what it should
+  be: the orbit file through the orbit reader, a JPL file by its opening
+  characters `DAF/SPK`, the Earth file through its reader, the leap table
+  and the bulletin through theirs. A download that fails either test is
+  discarded and the installed file is left as it was.
+- An unfinished download is continued only while the server still states
+  the size it stated when the download began; otherwise the file has been
+  replaced and the part is discarded.
+- A file that never changes (JPL's) is not fetched again once installed
+  whole. A file that does change is always fetched anew, since a fixed
+  width file such as the Earth file keeps its size when its values change.
+- None of the publishers states a checksum, so there is none to hold a
+  download to. What is recorded (in `manifest.json` in the data folder) is
+  the SHA-256 digest of what was installed, and `data check` holds the file
+  to that, which catches later damage on disk. The digest is computed by
+  `src/core/sha256.cpp`, written from FIPS 180-4 with its constants
+  computed and not typed in, and tested against `sha256sum` and Python's
+  `hashlib`.
+
+Where things are: the data folder is `--dir`, then `$OBJECTICA_DATA`, then
+the observatory file's `data.dir`, then `~/.local/share/objectica`. The
+observatory file's `data.sources` replaces a file's address by name, for a
+mirror or a copy on the same machine.
+
+What is sent (requirement R-813): nothing is fetched unless a person names
+the set. Every request carries the User-Agent `objectica/<version>` and
+nothing else, with 1 exception. JPL asks automated clients for a contact
+address; when the person installing Objectica has entered one
+(`$OBJECTICA_JPL_CONTACT`, or `data.jpl_contact`), it is added to the
+User-Agent of requests to `jpl.nasa.gov` and its subdomains and to no
+other server. The command says when it is being sent and never prints it.
+The shipped example enters none.
+
+`objectica known` now finds the orbit file in the data folder when no
+option names one, and keeps its binary copy beside it. When the file is
+not installed it stops and says which file and how to get it (requirement
+R-609). It takes its leap seconds from the data folder when the bulletin
+there vouches further than the table compiled in.
+
+**Observed** against the real servers on 2026-12-12 UTC
+(`evidence/m3/data/data_command_real_2026-12-11.txt`), into a folder where
+`de440.bsp` had been copied by hand and `sb441-n16.bsp` left 5 MB short:
+
+| File | Size stated | What happened | What it holds |
+|---|---|---|---|
+| `MPCORB.DAT.gz` | 95.4 MB | fetched | 1599031 orbits, 0 lines not understood |
+| `de440.bsp` | 119.8 MB | found whole, recorded, not fetched | a JPL ephemeris file |
+| `sb441-n16.bsp` | 645.7 MB | the last 5 MB fetched | the same bytes as the whole file fetched earlier |
+| `finals2000A.daily` | 34.0 KB | fetched | 181 days, measured through MJD 61385 |
+| `tai-utc.dat` | 3.3 KB | fetched | 28 values since 1972, the last 37 s from 2017-01-01 |
+| `bulletinC.txt` | 1.5 KB | fetched | no leap second at the end of December 2026; known until 2027-07-01 |
+
+The whole run took 37 seconds, and `data check` afterward 8 seconds, all 6
+files passing. The leap table from those 2 files vouches to the same date
+as the one compiled in.
+
+**The Earth orientation reader** (`src/orbit/eop_file.cpp`) reads the
+file's fixed columns and takes values between days on a straight line.
+Against the saved real file read by plain column slices in Python: 181
+rows, 1086 values, 0 differing. Against the UT1 - UTC column of a saved
+Horizons table at 5 instants: within 0.37 ms, which moves a site on the
+equator by 0.17 m (`evidence/m3/data/eop_compare.txt`). Those 5 dates were
+predictions in both sources, so this bounds the reader and the 2
+predictions together, not the reader alone. The file is installed and
+read; nothing uses its values yet, since screening does not need them.
+Stage 2 will (step 5).
+
+34 deliberate faults were put into the new code, one at a time, with the
+corrected harness of step 3. In the first run of 30 the tests caught 26;
+1 fault did not compile, which tests nothing, and was rewritten. The 3
+missed were a 1-column shift of the pole's x (the invented value did not fill
+its columns), a JPL file accepted by its first 3 characters, and the
+contact note never being sent, which no test could see. Tests were added
+for each: a row whose values fill their columns, a JPL file of another
+kind, and a web server started inside the test on the loopback address,
+which shows the User-Agent really sent, with and without a note. With 4
+more faults in the downloader, all 34 compile and 34 of 34 are caught
+(`evidence/m3/data/fault_injection.txt`).
+
+What step 4 does not do:
+
+- No web page; that is milestone 4. No automatic refresh; that is the
+  daemon's (milestone 7).
+- A download is not held to a published checksum, because there is none.
+  The content tests are what stand between a wrong file and an installed
+  one, and for JPL's files that test is the 8 opening characters only.
+- The orbit file is fetched whole each time (95 MB). The MPC's daily
+  update file is not used.
+- GRAPPA3E keeps its own fetch command (`catalog --grappa-fetch`) and is
+  not in this list.
+- Only the daily Earth file is fetched: 90 days back and 90 ahead of the
+  day it is fetched. A frame older than that needs the long file
+  (`finals2000A.all`), which is not in the registry.
+- A leap second announced in a bulletin is used only when the table file
+  already holds it. No such bulletin exists to try it on; the case is
+  tested with invented files.
+
 ## 9. Interfaces
 
 | Library | Holds | New in this milestone |
@@ -616,8 +737,8 @@ Still open, with a recommendation for each:
 2. **Done.** Designations and the orbit file reader with its binary copy.
 3. **Done.** Two-body motion and stage 1 screening; `objectica known`
    lists what is predicted in a frame.
-4. The `data` command for the orbit file and JPL's files; the reader for
-   UT1 - UTC.
+4. **Done.** The `data` command for the orbit file, JPL's files, the
+   Earth's rotation and leap seconds; the reader for UT1 - UTC.
 5. ASSIST and REBOUND in the build behind the C file; stage 2; state to sky
    position, tested against the saved Horizons tables.
 6. Matching predictions to sources, residuals, the `KNOWN` table and the

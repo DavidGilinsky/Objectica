@@ -5,8 +5,8 @@
 //                matching, the 2 time rules with delay, the suspect-timing
 //                checks, and site resolution. All places are invented.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
-// Version:       0.1.0
+// Last Modified: 2026-12-11
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <cstdlib>
@@ -259,7 +259,26 @@ main()
         test::check(example.catalog.fetch_faintest.value_or(0.0) == 19.0 &&
             example.catalog.cache_dir.empty(),
             "the example's catalog section is read");
+        test::check(example.data.jpl_contact.empty() &&
+            example.data.dir.empty() && example.data.sources.empty(),
+            "the example enters no contact address and no data folder");
     }
+    // The data section: where outside files are kept, the contact address
+    // for JPL, and other sources by file name. All empty unless entered.
+    const Observatory no_data = parse_observatory("{}");
+    test::check(no_data.data.dir.empty() && no_data.data.jpl_contact.empty()
+        && no_data.data.sources.empty(),
+        "with no data section nothing is set and no contact is sent");
+    const Observatory with_data = parse_observatory(
+        "{\"data\": {\"dir\": \"/d\", \"jpl_contact\": "
+        "\"someone@example.org\", \"sources\": {\"de440.bsp\": "
+        "\"file:///m/de440.bsp\"}}}");
+    test::check(with_data.data.dir == "/d" &&
+        with_data.data.jpl_contact == "someone@example.org" &&
+        with_data.data.sources.size() == 1 &&
+        with_data.data.sources[0].first == "de440.bsp" &&
+        with_data.data.sources[0].second == "file:///m/de440.bsp",
+        "the data section is read");
     test::check(!parse_observatory("{}").catalog.online,
         "with no catalog section no service may be asked");
     test::check(parse_observatory(

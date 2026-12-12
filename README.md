@@ -42,7 +42,11 @@ fields they were 7 to 46 arcseconds off, each inside its stated margin.
 A 40th, a near-Earth object passing 0.02 au from the Earth, was 0.9 degree
 off, so near-Earth objects within 2 degrees of a field are kept whatever
 their margin. These positions say what to look for and are not yet good
-enough to judge a measurement. What exists:
+enough to judge a measurement. `objectica data` lists, fetches and checks
+the outside files this needs (the MPC's orbit file, JPL's planetary files,
+the IERS files of the Earth's rotation and of leap seconds). Nothing is
+fetched unless you name it, the size is shown first, and a download is
+installed only after it reads as what it should be. What exists:
 
 The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,

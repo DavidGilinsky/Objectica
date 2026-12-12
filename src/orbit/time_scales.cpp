@@ -6,7 +6,7 @@
 //                time_scales.hpp.
 // Created:       2026-12-11
 // Last Modified: 2026-12-11
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -167,6 +167,28 @@ std::size_t
 Leap_table::size() const
 {
     return entries_.size();
+}
+
+Utc_time
+Leap_table::confirmed_until() const
+{
+    Utc_time t;
+    t.ns = confirmed_until_ns_;
+    return t;
+}
+
+Utc_time
+Leap_table::last_change() const
+{
+    Utc_time t;
+    t.ns = entries_.empty() ? 0 : entries_.back().from_ns;
+    return t;
+}
+
+int
+Leap_table::last_value() const
+{
+    return entries_.empty() ? 0 : entries_.back().tai_minus_utc;
 }
 
 Julian_date

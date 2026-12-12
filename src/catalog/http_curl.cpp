@@ -4,7 +4,7 @@
 // Purpose:       Posting a form with libcurl.
 // Created:       2026-12-10
 // Last Modified: 2026-12-11
-// Version:       0.2.0
+// Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -119,10 +119,29 @@ report(void *into, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t)
     return 0;
 }
 
+// The User-Agent: the program and its version, and the caller's note in
+// parentheses when there is one.
+std::string
+agent_text(const std::string &note)
+{
+    std::string text = "objectica/" OBJECTICA_VERSION;
+    if (!note.empty()) {
+        text += " (" + note + ")";
+    }
+    return text;
+}
+
+bool
+is_local(const std::string &url)
+{
+    return url.rfind("file://", 0) == 0;
+}
+
 }  // namespace
 
 long long
-remote_size(const std::string &url, std::string &error)
+remote_size(const std::string &url, std::string &error,
+    const std::string &agent_note)
 {
     start_curl();
     CURL *curl = curl_easy_init();
@@ -133,7 +152,7 @@ remote_size(const std::string &url, std::string &error)
     char why[CURL_ERROR_SIZE] = "";
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "objectica/" OBJECTICA_VERSION);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, agent_text(agent_note).c_str());
     curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, why);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
@@ -151,7 +170,8 @@ remote_size(const std::string &url, std::string &error)
         error = why[0] != '\0' ? why : curl_easy_strerror(code);
         return -1;
     }
-    if (status != 200) {
+    // A file on this machine has no status; a server must answer 200.
+    if (status != 200 && !is_local(url)) {
         error = "the server answered " + std::to_string(status);
         return -1;
     }
@@ -160,12 +180,13 @@ remote_size(const std::string &url, std::string &error)
 
 Download_result
 download_file(const std::string &url, const std::string &path,
-    const std::function<void(long long, long long)> &progress)
+    const std::function<void(long long, long long)> &progress,
+    const std::string &agent_note)
 {
     Download_result out;
     start_curl();
     std::string size_error;
-    out.expected = remote_size(url, size_error);
+    out.expected = remote_size(url, size_error, agent_note);
     Download_state state;
     state.progress = &progress;
     // What is on disk already is the start of the same file.
@@ -201,7 +222,7 @@ download_file(const std::string &url, const std::string &path,
     }
     char why[CURL_ERROR_SIZE] = "";
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "objectica/" OBJECTICA_VERSION);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, agent_text(agent_note).c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, to_file);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &state);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, report);

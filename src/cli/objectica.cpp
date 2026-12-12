@@ -5,9 +5,11 @@
 //                subcommand in the table below.
 // Created:       2026-12-10
 // Last Modified: 2026-12-11
-// Version:       0.6.0
+// Version:       0.7.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
+#include <unistd.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -51,6 +53,7 @@
 #include "observatory.hpp"
 #include "designation.hpp"
 #include "orbit_file.hpp"
+#include "data_sets.hpp"
 #include "screening.hpp"
 #include "parallel.hpp"
 #include "psf_field.hpp"
@@ -3541,16 +3544,250 @@ cmd_orbits(int argc, char **argv)
     return missing == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-// Where the orbit file is: the option, then $OBJECTICA_ORBITS. Finding and
-// fetching it is the data command's work, which is not built yet.
+// Where the orbit file is: the option, then $OBJECTICA_ORBITS, then the
+// data folder's copy if 'objectica data fetch orbits' put one there. Empty
+// when there is none. `from_data` says the last of these was taken.
 std::string
-find_orbit_file(const std::string &from_option)
+find_orbit_file(const std::string &from_option, const std::string &data_dir,
+    bool &from_data)
 {
+    from_data = false;
     if (!from_option.empty()) {
         return from_option;
     }
     const char *env = std::getenv("OBJECTICA_ORBITS");
-    return env != nullptr ? env : "";
+    if (env != nullptr && *env != '\0') {
+        return env;
+    }
+    const std::string held = objectica::data_path(data_dir, "MPCORB.DAT.gz");
+    if (readable(held)) {
+        from_data = true;
+        return held;
+    }
+    return "";
+}
+
+std::string
+megabytes(long long bytes)
+{
+    char text[32];
+    if (bytes < 0) {
+        return "-";
+    }
+    if (bytes < 1000000) {
+        std::snprintf(text, sizeof text, "%.1f KB", bytes / 1000.0);
+    } else {
+        std::snprintf(text, sizeof text, "%.1f MB", bytes / 1000000.0);
+    }
+    return text;
+}
+
+const char *
+file_state_name(objectica::File_state state)
+{
+    switch (state) {
+    case objectica::File_state::Missing:
+        return "missing";
+    case objectica::File_state::Partial:
+        return "unfinished";
+    case objectica::File_state::Installed:
+        return "installed";
+    case objectica::File_state::Changed:
+        return "CHANGED";
+    case objectica::File_state::Unrecorded:
+        return "unrecorded";
+    }
+    return "";
+}
+
+// The contact address for JPL: $OBJECTICA_JPL_CONTACT, then the
+// observatory file's. It is never printed.
+std::string
+jpl_contact_from(const objectica::Observatory &obs)
+{
+    const char *env = std::getenv("OBJECTICA_JPL_CONTACT");
+    if (env != nullptr && *env != '\0') {
+        return env;
+    }
+    return obs.data.jpl_contact;
+}
+
+int
+cmd_data(int argc, char **argv)
+{
+    using namespace objectica;
+    std::string dir_option;
+    std::string observatory_option;
+    std::string action = "list";
+    std::vector<std::string> names;
+    bool action_seen = false;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--dir" && i + 1 < argc) {
+            dir_option = argv[++i];
+        } else if (arg == "--observatory" && i + 1 < argc) {
+            observatory_option = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica data: unknown option '" << arg << "'\n";
+            return EXIT_FAILURE;
+        } else if (!action_seen) {
+            action = arg;
+            action_seen = true;
+        } else {
+            names.push_back(arg);
+        }
+    }
+    if (action != "list" && action != "fetch" && action != "check") {
+        std::cerr << "Usage: objectica data [--dir <folder>] "
+                     "[--observatory <file>]\n"
+                     "       objectica data fetch <set>... | all\n"
+                     "       objectica data check [<set>...]\n"
+                     "Lists the outside data files Objectica uses and "
+                     "whether each is installed,\n"
+                     "fetches a set you name, or checks what is on disk. "
+                     "Nothing is fetched\n"
+                     "unless you ask. Sets: orbits, jpl, earth, leap.\n";
+        return EXIT_FAILURE;
+    }
+    Observatory obs;
+    const std::string obs_path = find_observatory(observatory_option);
+    if (!obs_path.empty()) {
+        obs = load_observatory(obs_path);
+    }
+    const std::string dir = find_data_dir(dir_option, obs.data.dir);
+
+    // Which sets: those named, or all of them.
+    std::vector<const Data_set *> sets;
+    if (names.empty() || (names.size() == 1 && names[0] == "all")) {
+        if (action == "fetch" && names.empty()) {
+            std::cerr << "objectica data fetch: name a set (orbits, jpl, "
+                         "earth, leap) or 'all'\n";
+            return EXIT_FAILURE;
+        }
+        for (const Data_set &set : data_sets()) {
+            sets.push_back(&set);
+        }
+    } else {
+        for (const std::string &name : names) {
+            const Data_set *set = find_data_set(name);
+            if (set == nullptr) {
+                std::cerr << "objectica data: no data set '" << name
+                          << "'; the sets are orbits, jpl, earth and "
+                             "leap\n";
+                return EXIT_FAILURE;
+            }
+            sets.push_back(set);
+        }
+    }
+    std::printf("%-22s%s\n", "data folder", dir.c_str());
+
+    if (action == "list") {
+        for (const Data_set *set : sets) {
+            std::printf("\n%s: %s (%s)\n", set->id.c_str(),
+                set->title.c_str(), set->source.c_str());
+            std::printf("    worth fetching again: %s\n",
+                set->refresh.c_str());
+            bool lacking = false;
+            for (const Data_file &file : set->files) {
+                const File_status st = file_status(dir, file);
+                std::string when;
+                if (!st.fetched.empty()) {
+                    when = "fetched " + st.fetched;
+                } else if (!st.modified.empty()) {
+                    when = "dated " + st.modified;
+                }
+                std::printf("    %-20s %-11s %10s  %s\n", file.name.c_str(),
+                    file_state_name(st.state), megabytes(st.size).c_str(),
+                    when.c_str());
+                if (st.state == File_state::Partial) {
+                    std::printf("    %-20s %s of it arrived; fetching "
+                        "again continues\n", "",
+                        megabytes(st.part_size).c_str());
+                }
+                if (st.state == File_state::Changed) {
+                    std::printf("    %-20s its size is not the one "
+                        "recorded when it was fetched\n", "");
+                }
+                lacking = lacking || st.size < 0 ||
+                    st.state == File_state::Changed;
+            }
+            if (lacking) {
+                std::printf("    to get it: objectica data fetch %s\n",
+                    set->id.c_str());
+            }
+        }
+        std::printf("\n'unrecorded' is a file put there by something "
+            "other than a fetch;\n'objectica data check' reads every "
+            "file through and says what it holds\n");
+        return EXIT_SUCCESS;
+    }
+
+    if (action == "check") {
+        bool all_ok = true;
+        for (const Data_set *set : sets) {
+            for (const Data_file &file : set->files) {
+                const File_status st = file_status(dir, file);
+                if (st.size < 0) {
+                    std::printf("%-8s%-20s not installed\n",
+                        names.empty() ? "-" : "FAILED", file.name.c_str());
+                    all_ok = all_ok && names.empty();
+                    continue;
+                }
+                const Check_result result = check_file(dir, file);
+                std::printf("%-8s%-20s %s\n", result.ok ? "ok" : "FAILED",
+                    file.name.c_str(), result.detail.c_str());
+                all_ok = all_ok && result.ok;
+            }
+        }
+        return all_ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
+    Fetch_options options;
+    options.jpl_contact = jpl_contact_from(obs);
+    options.sources = obs.data.sources;
+    bool all_ok = true;
+    for (const Data_set *set : sets) {
+        for (const Data_file &file : set->files) {
+            const std::string url = url_of(file, options);
+            std::string error;
+            const long long size = server_size(file, options, error);
+            // The size is stated before anything is fetched.
+            std::printf("%-22s%s, %s%s\n", file.name.c_str(),
+                size >= 0 ? megabytes(size).c_str() : "size not stated",
+                url.c_str(),
+                contact_note_for(url, options).empty() ? "" :
+                " (your contact address is sent to this server)");
+            std::fflush(stdout);
+            const bool show = isatty(fileno(stderr)) != 0;
+            int last_percent = -1;
+            options.progress = [&](long long now, long long total) {
+                const int percent = total > 0 ?
+                    static_cast<int>(100.0 * now / total) : 0;
+                if (show && percent != last_percent) {
+                    std::fprintf(stderr, "\r    %3d%%  %s of %s", percent,
+                        megabytes(now).c_str(), megabytes(total).c_str());
+                    last_percent = percent;
+                }
+            };
+            const Fetch_result got = fetch_file(dir, *set, file, options);
+            if (show && last_percent >= 0) {
+                std::fprintf(stderr, "\n");
+            }
+            if (!got.ok) {
+                std::printf("    FAILED: %s\n", got.detail.c_str());
+                all_ok = false;
+            } else if (got.already) {
+                std::printf("    already installed and complete: %s\n",
+                    got.detail.c_str());
+            } else {
+                std::printf("    installed%s%s: %s\n",
+                    got.resumed ? ", continuing an unfinished download" : "",
+                    got.same_content ? ", the same as the copy it replaced" :
+                    "", got.detail.c_str());
+            }
+        }
+    }
+    return all_ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 const char *
@@ -3629,7 +3866,7 @@ cmd_known(int argc, char **argv)
         return EXIT_FAILURE;
     }
     if (path.empty() && !(field_named && !date_option.empty())) {
-        std::cerr << "Usage: objectica known --orbits <MPCORB.DAT or .gz> "
+        std::cerr << "Usage: objectica known [--orbits <MPCORB.DAT or .gz>] "
                      "[--copy <binary copy>]\n"
                      "           [--faintest <V> | --all] [--date <UTC>] "
                      "[--geocenter]\n"
@@ -3645,11 +3882,27 @@ cmd_known(int argc, char **argv)
                      "date.\n";
         return EXIT_FAILURE;
     }
-    const std::string orbit_path = find_orbit_file(orbits_option);
+    Observatory obs;
+    const std::string obs_path = find_observatory(observatory_option);
+    if (!obs_path.empty()) {
+        obs = load_observatory(obs_path);
+    }
+    const std::string data_dir = find_data_dir("", obs.data.dir);
+    bool orbits_from_data = false;
+    const std::string orbit_path =
+        find_orbit_file(orbits_option, data_dir, orbits_from_data);
     if (orbit_path.empty()) {
-        std::cerr << "objectica known: no orbit file; name the MPC's "
-                     "MPCORB.DAT with --orbits or $OBJECTICA_ORBITS\n";
+        // A stage that lacks its data says which file and how to get it.
+        std::cerr << "objectica known: the MPC's orbit file "
+                     "(MPCORB.DAT.gz, about 95 MB) is not installed in "
+                  << data_dir << "\n"
+                     "fetch it with 'objectica data fetch orbits', or name "
+                     "a copy with --orbits or $OBJECTICA_ORBITS\n";
         return EXIT_FAILURE;
+    }
+    if (orbits_from_data && copy_path.empty()) {
+        // The data folder's file gets its binary copy beside it.
+        copy_path = data_path(data_dir, "MPCORB.objorb");
     }
 
     // What the frame says: its size, its solution if it has one, its
@@ -3684,11 +3937,6 @@ cmd_known(int argc, char **argv)
         const Dialect_table table =
             load_dialect_table(find_dialect_table(dialects_option));
         const Frame_meta meta = resolve_frame_meta(header, table);
-        Observatory obs;
-        const std::string obs_path = find_observatory(observatory_option);
-        if (!obs_path.empty()) {
-            obs = load_observatory(obs_path);
-        }
         const Rig_identity rig = identify_rig(obs, meta, frame_width,
             frame_height, read_archive_path(obs.archive,
             std::filesystem::absolute(path).lexically_normal().string()));
@@ -3798,7 +4046,9 @@ cmd_known(int argc, char **argv)
             "in hand";
     }
 
-    const Leap_table &leap = Leap_table::built_in();
+    // Leap seconds: the table compiled in, or the data folder's when its
+    // bulletin vouches further.
+    const Leap_table leap = best_leap_table(data_dir);
     const Geodetic *site_ptr = site ? &*site : nullptr;
     const Observer observer = approximate_observer(*when, site_ptr, leap);
     Utc_time after = *when;
@@ -3969,6 +4219,8 @@ const Command k_commands[] = {
         "object's orbit", cmd_orbits},
     {"known", "list the catalogued minor planets predicted in a frame's "
         "field", cmd_known},
+    {"data", "list, fetch or check the outside data files (orbits, "
+        "planets, Earth rotation)", cmd_data},
     {"solve", "match a frame's sources to reference stars and fit the "
         "plate solution", cmd_solve},
     {"calibrate", "apply the chosen master dark and flat to a light frame",

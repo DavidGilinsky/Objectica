@@ -7,13 +7,14 @@
 //                R-108, R-813).
 // Created:       2026-12-10
 // Last Modified: 2026-12-11
-// Version:       0.2.0
+// Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #pragma once
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "dialect.hpp"
@@ -99,9 +100,24 @@ struct Catalog_config {
     std::string grappa3e_dir;
 };
 
+// Where the outside data files are kept and fetched from (the MPC's orbit
+// file, JPL's planetary files, the IERS files of the Earth's rotation).
+// Nothing is fetched unless a person asks for it by name.
+struct Data_config {
+    std::string dir;            // empty for the user's data folder
+    // A contact address for JPL, which asks automated clients for one. It
+    // is sent to JPL's servers only, in the User-Agent, and only when the
+    // person installing Objectica has entered it here. Empty sends none.
+    std::string jpl_contact;
+    // Another address for a file, by the file's name, for a mirror or a
+    // copy on this machine (file://...). Empty uses the built-in ones.
+    std::vector<std::pair<std::string, std::string>> sources;
+};
+
 struct Observatory {
     Archive_layout archive;
     Catalog_config catalog;
+    Data_config data;
     std::vector<Site> sites;
     std::vector<Rig> rigs;
     // Optional. Folders holding PixInsight WBPP work. Their logs say which
