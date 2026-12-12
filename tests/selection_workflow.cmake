@@ -424,10 +424,152 @@ if(WITH_ASSIST)
         --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
     run(fail "de440.bsp" ${OBJECTICA} known
         --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
+    # Measuring against orbits needs them as well, and says so.
+    run(fail "objectica data fetch jpl" ${OBJECTICA} known --measure
+        --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
 else()
     run(0 "not in this build" ${OBJECTICA} info)
     run(0 "this build has no ASSIST" ${OBJECTICA} known
         --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
+    # A screening place is never compared with a measurement.
+    run(fail "never compared with a measurement" ${OBJECTICA} known
+        --measure --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
+endif()
+run(fail "none of --screen" ${OBJECTICA} known --measure --screen
+    --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
+run(fail "none of --screen" ${OBJECTICA} known --measure
+    --date 2026-11-03T06:00:00 --orbits ${WORK}/orbits.dat
+    ${WORK}/field.sources.fits)
+run(fail "--search must be above 0" ${OBJECTICA} known --measure --search 0
+    --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
+
+# A night measured, which needs JPL's files and so runs only where
+# OBJ_TEST_JPL names their folder. The solved table is copied 3 times with
+# its time moved on by 20 minutes each; 'known' says where object 123 is
+# at each time; a source is planted 0.30" east and 0.20" south of each
+# place; and measuring must find the 3, with those residuals.
+if(WITH_ASSIST AND DEFINED ENV{OBJ_TEST_JPL})
+    file(MAKE_DIRECTORY ${WORK}/jpl_data)
+    foreach(name de440.bsp sb441-n16.bsp)
+        file(CREATE_LINK $ENV{OBJ_TEST_JPL}/${name} ${WORK}/jpl_data/${name}
+            SYMBOLIC)
+    endforeach()
+    set(ENV{OBJECTICA_DATA} ${WORK}/jpl_data)
+    set(night)
+    set(night_wrong)
+    foreach(i 0 1 2)
+        math(EXPR shift "${i} * 1200")
+        run(0 "" ${PLANT_KNOWN} retime ${WORK}/field.sources.fits
+            ${WORK}/night_${i}.plain.fits ${shift})
+        run(0 "on the frame" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
+            -o ${WORK}/night_${i}.tsv ${WORK}/night_${i}.plain.fits)
+        file(STRINGS ${WORK}/night_${i}.tsv row REGEX "^00123")
+        if(NOT row)
+            message(FATAL_ERROR "known -o did not list object 123")
+        endif()
+        string(REPLACE "\t" ";" fields "${row}")
+        list(GET fields 2 stage)
+        list(GET fields 4 ra)
+        list(GET fields 5 dec)
+        list(GET fields 7 y_${i})
+        set(ra_${i} ${ra})
+        set(dec_${i} ${dec})
+        if(NOT stage STREQUAL "precise")
+            message(FATAL_ERROR "object 123 was not integrated: ${row}")
+        endif()
+        run(0 "" ${PLANT_KNOWN} plant ${WORK}/night_${i}.plain.fits
+            ${WORK}/night_${i}.fits ${ra} ${dec} 0.30 -0.20)
+        list(APPEND night ${WORK}/night_${i}.fits)
+        # The same night with the middle frame's source 1.5" further east:
+        # a candidate that disagrees with its track.
+        if(i EQUAL 1)
+            run(0 "" ${PLANT_KNOWN} plant ${WORK}/night_${i}.plain.fits
+                ${WORK}/night_${i}.wrong.fits ${ra} ${dec} 1.80 -0.20)
+            list(APPEND night_wrong ${WORK}/night_${i}.wrong.fits)
+        else()
+            list(APPEND night_wrong ${WORK}/night_${i}.fits)
+        endif()
+    endforeach()
+    run(0 "1 object, 3 positions kept, 0 dropped" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${night})
+    # On 3 frames, found on 3, none missing or set aside, none dropped.
+    run(0 "   3    3    0    0    0  +0.300  -0.200" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${night})
+    run(0 "dRA +0.300\"  dDec -0.200\"" ${OBJECTICA} known --measure
+        --orbits ${WORK}/orbits.dat -o ${WORK}/known.fits ${night})
+    run(0 "frames                3, 2026" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${night})
+    file(STRINGS ${WORK}/known.fits known_table REGEX "RES_ALONG")
+    if(NOT known_table)
+        message(FATAL_ERROR "known --measure -o wrote no KNOWN table")
+    endif()
+    # The table holds what was planted, each number in its own column.
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known.fits RES_RA 0 0.300 0.0005)
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known.fits RES_DEC 2 -0.200 0.0005)
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known.fits SIGMA_RA 1 0.05 1e-9)
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known.fits MAG 1 15.0 1e-9)
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known.fits KEPT 2 1 0)
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known.fits JUDGED 0 1 0)
+    run(fail "not 0.310" ${PLANT_KNOWN} expect ${WORK}/known.fits RES_RA 0
+        0.310 0.0005)
+    # The order the tables are named in does not matter: the same night
+    # named backwards gives the same answer, first frame first.
+    execute_process(COMMAND ${OBJECTICA} known --list
+        --orbits ${WORK}/orbits.dat ${night} OUTPUT_VARIABLE forward)
+    list(REVERSE night)
+    execute_process(COMMAND ${OBJECTICA} known --list
+        --orbits ${WORK}/orbits.dat ${night} OUTPUT_VARIABLE backward)
+    list(REVERSE night)
+    if(NOT forward STREQUAL backward)
+        message(FATAL_ERROR "known --measure depends on the order of its "
+            "tables:\n${forward}\n${backward}")
+    endif()
+    # A source with a reference star on it, and one whose light is mixed
+    # with a neighbor's, are set aside and not measured; 2 positions then
+    # cannot be judged, and the night has nothing to sum.
+    run(0 "" ${PLANT_KNOWN} plant ${WORK}/night_0.plain.fits
+        ${WORK}/night_0.star.fits ${ra_0} ${dec_0} 0.30 -0.20 star)
+    run(0 "on a star  +0.300  -0.200" ${OBJECTICA} known --list
+        --orbits ${WORK}/orbits.dat ${WORK}/night_0.star.fits
+        ${WORK}/night_1.fits ${WORK}/night_2.fits)
+    run(0 "   3    2    0    1    -  +0.300  -0.200" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${WORK}/night_0.star.fits
+        ${WORK}/night_1.fits ${WORK}/night_2.fits)
+    run(0 "0 objects, 0 positions kept" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${WORK}/night_0.star.fits
+        ${WORK}/night_1.fits ${WORK}/night_2.fits)
+    run(0 "1 more object with fewer than 3 positions" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${WORK}/night_0.star.fits
+        ${WORK}/night_1.fits ${WORK}/night_2.fits)
+    run(0 "" ${PLANT_KNOWN} plant ${WORK}/night_0.plain.fits
+        ${WORK}/night_0.blended.fits ${ra_0} ${dec_0} 0.30 -0.20 blended)
+    run(0 "spoiled    +0.300  -0.200" ${OBJECTICA} known --list
+        --orbits ${WORK}/orbits.dat ${WORK}/night_0.blended.fits
+        ${WORK}/night_1.fits ${WORK}/night_2.fits)
+    # A frame cut off 5 pixels above the object's place does not hold it:
+    # the object is then predicted on 2 frames, not 3.
+    string(REGEX REPLACE "\\..*" "" y_whole "${y_1}")
+    math(EXPR cut "${y_whole} - 5")
+    run(0 "" ${PLANT_KNOWN} crop ${WORK}/night_1.fits
+        ${WORK}/night_1.cut.fits 100000 ${cut})
+    run(0 "   2    2    0    0    -  +0.300  -0.200" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${WORK}/night_0.fits
+        ${WORK}/night_1.cut.fits ${WORK}/night_2.fits)
+    run(0 "found      +0.300  -0.200" ${OBJECTICA} known --list
+        --orbits ${WORK}/orbits.dat ${night})
+    run(0 "1 object, 2 positions kept, 1 dropped" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${night_wrong})
+    run(0 "dropped    +1.800  -0.200" ${OBJECTICA} known --list
+        --orbits ${WORK}/orbits.dat ${night_wrong})
+    # With the circle drawn tighter than the offset nothing answers.
+    run(0 "0 objects, 0 positions kept" ${OBJECTICA} known --measure
+        --search 0.2 --orbit-sigma 0 --orbits ${WORK}/orbits.dat ${night})
+    # A table whose frame was never solved is refused.
+    run(0 "" ${OBJECTICA} extract -o ${WORK}/unsolved.sources.fits
+        ${WORK}/field.fits)
+    run(fail "was not solved" ${OBJECTICA} known --measure
+        --orbits ${WORK}/orbits.dat ${WORK}/unsolved.sources.fits)
+    set(ENV{OBJECTICA_DATA} ${WORK}/data)
 endif()
 run(fail "go together" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
     --ra 148.1 --date 2026-11-03T06:00:00)

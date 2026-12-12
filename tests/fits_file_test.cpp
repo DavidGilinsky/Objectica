@@ -36,11 +36,63 @@ check_pixels(const Fits_frame &frame, double base, const std::string &tag)
     test::check(all, tag + ": every pixel has its expected value");
 }
 
+// A table with columns of words beside columns of numbers comes back as
+// written: the words whole, an empty word empty, and the numbers exact.
+void
+test_table_with_words()
+{
+    using namespace objectica;
+    Fits_table table;
+    table.name = "KNOWN";
+    Table_column names;
+    names.name = "OBJECT";
+    names.is_text = true;
+    names.text = {"(1241)", "", "2014 HK714 with a long tail"};
+    Table_column values;
+    values.name = "RES_RA";
+    values.unit = "arcsec";
+    values.values = {0.125, -3.5, 1.0e-7};
+    Table_column whole;
+    whole.name = "ROW";
+    whole.integer = true;
+    whole.values = {7.0, -1.0, 123456.0};
+    table.columns = {names, values, whole};
+    const std::string path = "fits_file_test_words.fits";
+    write_fits_table(path, Header(), {}, {}, table);
+    Header primary;
+    const Fits_table back = read_fits_table(path, "KNOWN", primary);
+    std::remove(path.c_str());
+    test::check_eq(back.columns.size(), std::size_t(3), "words: 3 columns");
+    const Table_column *object = back.column("OBJECT");
+    test::check(object != nullptr && object->is_text &&
+        object->text == names.text && object->values.empty(),
+        "words: the column of words comes back whole");
+    test::check_eq(object != nullptr ? object->rows() : 0, std::size_t(3),
+        "words: 3 rows");
+    const Table_column *res = back.column("RES_RA");
+    test::check(res != nullptr && !res->is_text && res->unit == "arcsec" &&
+        res->values == values.values, "words: the numbers are exact");
+    const Table_column *row = back.column("ROW");
+    test::check(row != nullptr && row->integer &&
+        row->values == whole.values, "words: the whole numbers too");
+    // Columns of unequal length are refused, words or numbers.
+    table.columns[0].text.pop_back();
+    bool refused = false;
+    try {
+        write_fits_table(path, Header(), {}, {}, table);
+    } catch (const std::runtime_error &) {
+        refused = true;
+    }
+    std::remove(path.c_str());
+    test::check(refused, "words: a short column of words is refused");
+}
+
 }  // namespace
 
 int
 main()
 {
+    test_table_with_words();
     const std::vector<test::Fixture_card> cards = {
         test::text_card("IMAGETYP", "Light Frame"),
         test::text_card("OBJECT", "It's a test"),
