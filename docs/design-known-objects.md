@@ -879,6 +879,13 @@ writes them as `<name>.draft.xml` and `.psv` and the command still fails.
   from the table's numbers: 0 fields differ. Printing moved a position by
   at most 0.018 arcsecond and a magnitude by at most 0.005.
 
+- Independent check 3, the IAU's own validator (the Python package
+  `iau-ades`, version 0.1.3): `valsubmit.py` says "submit is OK" of the
+  XML. Its converter `psvtoxml.py` turns Objectica's PSV into XML that it
+  also passes, and that XML holds the same header and the same 110
+  observations, field for field, as the XML Objectica wrote. It refuses
+  the same file with the version changed to 2017.
+
 **Tests.** 3 unit test programs (number printing and both writers and
 readers against text typed by hand; 1 fault at a time against each rule;
 building a report and the application's rules), and the end-to-end test,
@@ -898,9 +905,6 @@ form `2023AB` was accepted, and is now refused.
 
 **Limits.**
 
-- The IAU's own validator (the Python package `iau-ades`) was not run: it
-  is not installed here. It wraps the same schema, so its verdict on layer
-  1 should not differ, but that is untested.
 - Nothing was posted to the MPC's test endpoint, so what the MPC's
   further checks make of such a file is unknown. That is milestone 4.
 - The record of what has been reported (section 7.2's last paragraph) is
