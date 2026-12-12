@@ -222,6 +222,7 @@ add_library(obj_orbit STATIC
     src/orbit/earth_approx.cpp
     src/orbit/earth_orientation.cpp
     src/orbit/eop_file.cpp
+    src/orbit/known_objects.cpp
     src/orbit/orbit_file.cpp
     src/orbit/precise.cpp
     src/orbit/screening.cpp
@@ -293,7 +294,8 @@ if(OBJ_BUILD_TESTS)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()
     foreach(name time_scales earth_orientation site_position designation
-        orbit_file two_body screening eop_file precise assist)
+        orbit_file two_body screening eop_file precise assist
+        known_objects)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -345,10 +347,13 @@ if(OBJ_BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests)
     target_link_libraries(make_test_frames PRIVATE
         obj_solve obj_catalog obj_extract obj_frame PkgConfig::CFITSIO)
+    add_executable(plant_known tests/plant_known.cpp)
+    target_link_libraries(plant_known PRIVATE obj_solve obj_frame)
     add_test(NAME cli_selection_workflow
         COMMAND ${CMAKE_COMMAND}
             -DOBJECTICA=$<TARGET_FILE:objectica>
             -DMAKE_FRAMES=$<TARGET_FILE:make_test_frames>
+            -DPLANT_KNOWN=$<TARGET_FILE:plant_known>
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/workflow_test
             -DDIALECTS=${CMAKE_CURRENT_SOURCE_DIR}/config/dialects.json
             -DWITH_ASSIST=${OBJ_WITH_ASSIST}

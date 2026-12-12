@@ -143,12 +143,23 @@ void write_fits_bytes(const std::string &path, long width, long height,
     const std::vector<std::string> &history);
 
 // One column of a table: a name, a unit, and a number per row. Whole-number
-// columns are stored as 32-bit integers, the rest as doubles.
+// columns are stored as 32-bit integers, the rest as doubles. A column of
+// words has `is_text` set and its rows in `text`, with `values` left
+// empty; it is stored as characters, as wide as its longest row. Spaces
+// at the end of a word are not kept: FITS pads with them.
 struct Table_column {
     std::string name;
     std::string unit;
     bool integer = false;
     std::vector<double> values;
+    bool is_text = false;
+    std::vector<std::string> text;
+
+    std::size_t
+    rows() const
+    {
+        return is_text ? text.size() : values.size();
+    }
 };
 
 struct Fits_table {

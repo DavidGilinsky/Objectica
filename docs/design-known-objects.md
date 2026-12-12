@@ -8,7 +8,7 @@
                  order of building.
   Created:       2026-12-11
   Last Modified: 2026-12-12
-  Version:       0.5 (draft for review; steps 1 to 5 of 10 built)
+  Version:       0.6 (draft for review; steps 1 to 6 of 10 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -568,6 +568,152 @@ objects, and never lowered.
 What residual the MPC counts as too large for a code application is not
 stated in any saved source (MPC report, open item 13).
 
+#### As built (step 6)
+
+Built 2026-12-12. `src/orbit/known_objects.cpp` holds the arithmetic
+(predictions per frame, matching, residuals, the track test, the
+summaries) on plain numbers, so it is tested with a stand-in ephemeris and
+no data file. `objectica known --measure <sources.fits>...` reads a
+night's solved tables, and more than 1 table implies it. `--list` prints
+every position, and `-o` writes the `KNOWN` table: 1 row for each frame an
+object is predicted on, with the outcome in words. For that,
+`write_fits_table` and `read_fits_table` in `obj_frame` gained columns of
+words.
+
+What differs from sections 5.1 and 6 as designed:
+
+- **The circle has a ceiling of 6 arcseconds.** On real frames a source
+  whose fit had gone wrong claimed an uncertainty of arcminutes, and
+  under "3 times the combined uncertainty" it answered to predictions
+  hundreds of arcseconds away. In the first run on 72 frames of M1 that
+  produced 267 false "crowded" outcomes and 165 false "on a star"; with
+  the ceiling, 0 and 14.
+- **The orbit's own uncertainty is 1 number for every object**, 0.1
+  arcsecond by default (`--orbit-sigma`), since the orbit file carries no
+  covariance. It comes from step 5's comparison with Horizons (39 of 40
+  objects within 0.1).
+- **A source that is blended, saturated or on the frame's edge is set
+  aside** ("spoiled"), as well as one with a reference star on it.
+- **A track of fewer than 3 positions cannot be judged**, and is listed
+  but left out of the night's sums. The command prints, for each object,
+  how many sources chance alone would put in its circles, from each
+  frame's own density of sources.
+- **The night's clock uncertainty is widened** when the objects disagree
+  about the offset by more than their uncertainties allow.
+- **The floor is reported and not applied.** The summary gives the ratio
+  of scatter to claimed uncertainty and the floor that would bring it to
+  1; nothing yet writes that floor back into the uncertainties a report
+  would carry. That belongs with step 7.
+- Candidates are screened at the first, middle and last frame of the
+  night and the 3 lists joined, not at every frame.
+
+**The first run on the archive (DERIVED from the saved outputs,
+`evidence/m3/known/archive_run/`).** The 27 archive sequences that hold a
+screened object and lie where the local star catalog is installed
+(declination +17 and north; IC 1805's 404 frames left out) were solved
+from raw, uncalibrated frames: up to 16 frames spread over each sequence,
+and all 72 of the first M1 night. 450 tables came out; the sampled pass
+logged 361 solved and 36 refused. 15 sequences south of +17, with 98 of
+the 242 cases, were not run. The counts below are of objects stage 2
+puts on a frame, to each night's own faint limit, so they are not the
+screening's cases counted again.
+
+| | |
+|---|---|
+| Rows (an object predicted on a frame) | 2849, in 23 sequences |
+| Object-in-sequence cases / distinct objects | 95 / 59 |
+| Found and kept / dropped by the track test | 794 / 6 |
+| Set aside: spoiled / on a star | 62 / 19 |
+| Not found | 1968 |
+
+How often an object was found, by predicted V (300 s raw frames for most):
+
+| Predicted V | Rows | Found | Fraction |
+|---|---|---|---|
+| 11 to 12 | 9 | 9 | 1.00 |
+| 14 to 15 | 15 | 15 | 1.00 |
+| 17 to 18 | 469 | 296 | 0.63 |
+| 18 to 19 | 1487 | 451 | 0.30 |
+| 19 to 20 | 869 | 23 | 0.03 |
+
+46 cases had 3 or more positions (758 positions). Their mean residuals,
+measured less predicted, in arcseconds; 0 is agreement:
+
+| | Median | Median size | 90th percentile of size | Largest |
+|---|---|---|---|---|
+| Right ascension (times cos dec) | +0.050 | 0.119 | 0.410 | 0.980 |
+| Declination | -0.003 | 0.053 | 0.329 | 0.885 |
+| Along the motion | -0.011 | 0.108 | 0.529 | 0.977 |
+| Across it | -0.002 | 0.065 | 0.331 | 0.806 |
+
+The total (both coordinates) has a median of 0.215; 14 of the 46 are under
+0.1, 24 under 0.25 and none over 1. The 6 cases brighter than V 17.5 have
+a median of 0.056 and a largest of 0.559, the last on a night taken
+through a narrow-band filter.
+
+**The uncertainties claimed are too small along the motion.** Scatter
+about each case's own mean, against what was claimed (1 is right, above 1
+means the claims are too small):
+
+| | Along the motion | Across it |
+|---|---|---|
+| Scatter, arcseconds (root mean square) | 0.562 | 0.426 |
+| Ratio to the claimed uncertainty | 1.76 | 1.17 |
+
+These objects move a median 0.6 arcsecond a minute, so in 300 s each is
+a streak about 3 arcseconds (5 pixels) long, and most are too faint for
+milestone 2 to have tried its trailed model on them. A star's profile
+fitted to a short streak is the likely cause, and it was not tested by
+fitting the trailed model to them. On the best night (M1, 2025-12-15 by
+the archive's date: 72 frames, 19 objects, 581 positions) the ratio over
+both coordinates is 1.52, and 0.295 arcsecond added to every claim would
+bring it to 1.
+
+**The clock.** That M1 night gives -2.6 s, give or take 3.1: what would
+have to be added to the frames' times. No other night constrains it
+better than 11 s. One night stands out: 2 objects of V 18.5 in the Abell
+426 field of 2026-11-08 both sit about 0.4 arcsecond behind their
+predictions, which reads as -45 s, give or take 11. With claims known to
+be 1.5 times too small and 2 faint objects, that is not a finding about
+the clock; it is recorded as unexplained.
+
+**Dysona again.** The 4 frames followed by hand in section 2 give, through
+the program, residuals of (-0.045, -0.028), (-0.044, +0.021), (+0.006,
++0.000) and (+0.051, +0.136). Section 2's measured-less-Horizons figures
+less step 5's stage-2-less-Horizons figures come to the same within 0.001
+(DERIVED). The ratio there is 0.70 over 6 degrees of freedom.
+
+Measuring the M1 night (72 tables, 58 candidates integrated) takes 20 s.
+
+Fault injection (`evidence/m3/known/fault_injection_first.txt` and
+`fault_injection.txt`): of 43 faults put in one at a time, the tests as
+first written caught 34 and missed 5; 3 did not build and 1 was not
+applied. With tests added for the misses and the 4 rewritten, 47 faults
+gave 45 caught and 2 missed, and each of those 2 was then caught alone
+after a further test (a search at declination 60, and the chance figure
+moved into the library). 9 of the 47 are caught only by the end-to-end
+test with JPL's files, which CI does not have.
+
+Limits:
+
+- **Raw frames.** Nothing was calibrated, so hot pixels are among the
+  sources. A calibrated run was not made.
+- **Chance.** In the M1 field chance alone puts 0.68 source in an
+  object's circles over 72 frames. An object "found" once or twice among
+  many frames is as likely chance as real, which is why such tracks are
+  left out of the sums; a track of 3 or 4 among 72 may still hold a
+  chance source that happens to agree within 0.5 arcsecond.
+- **Mean residuals of faint objects are noisy**, so the table of case
+  means mixes orbit error with measurement noise; only the 6 bright cases
+  speak to the orbits and the reduction.
+- **1 rig for all but 1 sequence**, and no near-Earth object: the fastest
+  object moved 0.74 arcsecond a minute.
+- UT1 - UTC was taken as 0 for every frame, the fetched file not reaching
+  these dates (under 0.001 arcsecond at these distances).
+- The end-to-end test of measuring runs only where `OBJ_TEST_JPL` names
+  JPL's files. CI checks the arithmetic through the stand-in and the
+  command's refusals.
+
 ## 7. The report
 
 ### 7.1 Writing ADES
@@ -780,7 +926,8 @@ What step 4 does not do:
 | `obj_data` | data set registry, fetch, verify | all |
 
 Commands: `objectica known <frame or sources.fits>` lists the predicted
-objects and, with a solved source table, the measurements and residuals;
+objects; `objectica known --measure <sources.fits>...` looks for them in a
+night's solved source tables and gives the measurements and residuals;
 `objectica report <night>` writes and validates a report; `objectica data`
 manages the files; `objectica targets <date>` proposes objects for the code
 application.
@@ -850,8 +997,10 @@ Made by David, 2026-12-12:
    Earth's rotation and leap seconds; the reader for UT1 - UTC.
 5. **Done.** ASSIST and REBOUND in the build behind the C file; stage 2;
    state to sky position, tested against the saved Horizons tables.
-6. Matching predictions to sources, residuals, the `KNOWN` table and the
-   night's summary. The archive's 242 cases are the first run.
+6. **Done.** Matching predictions to sources, residuals, the `KNOWN`
+   table and the night's summary. The first run covered the sequences
+   holding 143 of the archive's 242 screened cases, those north of
+   declination +17 less 1 sequence.
 7. ADES writing and both layers of validation; `objectica report`.
 8. The MPC orbits API client and cache; the code application's rules; the
    target planner.
@@ -876,6 +1025,11 @@ The ones that can change this design:
   3 asteroids) differs from ASSIST's (the current one and 16). **Derived**
   in the ephemeris report: under 2 km over a year, 0.0002 arcsecond at 2 au.
   Step 6 will show whether residuals bear that out.
+- Why positions of faint moving objects scatter 1.76 times their claimed
+  uncertainty along the motion (step 6). Fitting the trailed model to
+  them is the first thing to try.
+- The 2026-11-08 Abell 426 night, where 2 faint objects both sit 0.4
+  arcsecond behind their predictions.
 - Which height the site record holds, and which geoid the MPC means.
 - The V to G step for predicted magnitudes.
 - Where the MPC publishes comets' non-gravitational parameters.
