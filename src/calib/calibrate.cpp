@@ -79,8 +79,7 @@ calibrate(const Image &light, const Master &bias, const Master &dark,
     // beyond the last bits.
     if (flat.image != nullptr) {
         const unsigned threads = options.threads == 0 ?
-            std::max(1u, std::thread::hardware_concurrency()) :
-            options.threads;
+            thread_limit() : std::min(options.threads, thread_limit());
         std::vector<std::array<double, 4>> sums(threads + 1,
             std::array<double, 4>{0.0, 0.0, 0.0, 0.0});
         std::atomic<unsigned> next_slot(0);

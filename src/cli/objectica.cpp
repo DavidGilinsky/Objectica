@@ -92,6 +92,8 @@ cmd_info(int argc, char **argv)
     std::cout << "precise positions "
               << (precise.empty() ? "not in this build (no ASSIST)" : precise)
               << "\n";
+    // How many threads a command run this way would start.
+    std::cout << "threads in use    " << objectica::thread_limit() << "\n";
     return EXIT_SUCCESS;
 }
 
@@ -5152,7 +5154,12 @@ print_help(std::ostream &out)
 {
     out << "objectica " << OBJECTICA_VERSION
         << " - solar system object detection and measurement\n\n"
-        << "Usage: objectica [--version | --help] <command> [args]\n\n"
+        << "Usage: objectica [--version | --help] [--threads <n>] <command> "
+           "[args]\n\n"
+        << "--threads holds the program to that many threads; so does the "
+           "environment\nvariable " << objectica::k_threads_variable
+        << ". With neither it uses every core, which suits 1 run at a\n"
+           "time and not several side by side.\n\n"
         << "Commands:\n";
     for (const Command &c : k_commands) {
         std::string name = c.name;
@@ -5169,6 +5176,35 @@ main(int argc, char **argv)
     if (argc < 2) {
         print_help(std::cerr);
         return EXIT_FAILURE;
+    }
+    // How many threads this process may start: --threads before the
+    // command, else the environment variable, else every core. A value
+    // that is not a count is refused, not passed over, since a run
+    // meant to be held to 4 threads and taking 80 is the fault this is
+    // here to prevent.
+    if (const char *named = std::getenv(objectica::k_threads_variable)) {
+        unsigned count = 0;
+        if (!objectica::parse_thread_count(named, count)) {
+            std::cerr << "objectica: " << objectica::k_threads_variable
+                      << " is '" << named << "', which is not a number of "
+                         "threads from 1 up\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (std::strcmp(argv[1], "--threads") == 0) {
+        unsigned count = 0;
+        if (argc < 3 || !objectica::parse_thread_count(argv[2], count)) {
+            std::cerr << "objectica: --threads takes a number of threads "
+                         "from 1 up\n";
+            return EXIT_FAILURE;
+        }
+        objectica::set_thread_limit(count);
+        argc -= 2;
+        argv += 2;
+        if (argc < 2) {
+            print_help(std::cerr);
+            return EXIT_FAILURE;
+        }
     }
     const char *arg = argv[1];
     if (std::strcmp(arg, "--version") == 0) {

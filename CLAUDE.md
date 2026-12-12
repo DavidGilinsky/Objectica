@@ -127,6 +127,13 @@ plants a moving object of known residual into copies of a solved table
 for the workflow test, whose measuring part runs only with `OBJ_TEST_JPL`
 set. Measured on the archive: claimed uncertainties of faint moving
 objects are 1.76 times too small along the motion (open).
+`objectica --threads <n>` or `OBJECTICA_THREADS` holds a process to that
+many threads (`thread_limit` in `src/core/parallel.cpp`). Measured
+(design-extraction-solving.md, section 10.1): 1 solve keeps only 20 of 80
+cores busy because `parallel_ranges` gives each thread 1 fixed range, so
+many solves at once with no limit is the fastest way through many frames
+today; fixing the ranges is the first optimization. When building while a
+long run is going, give `cmake --build --parallel` a number.
 Data tests use invented files through `file://` addresses, and
 `tests/download_test.cpp` starts a web server inside the test on the
 loopback address; neither leaves the machine. The milestone's

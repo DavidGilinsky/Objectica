@@ -69,6 +69,7 @@ target_include_directories(obj_json SYSTEM INTERFACE
 add_library(obj_core STATIC
     src/core/build_info.cpp
     src/core/error_model.cpp
+    src/core/parallel.cpp
     src/core/sha256.cpp)
 target_include_directories(obj_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core
@@ -330,6 +331,24 @@ if(OBJ_BUILD_TESTS)
     add_test(NAME cli_help COMMAND objectica --help)
     set_tests_properties(cli_help PROPERTIES
         PASS_REGULAR_EXPRESSION "Usage: ")
+    add_test(NAME cli_threads COMMAND objectica --threads 3 info)
+    set_tests_properties(cli_threads PROPERTIES
+        PASS_REGULAR_EXPRESSION "threads in use    3\n")
+    add_test(NAME cli_threads_env COMMAND objectica info)
+    set_tests_properties(cli_threads_env PROPERTIES
+        ENVIRONMENT "OBJECTICA_THREADS=7"
+        PASS_REGULAR_EXPRESSION "threads in use    7\n")
+    add_test(NAME cli_threads_outranks_env COMMAND objectica --threads 2 info)
+    set_tests_properties(cli_threads_outranks_env PROPERTIES
+        ENVIRONMENT "OBJECTICA_THREADS=7"
+        PASS_REGULAR_EXPRESSION "threads in use    2\n")
+    add_test(NAME cli_threads_zero COMMAND objectica --threads 0 info)
+    set_tests_properties(cli_threads_zero PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME cli_threads_bad_env COMMAND objectica info)
+    set_tests_properties(cli_threads_bad_env PROPERTIES
+        ENVIRONMENT "OBJECTICA_THREADS=lots" WILL_FAIL TRUE)
+    add_test(NAME cli_threads_no_command COMMAND objectica --threads 4)
+    set_tests_properties(cli_threads_no_command PROPERTIES WILL_FAIL TRUE)
     add_test(NAME cli_info COMMAND objectica info)
     set_tests_properties(cli_info PROPERTIES
         PASS_REGULAR_EXPRESSION "version +${PROJECT_VERSION}")

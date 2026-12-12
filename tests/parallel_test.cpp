@@ -8,9 +8,12 @@
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
+#include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "parallel.hpp"
@@ -53,5 +56,45 @@ main()
         caught = std::string(e.what()) == "boom";
     }
     test::check(caught, "an exception in a worker reaches the caller");
+
+    // The limit bounds how many ranges a call makes, whether the count
+    // was left to the default or asked for.
+    const auto ranges = [](unsigned threads) {
+        std::atomic<int> calls(0);
+        objectica::parallel_ranges(1000, threads, [&](long, long) {
+            ++calls;
+        });
+        return calls.load();
+    };
+    objectica::set_thread_limit(3);
+    test::check_eq(objectica::thread_limit(), 3u, "the limit as set");
+    test::check_eq(ranges(0), 3, "the default takes the limit");
+    test::check_eq(ranges(16), 3, "a count asked for is held to it");
+    test::check_eq(ranges(2), 2, "a count under it is kept");
+    objectica::set_thread_limit(1);
+    test::check_eq(ranges(0), 1, "a limit of 1 runs in the caller");
+    // With no limit set the environment variable is the limit, and one
+    // that is not a count is passed over.
+    objectica::set_thread_limit(0);
+    setenv(objectica::k_threads_variable, "5", 1);
+    test::check_eq(objectica::thread_limit(), 5u, "from the environment");
+    test::check_eq(ranges(0), 5, "the default takes it");
+    objectica::set_thread_limit(2);
+    test::check_eq(ranges(0), 2, "a limit set outranks the environment");
+    objectica::set_thread_limit(0);
+    setenv(objectica::k_threads_variable, "many", 1);
+    const unsigned all = objectica::thread_limit();
+    test::check(all >= 1 && all == std::max(1u,
+        std::thread::hardware_concurrency()),
+        "a variable that is not a count is passed over");
+    unsetenv(objectica::k_threads_variable);
+
+    unsigned parsed = 0;
+    test::check(objectica::parse_thread_count("12", parsed) && parsed == 12,
+        "12 is a count");
+    for (const char *bad : {"", "0", "-3", "4x", " 4", "1.5", "1234567"}) {
+        test::check(!objectica::parse_thread_count(bad, parsed),
+            std::string("not a count: '") + bad + "'");
+    }
     return test::test_result();
 }
