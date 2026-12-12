@@ -6,8 +6,8 @@
                  sets its brightness scale, with the interfaces between
                  those steps and the decisions made.
   Created:       2026-12-10
-  Last Modified: 2026-12-11
-  Version:       1.1 (all of milestone 2 built)
+  Last Modified: 2026-12-12
+  Version:       1.2 (all of milestone 2 built; speed measured)
   License:       GPL-3.0-or-later
 -->
 
@@ -1321,11 +1321,98 @@ point, and prints the scatter, star counts and limiting magnitude.
 
 ## 10. Speed
 
+The program can be held to fewer threads than the machine has cores:
+`objectica --threads <n> <command>`, or the environment variable
+`OBJECTICA_THREADS`, with the option outranking the variable. A value
+that is not a count from 1 up is refused. `objectica info` shows the
+limit in force.
+
 Extraction of 1 frame is a few thousand independent small fits plus 2 passes
 over the pixels, all of which spread across cores. The plate solve is small.
 The expectation is seconds per frame on this machine, to be measured, not
 assumed. Frames of a sequence are independent and run side by side under the
 memory budget in the architecture. Nothing in milestone 2 needs the GPU.
+
+### 10.1 How `solve` uses the machine (measured 2026-12-12)
+
+Measured on a machine of 2 processors with 20 cores each, 80 threads
+with hyperthreading, on raw 61-megapixel frames read over NFS from a warm
+cache. The script is `evidence/perf/scripts/thread_probe.py` and its
+outputs are beside it. 1 frame of 1 field was used for each table, so
+these are figures for that frame and not averages.
+
+**The work does not grow with the thread count, and the cores are not
+kept busy.** 1 solve of an M1 frame (16164 sources) at each thread limit;
+"cores busy" is CPU time over wall time, and 80 would be full use:
+
+| Thread limit | Wall, s | CPU, s | Cores busy |
+|---|---|---|---|
+| 1 | 126.95 | 126.9 | 1.0 |
+| 2 | 73.23 | 127.0 | 1.7 |
+| 4 | 50.49 | 128.4 | 2.5 |
+| 8 | 31.20 | 127.4 | 4.1 |
+| 16 | 18.34 | 127.1 | 6.9 |
+| 40 | 9.27 | 127.8 | 13.8 |
+| 80 | 6.83 | 137.6 | 20.1 |
+
+2 threads already fall short (1.7 where 2 is full use), which a serial
+part alone does not explain at that size. `parallel_ranges` gives each
+thread 1 fixed range, so the likely cause is ranges of unequal cost; that
+was not tested by changing it.
+
+**What the threads do over 1 solve** (sampled every 20 ms from /proc):
+at most 1 thread was running for 49% of the 6.9 s. All 80 ran only from
+2.0 to 2.5 s. From 2.5 to 5.0 s the count fell away (64, 34, 17, 9, 5 in
+successive half seconds), as threads finished their ranges one after
+another. The last 2 s were 1 thread: the end of extraction, then
+matching, fitting and writing.
+
+**Solves side by side do not get in each other's way.** Frames a minute,
+where the ceiling for this frame is about 35 (DERIVED: 80 x 60 / 137):
+
+| Solves at once | Thread limit each | Frames a minute | CPU a frame, s |
+|---|---|---|---|
+| 1 | 80 | 8.5 | 140.6 |
+| 4 | 80 | 20.5 | 144.6 |
+| 14 | 80 | 29.9 | 137.2 |
+| 28 | 80 | 33.6 | 132.8 |
+| 4 | 20 | 14.3 | 139.1 |
+| 14 | 6 | 17.0 | 132.7 |
+| 28 | 3 | 20.0 | 128.0 |
+| 28 | 1 | 10.8 | 116.4 |
+
+With every solve allowed all 80 threads the CPU cost of a frame stays at
+about 137 s however many run, and throughput rises to near the ceiling:
+the idle cores 1 solve leaves are taken up by the others. Holding each
+solve to a share of the cores gives less, because each share is itself
+poorly used. So on this machine today the fastest way through many frames
+is many solves at once with no limit, and the thread limit is for sharing
+the machine with other work, not for speed.
+
+**Some frames cost 9 times as much.** A 600 s narrow-band frame of M1
+(36366 sources, stars 7.55 pixels wide) took 61.6 s and 1206 s of CPU
+alone, against 6.8 s and 138 s. Extraction was 32.7 s of it, the same
+with and without the trailed fits. The remaining 29 s ran on 1 thread,
+after extraction, and ended in a refused solution; which part of solving
+takes it was not found. With 14 solves running at once such frames took a
+median 222 s each and up to 388, and that, not an overloaded machine, is why the first archive run of step
+6 (milestone 3) slowed to a few frames a minute after its first 72.
+
+What this points to, in the order of what it would return:
+
+1. Hand out the work in `parallel_ranges` in small pieces as threads
+   come free, not 1 fixed range each. Extraction's parallel part could
+   then take about half its present time on 80 threads (DERIVED: 137 s
+   of CPU over 80 cores is 1.7 s, against the 3.5 s it spans now).
+2. The serial 29 s in solving a crowded frame, and the serial second
+   and a half around extraction in every frame.
+3. Only then a pool that runs whole frames side by side under a memory
+   budget (architecture, section 3); running several processes already
+   does that job, at 0.55 GB a solve.
+
+Not measured: a cold cache, disk or network limits, the 2 processors'
+separate memory, other rigs' frames, and any command but `solve` and
+`extract`.
 
 ## 11. Testing
 
