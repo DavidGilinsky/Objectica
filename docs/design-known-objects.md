@@ -1198,8 +1198,32 @@ The ones that can change this design:
   in the ephemeris report: under 2 km over a year, 0.0002 arcsecond at 2 au.
   Step 6 will show whether residuals bear that out.
 - Why positions of faint moving objects scatter 1.76 times their claimed
-  uncertainty along the motion (step 6). Fitting the trailed model to
-  them is the first thing to try.
+  uncertainty along the motion (step 6). **Answered in the main,
+  2026-12-12:** they are trailed and were fitted as round stars. In an
+  experiment (`evidence/m3/trail/`), every position of 2 nights' judged
+  tracks was fitted again on the raw frames twice, with only position and
+  flux free: as the frame's star shape, and as that shape drawn along a
+  segment whose length and direction come from the orbit's rate and the
+  exposure. The star fit reproduces step 6's positions within 0.009
+  arcsecond. A ratio of scatter to claimed uncertainty of 1 means the
+  claims are right:
+
+  | Night, exposure | Positions | Trail, star widths | Ratio along, star | Ratio along, trail | Ratio across, star | Ratio across, trail |
+  |---|---|---|---|---|---|---|
+  | M1 2025-12-15, 300 s | 577 | 0.5 to 1.9 | 1.80 | 1.28 | 1.17 | 1.16 |
+  | of those, trails under 0.8 width | 111 | 0.5 to 0.8 | 1.19 | 1.06 | 1.19 | 1.19 |
+  | of those, trails of 0.8 and over | 457 | 0.8 to 1.9 | 1.90 | 1.30 | 1.14 | 1.13 |
+  | M1 2025-12-17, 600 s | 20 | 1.4 to 3.1 | 3.28 | 0.96 | 0.93 | 0.95 |
+
+  The excess grows with the trail's length under the star model and
+  mostly goes under the trailed one. The trailed model does 2 things: it
+  claims a larger uncertainty along the motion (median 0.39 against 0.31
+  arcsecond on the first night), and the positions themselves scatter
+  less (0.52 against 0.55 arcsecond on the first night, 0.62 against 1.02
+  on the second). What is left on the first night, about 1.2 to 1.3 in
+  both directions, is not explained by trailing. Not done: the trailed
+  fit is not in `known --measure`, which works from source tables and has
+  no pixels; 4 of 581 and 2 of 22 fits failed; 1 field, 1 rig, 2 nights.
 - The 2026-11-08 Abell 426 night, where 2 faint objects both sit 0.4
   arcsecond behind their predictions.
 - Which height the site record holds, and which geoid the MPC means.
