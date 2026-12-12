@@ -161,10 +161,13 @@ target_link_libraries(obj_phot PUBLIC obj_core obj_solve)
 
 add_library(obj_orbit STATIC
     src/orbit/designation.cpp
+    src/orbit/earth_approx.cpp
     src/orbit/earth_orientation.cpp
     src/orbit/orbit_file.cpp
+    src/orbit/screening.cpp
     src/orbit/site_position.cpp
-    src/orbit/time_scales.cpp)
+    src/orbit/time_scales.cpp
+    src/orbit/two_body.cpp)
 target_include_directories(obj_orbit PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/orbit)
 target_link_libraries(obj_orbit PUBLIC obj_core obj_frame
@@ -217,7 +220,7 @@ if(OBJ_BUILD_TESTS)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()
     foreach(name time_scales earth_orientation site_position designation
-        orbit_file)
+        orbit_file two_body screening)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)

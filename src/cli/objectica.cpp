@@ -5,7 +5,7 @@
 //                subcommand in the table below.
 // Created:       2026-12-10
 // Last Modified: 2026-12-11
-// Version:       0.5.0
+// Version:       0.6.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <algorithm>
@@ -51,6 +51,7 @@
 #include "observatory.hpp"
 #include "designation.hpp"
 #include "orbit_file.hpp"
+#include "screening.hpp"
 #include "parallel.hpp"
 #include "psf_field.hpp"
 #include "selection.hpp"
@@ -3540,6 +3541,408 @@ cmd_orbits(int argc, char **argv)
     return missing == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+// Where the orbit file is: the option, then $OBJECTICA_ORBITS. Finding and
+// fetching it is the data command's work, which is not built yet.
+std::string
+find_orbit_file(const std::string &from_option)
+{
+    if (!from_option.empty()) {
+        return from_option;
+    }
+    const char *env = std::getenv("OBJECTICA_ORBITS");
+    return env != nullptr ? env : "";
+}
+
+const char *
+screen_status_name(objectica::Screen_status status, bool solved)
+{
+    switch (status) {
+    case objectica::Screen_status::InField:
+        return solved ? "near the frame" : "in the field";
+    case objectica::Screen_status::InMargin:
+        return "in the margin";
+    case objectica::Screen_status::NearEarthReach:
+        return "near-Earth, in reach";
+    }
+    return "";
+}
+
+int
+cmd_known(int argc, char **argv)
+{
+    using namespace objectica;
+    std::string path;
+    std::string orbits_option;
+    std::string copy_path;
+    std::string dialects_option;
+    std::string observatory_option;
+    std::string date_option;
+    std::string output;
+    std::optional<double> ra;
+    std::optional<double> dec;
+    std::optional<double> radius;
+    std::optional<double> faintest;
+    bool every = false;
+    bool geocenter = false;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "--orbits" && has_value) {
+            orbits_option = argv[++i];
+        } else if (arg == "--copy" && has_value) {
+            copy_path = argv[++i];
+        } else if (arg == "--dialects" && has_value) {
+            dialects_option = argv[++i];
+        } else if (arg == "--observatory" && has_value) {
+            observatory_option = argv[++i];
+        } else if (arg == "--date" && has_value) {
+            date_option = argv[++i];
+        } else if (arg == "--ra" && has_value) {
+            ra = std::atof(argv[++i]);
+        } else if (arg == "--dec" && has_value) {
+            dec = std::atof(argv[++i]);
+        } else if (arg == "--radius" && has_value) {
+            radius = std::atof(argv[++i]);
+        } else if (arg == "--faintest" && has_value) {
+            faintest = std::atof(argv[++i]);
+        } else if (arg == "--all") {
+            every = true;
+        } else if (arg == "--geocenter") {
+            geocenter = true;
+        } else if (arg == "-o" && has_value) {
+            output = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica known: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else if (path.empty()) {
+            path = arg;
+        } else {
+            std::cerr << "objectica known: takes one file\n";
+            return EXIT_FAILURE;
+        }
+    }
+    const bool field_named = ra && dec && radius;
+    if ((ra || dec || radius) && !field_named) {
+        std::cerr << "objectica known: --ra, --dec and --radius go "
+                     "together\n";
+        return EXIT_FAILURE;
+    }
+    if (path.empty() && !(field_named && !date_option.empty())) {
+        std::cerr << "Usage: objectica known --orbits <MPCORB.DAT or .gz> "
+                     "[--copy <binary copy>]\n"
+                     "           [--faintest <V> | --all] [--date <UTC>] "
+                     "[--geocenter]\n"
+                     "           [--ra <deg> --dec <deg> --radius <deg>] "
+                     "[-o <table.tsv>]\n"
+                     "           [--observatory <file>] [--dialects "
+                     "<table>] [<frame or sources.fits>]\n"
+                     "Lists the catalogued minor planets predicted in a "
+                     "frame's field at its\n"
+                     "time, by two-body motion: which objects to look for, "
+                     "not where to\n"
+                     "measure them. With no frame, name the field and the "
+                     "date.\n";
+        return EXIT_FAILURE;
+    }
+    const std::string orbit_path = find_orbit_file(orbits_option);
+    if (orbit_path.empty()) {
+        std::cerr << "objectica known: no orbit file; name the MPC's "
+                     "MPCORB.DAT with --orbits or $OBJECTICA_ORBITS\n";
+        return EXIT_FAILURE;
+    }
+
+    // What the frame says: its size, its solution if it has one, its
+    // pointing, its time and its site.
+    Header header;
+    int frame_width = 0;
+    int frame_height = 0;
+    std::optional<Sky_wcs> wcs;
+    std::optional<Utc_time> when;
+    std::string when_source;
+    std::optional<Geodetic> site;
+    std::string site_text = "the Earth's center";
+    std::optional<double> limiting_mag;
+    Screen_field field;
+    std::string field_source;
+    std::vector<std::string> notes;
+    if (!path.empty()) {
+        try {
+            read_fits_table(path, "SOURCES", header);
+            const auto width = header.number("OBJWIDTH");
+            const auto height = header.number("OBJHEIGH");
+            if (width && height) {
+                frame_width = static_cast<int>(*width);
+                frame_height = static_cast<int>(*height);
+            }
+        } catch (const std::runtime_error &) {
+            const Fits_frame frame = read_frame(path, false);
+            header = frame.header;
+            frame_width = static_cast<int>(frame.image.width);
+            frame_height = static_cast<int>(frame.image.height);
+        }
+        const Dialect_table table =
+            load_dialect_table(find_dialect_table(dialects_option));
+        const Frame_meta meta = resolve_frame_meta(header, table);
+        Observatory obs;
+        const std::string obs_path = find_observatory(observatory_option);
+        if (!obs_path.empty()) {
+            obs = load_observatory(obs_path);
+        }
+        const Rig_identity rig = identify_rig(obs, meta, frame_width,
+            frame_height, read_archive_path(obs.archive,
+            std::filesystem::absolute(path).lexically_normal().string()));
+        const Frame_timing timing = resolve_timing(meta, rig.settings);
+        if (timing.mid_exposure) {
+            when = timing.mid_exposure;
+            when_source = "mid-exposure, from the frame";
+            if (timing.suspect) {
+                notes.push_back("the frame's timing is marked suspect");
+            }
+        }
+        const Site_result where = resolve_site(meta, obs, rig.settings);
+        if (where.site != nullptr && !geocenter) {
+            Geodetic g;
+            g.east_longitude = where.site->longitude_deg * k_pi / 180.0;
+            g.latitude = where.site->latitude_deg * k_pi / 180.0;
+            // The observatory file's height is above sea level and this
+            // wants it above the ellipsoid; the tens of meters between
+            // them are far below what screening can see.
+            g.height_m = where.site->elevation_m;
+            site = g;
+            site_text = "site " + where.site->name;
+        } else if (!geocenter) {
+            notes.push_back("the frame's site is not known, so the "
+                "observer is put at the Earth's center and the margin "
+                "widened to cover it");
+        }
+        limiting_mag = header.number("OBJLIMAG");
+        wcs = wcs_from_header(header);
+        if (wcs && frame_width > 0 && frame_height > 0 && !field_named) {
+            // The circle about the frame's middle that reaches its corners.
+            const double cx = 0.5 * (frame_width - 1);
+            const double cy = 0.5 * (frame_height - 1);
+            pixel_to_sky(*wcs, cx, cy, field.ra_deg, field.dec_deg);
+            for (int corner = 0; corner < 4; ++corner) {
+                double cra = 0.0;
+                double cdec = 0.0;
+                pixel_to_sky(*wcs,
+                    (corner & 1) != 0 ? frame_width - 1.0 : 0.0,
+                    (corner & 2) != 0 ? frame_height - 1.0 : 0.0, cra, cdec);
+                field.radius_deg = std::max(field.radius_deg,
+                    sky_separation_deg(field.ra_deg, field.dec_deg, cra,
+                    cdec));
+            }
+            field_source = "the frame's plate solution";
+        } else if (!field_named) {
+            wcs.reset();
+            const auto scale = pixel_scale_arcsec(meta);
+            if (!meta.ra_deg || !meta.dec_deg || !scale ||
+                frame_width <= 0 || frame_height <= 0) {
+                throw std::runtime_error(path + ": no plate solution, and "
+                    "the header lacks the pointing or the pixel scale; "
+                    "name the field with --ra, --dec and --radius");
+            }
+            field.ra_deg = *meta.ra_deg;
+            field.dec_deg = *meta.dec_deg;
+            // The header's pointing can be off, so a tenth of a degree is
+            // added to half the diagonal.
+            field.radius_deg = 0.5 * std::hypot(frame_width, frame_height) *
+                *scale / 3600.0 + 0.1;
+            field_source = "the header's pointing and pixel scale, the "
+                "frame not being solved; 0.1 degree added";
+        }
+    }
+    if (field_named) {
+        if (!(*radius > 0.0) || !(*radius <= 90.0) || !(*dec >= -90.0) ||
+            !(*dec <= 90.0)) {
+            std::cerr << "objectica known: the field named is not a place "
+                         "on the sky\n";
+            return EXIT_FAILURE;
+        }
+        wcs.reset();
+        field.ra_deg = *ra;
+        field.dec_deg = *dec;
+        field.radius_deg = *radius;
+        field_source = "the command line";
+    }
+    if (!date_option.empty()) {
+        when = parse_utc(date_option);
+        if (!when) {
+            std::cerr << "objectica known: '" << date_option
+                      << "' is not a date and time\n";
+            return EXIT_FAILURE;
+        }
+        when_source = "the command line";
+    }
+    if (!when) {
+        throw std::runtime_error(path + ": the frame gives no time; name "
+            "one with --date");
+    }
+
+    Screen_options options;
+    std::string faintest_text = "no limit";
+    if (every) {
+        // No limit.
+    } else if (faintest) {
+        options.faintest_v = *faintest;
+        faintest_text = "V " + number_text(*faintest, 1) +
+            ", from the command line";
+    } else if (limiting_mag) {
+        options.faintest_v = *limiting_mag + 1.0;
+        faintest_text = "V " + number_text(options.faintest_v, 1) +
+            ", the frame's limiting magnitude plus 1";
+    } else {
+        options.faintest_v = 20.0;
+        faintest_text = "V 20.0, the default with no limiting magnitude "
+            "in hand";
+    }
+
+    const Leap_table &leap = Leap_table::built_in();
+    const Geodetic *site_ptr = site ? &*site : nullptr;
+    const Observer observer = approximate_observer(*when, site_ptr, leap);
+    Utc_time after = *when;
+    after.ns += 600LL * 1000000000LL;
+    const Observer later = approximate_observer(after, site_ptr, leap);
+
+    const auto started = std::chrono::steady_clock::now();
+    const Orbit_catalog catalog = copy_path.empty() ?
+        read_orbit_file(orbit_path) :
+        load_orbit_catalog(orbit_path, copy_path);
+    const double load_seconds = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - started).count();
+    const auto screen_started = std::chrono::steady_clock::now();
+    const std::vector<Screen_candidate> found =
+        screen_two_body(catalog, observer, &later, field, options);
+    const double screen_seconds = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - screen_started).count();
+
+    // With a solution every candidate gets its pixel, and only those on
+    // the frame count as in it.
+    struct Row {
+        const Screen_candidate *c;
+        bool has_pixel;
+        double x;
+        double y;
+        bool on_frame;
+    };
+    std::vector<Row> rows;
+    long on_frame = 0;
+    long in_field = 0;
+    long in_margin = 0;
+    long in_reach = 0;
+    long old_orbits = 0;
+    for (const Screen_candidate &c : found) {
+        Row row{&c, false, 0.0, 0.0, false};
+        if (wcs) {
+            row.has_pixel = sky_to_pixel(*wcs, c.at.ra_deg, c.at.dec_deg,
+                row.x, row.y);
+            row.on_frame = row.has_pixel && row.x >= 0.0 && row.y >= 0.0 &&
+                row.x <= frame_width - 1.0 && row.y <= frame_height - 1.0;
+        }
+        on_frame += row.on_frame ? 1 : 0;
+        in_field += c.status == Screen_status::InField ? 1 : 0;
+        in_margin += c.status == Screen_status::InMargin ? 1 : 0;
+        in_reach += c.status == Screen_status::NearEarthReach ? 1 : 0;
+        old_orbits += c.margin_capped ? 1 : 0;
+        rows.push_back(row);
+    }
+
+    std::printf("%-22s%zu from %s, read in %.2f s%s\n", "orbits",
+        catalog.records.size(), orbit_path.c_str(), load_seconds,
+        catalog.from_binary_copy ? " (binary copy)" : "");
+    std::printf("%-22s%s UTC (%s)\n", "time",
+        format_utc(*when, 3).c_str(), when_source.c_str());
+    std::printf("%-22s%s\n", "observer", site_text.c_str());
+    std::printf("%-22sra %.5f  dec %+.5f, radius %.3f deg (%s)\n", "field",
+        field.ra_deg, field.dec_deg, field.radius_deg, field_source.c_str());
+    std::printf("%-22s%s\n", "faintest kept", faintest_text.c_str());
+    std::printf("%-22s%.3f s for every orbit\n", "screened in",
+        screen_seconds);
+    if (wcs) {
+        std::printf("%-22s%zu: %ld on the frame, %ld more inside the "
+            "circle about it,\n%-22s%ld in the margin beyond, %ld "
+            "near-Earth objects kept for their reach\n", "candidates",
+            found.size(), on_frame, in_field - on_frame, "", in_margin,
+            in_reach);
+    } else {
+        std::printf("%-22s%zu: %ld in the field, %ld in the margin beyond, "
+            "%ld near-Earth\n%-22sobjects kept for their reach\n",
+            "candidates", found.size(), in_field, in_margin, in_reach, "");
+    }
+    for (const std::string &n : notes) {
+        std::printf("%-22s%s\n", "note", n.c_str());
+    }
+    std::printf("%-22s%s\n", "what these are", "two-body positions from "
+        "the file's rounded elements and an approximate");
+    std::printf("%-22s%s\n", "", "Earth, good to each object's margin: "
+        "they say what to look for and are");
+    std::printf("%-22s%s\n", "", "never compared with a measurement");
+
+    if (!found.empty()) {
+        std::printf("\n%-13s %5s %10s %10s %8s %8s %7s %5s %6s %6s %5s %5s "
+            "%7s  %s\n", "object", "V", "ra", "dec", "x", "y", "\"/min",
+            "pa", "delta", "r", "phase", "days", "margin\"", "where");
+    }
+    for (const Row &row : rows) {
+        const Screen_candidate &c = *row.c;
+        const Orbit_record &record = catalog.records[c.index];
+        char mag[16] = "    -";
+        if (std::isfinite(c.at.v_mag)) {
+            std::snprintf(mag, sizeof mag, "%5.1f", c.at.v_mag);
+        }
+        char px[32] = "       -        -";
+        if (row.has_pixel && std::fabs(row.x) < 1e6 && std::fabs(row.y) < 1e6) {
+            std::snprintf(px, sizeof px, "%8.1f %8.1f", row.x, row.y);
+        }
+        std::printf("%-13s %s %10.5f %+10.5f %s %7.3f %5.1f %6.3f %6.3f "
+            "%5.1f %5.0f %7.1f  %s%s\n",
+            readable_designation(record).c_str(),
+            mag, c.at.ra_deg, c.at.dec_deg, px, c.rate_arcsec_per_min,
+            c.motion_pa_deg, c.at.delta_au, c.at.r_au, c.at.phase_deg,
+            c.span_days, c.margin_arcsec,
+            row.on_frame ? "on the frame" :
+            screen_status_name(c.status, wcs.has_value()),
+            c.margin_capped ? "; orbit too old to place" : "");
+    }
+    if (old_orbits > 0) {
+        std::printf("\n%ld of these have an orbit so far from its epoch "
+            "that two-body motion cannot\nplace it; each was tested with "
+            "the largest margin allowed, %.1f degree\n", old_orbits,
+            options.largest_margin_deg);
+    }
+
+    if (!output.empty()) {
+        std::FILE *out = std::fopen(output.c_str(), "w");
+        if (out == nullptr) {
+            std::cerr << "objectica known: cannot write " << output << "\n";
+            return EXIT_FAILURE;
+        }
+        std::fprintf(out, "packed\tdesignation\tv_mag\tra_deg\tdec_deg\tx\t"
+            "y\tarcsec_per_min\tpa_deg\tdelta_au\tr_au\tphase_deg\t"
+            "days_from_epoch\tmargin_arcsec\tmargin_capped\tfrom_center_deg\t"
+            "where\n");
+        for (const Row &row : rows) {
+            const Screen_candidate &c = *row.c;
+            const Orbit_record &record = catalog.records[c.index];
+            std::fprintf(out, "%s\t%s\t%.3f\t%.6f\t%.6f\t%.2f\t%.2f\t%.4f\t"
+                "%.2f\t%.6f\t%.6f\t%.3f\t%.2f\t%.2f\t%d\t%.5f\t%s\n",
+                record.packed, readable_designation(record).c_str(),
+                c.at.v_mag, c.at.ra_deg, c.at.dec_deg,
+                row.has_pixel ? row.x : std::nan(""),
+                row.has_pixel ? row.y : std::nan(""),
+                c.rate_arcsec_per_min, c.motion_pa_deg, c.at.delta_au,
+                c.at.r_au, c.at.phase_deg, c.span_days, c.margin_arcsec,
+                c.margin_capped ? 1 : 0, c.from_center_deg,
+                row.on_frame ? "on the frame" :
+                screen_status_name(c.status, wcs.has_value()));
+        }
+        std::fclose(out);
+        std::printf("\n%-22s%s\n", "table written", output.c_str());
+    }
+    return EXIT_SUCCESS;
+}
+
 const Command k_commands[] = {
     {"info", "show version, compiler, and what this build can use",
         cmd_info},
@@ -3564,6 +3967,8 @@ const Command k_commands[] = {
         "a catalog service", cmd_catalog},
     {"orbits", "read the MPC's orbit file and show what it holds, or one "
         "object's orbit", cmd_orbits},
+    {"known", "list the catalogued minor planets predicted in a frame's "
+        "field", cmd_known},
     {"solve", "match a frame's sources to reference stars and fit the "
         "plate solution", cmd_solve},
     {"calibrate", "apply the chosen master dark and flat to a light frame",

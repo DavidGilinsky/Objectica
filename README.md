@@ -33,7 +33,16 @@ tested against ERFA, the IAU reference library's open copy. It places a
 site within 0.11 m of ERFA's answer over 1990 to 2060; 363 m would be
 needed to shift a very close asteroid by 0.01 arcsecond. It also reads the
 Minor Planet Center's orbit file (1.6 million orbits in 2.7 seconds, or
-0.15 second from its own binary copy; `objectica orbits`). What exists:
+0.15 second from its own binary copy; `objectica orbits`), and lists which
+catalogued minor planets should be in a frame's field at its time
+(`objectica known`): all 1.6 million orbits are tested in 0.07 second.
+Those are screening positions, from two-body motion and an approximate
+Earth. Checked against JPL Horizons on 39 real objects in the archive's
+fields they were 7 to 46 arcseconds off, each inside its stated margin.
+A 40th, a near-Earth object passing 0.02 au from the Earth, was 0.9 degree
+off, so near-Earth objects within 2 degrees of a field are kept whatever
+their margin. These positions say what to look for and are not yet good
+enough to judge a measurement. What exists:
 
 The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
