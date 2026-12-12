@@ -126,7 +126,16 @@ ephemeris tests use in place of JPL's files, and `tests/plant_known.cpp`
 plants a moving object of known residual into copies of a solved table
 for the workflow test, whose measuring part runs only with `OBJ_TEST_JPL`
 set. Measured on the archive: claimed uncertainties of faint moving
-objects are 1.76 times too small along the motion (open). Step 7:
+objects are 1.76 times too small along the motion, because they are
+trailed and were fitted as stars. Step 6a mends it: `known --measure
+--frames <folder>` measures each object found again from the frame's
+pixels as the trail of its motion (`src/phot/known_trail.cpp`: length and
+direction from the orbit through the plate solution, position and flux
+fitted, the fit's uncertainty exchanged for the star fit's in the table's
+total). Without `--frames` the tables' star fits stand and the command
+says so. `tests/known_trail_test.cpp` holds it to synthetic trails of
+known place; the command's part runs in the workflow test only with
+`OBJ_TEST_JPL`. About 1.2 remains unexplained (open). Step 7:
 `obj_report` (`src/report/`). `ades.cpp` holds an ADES file as words (the
 text of every value), writes and reads it as XML and PSV, and prints
 numbers by the ADES description's rules (2 significant figures in an
@@ -255,8 +264,9 @@ src/catalog/  reference stars: the catalog interface, proper motion to a
 src/solve/    the tangent-plane projection with SIP distortion, triangle
               matching, the plate solution, and its FITS keywords
 src/phot/     the brightness scale (zero point, color term, limiting
-              magnitude) and a solved frame's sources on the sky with
-              checked uncertainties
+              magnitude), a solved frame's sources on the sky with
+              checked uncertainties, and an object of known motion
+              measured as a trail
 src/orbit/    time scales, the Earth's orientation and a site's position
               in space; MPC designations and the orbit file reader;
               two-body motion, an approximate Earth and the screening of

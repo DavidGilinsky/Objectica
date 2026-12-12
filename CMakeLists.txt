@@ -160,6 +160,7 @@ target_include_directories(obj_solve PUBLIC
 target_link_libraries(obj_solve PUBLIC obj_core obj_extract obj_catalog)
 
 add_library(obj_phot STATIC
+    src/phot/known_trail.cpp
     src/phot/sky_sources.cpp
     src/phot/zero_point.cpp)
 target_include_directories(obj_phot PUBLIC
@@ -300,7 +301,8 @@ if(OBJ_BUILD_TESTS)
         bad_pixels detection background find small_solve profile fit
         psf_field measure reference_catalog catalog_rows catalog_cache
         gaia_catalog projection match solve wcs_cards zero_point
-        error_model frame_quality sky_sources grappa_catalog sha256)
+        error_model frame_quality sky_sources grappa_catalog sha256
+        known_trail)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -393,6 +395,8 @@ if(OBJ_BUILD_TESTS)
     target_link_libraries(make_test_frames PRIVATE
         obj_solve obj_catalog obj_extract obj_frame PkgConfig::CFITSIO)
     add_executable(plant_known tests/plant_known.cpp)
+    target_include_directories(plant_known PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
     target_link_libraries(plant_known PRIVATE obj_solve obj_frame)
     add_test(NAME cli_selection_workflow
         COMMAND ${CMAKE_COMMAND}

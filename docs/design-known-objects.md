@@ -8,7 +8,7 @@
                  order of building.
   Created:       2026-12-11
   Last Modified: 2026-12-12
-  Version:       0.7 (draft for review; steps 1 to 7 of 10 built)
+  Version:       0.8 (draft for review; steps 1 to 7 of 10 and 6a built)
   License:       GPL-3.0-or-later
 -->
 
@@ -532,6 +532,87 @@ said to be.
 
 A source trailed by its own motion during the exposure is already fitted as
 a trail by milestone 2, and its middle is the position at mid-exposure.
+That holds for bright trails only: milestone 2 tries the trailed model on
+a source that is visibly stretched, and a faint minor planet is not. Step
+6a below is what measures those.
+
+#### As built (step 6a): known objects measured as trails
+
+`objectica known --measure --frames <folder>` measures every object it
+finds a second time, from the frame's pixels, as the trail its motion left
+(`src/phot/known_trail.cpp`):
+
+- The trail's length on the sky is the predicted rate times the exposure,
+  and its direction the predicted position angle. Both ends are carried to
+  the detector through the frame's plate solution.
+- The frame's star shape at that place is drawn along that segment and
+  fitted with only the position and the flux free, starting from the
+  table's source. The middle of the segment is the object's place at
+  mid-exposure.
+- The fit's uncertainty replaces the star fit's inside the total the
+  table carries: the frame's own factor is applied to it, and the floor
+  and the plate solution's part are kept. The magnitude moves by the ratio
+  of the 2 fluxes.
+- A trail fit is used only if it is of the source the table found: at
+  least half that source's flux, and no further from it than half the
+  trail's length and 1 star width.
+- Where the trail fit fails or is not used, or the frame is not in the
+  folders given, the table's own measurement stands and the count of such positions is
+  printed. With no `--frames` the command says its positions fit moving
+  objects as stars.
+
+The frame of a table is found by name: the table's name with `.sky.fits`
+or `.sources.fits` replaced by `.fits`. The frame is read and its sky and
+star shape found again, without measuring its other sources. The `KNOWN`
+table gains `TRAILED` and `TRAIL` (the length in arcseconds).
+
+**On synthetic trails of known place** (`tests/known_trail_test.cpp`,
+about 195 faint trails 2 star widths long): fitted as trails their errors
+along the motion are 1.16 times the claim and 1.12 across; fitted as
+stars, 2.62 and 1.28. The trail fit's positions are also closer to the
+truth along the motion (1.07 against 1.47 pixels).
+
+**On the 2 real nights** (`evidence/m3/trail/known_measure/`). A ratio
+of 1 means the claimed uncertainties are right:
+
+| | 2025-12-15, 300 s, from tables | with frames | 2025-12-17, 600 s, from tables | with frames |
+|---|---|---|---|---|
+| Positions measured as trails | none | 589, and 4 kept as stars | none | 31, and 3 kept as stars |
+| Positions kept, dropped | 581, 4 | 584, 1 | 22, 2 | 24, 0 |
+| Scatter over claimed uncertainty | 1.52 | 1.22 | 2.30 | 0.95 |
+| Floor that would bring it to 1 | 0.295" | 0.199" | 0.638" | none needed |
+| Objects' mean residuals differ by, in RA | 0.256" | 0.161" | 0.653" | 0.426" |
+| Clock offset | -2.6 s, give or take 3.1 | -0.6, give or take 2.7 | -38.0, give or take 23.5 | -16.5, give or take 16.9 |
+
+A report written from those 2 nights measured as trails passes both
+layers; its median `rmsRA` is 0.45 arcsecond where step 7's report of
+the same field had 0.36, and its median magnitude is 0.10 brighter, the
+trail fit catching light the star fit left out.
+
+**Limits.**
+
+- The 1.22 that remains on the first night is not explained. The
+  synthetic trails show 1.12 to 1.16 with the right model, so part of it
+  may be how the fit's claim behaves for sources this faint, which is not
+  established.
+- Uniform motion in a straight line over the exposure is assumed, and
+  that the header's exposure is the time the shutter was open.
+- The trail comes from the orbit, so an object whose orbit is poor gets a
+  wrong trail. On synthetic trails a length twice the true one gives
+  worse positions than the right one.
+- 1 field, 1 rig, 2 nights.
+- Measuring from frames reads every frame again: the first night's 72
+  frames of 61 megapixels took 61 seconds, against 12 from the tables
+  alone.
+- The trail fit as wired into the command is tested end to end only where
+  JPL's files are, since predicting needs them; CI runs the arithmetic's
+  tests alone. Fault injection, second pass: of 22 faults, 14 (all those
+  in the library) are caught as CI runs the tests and 7 (in the command)
+  only with JPL's files; 1 of those 7 was run alone after being rewritten
+  to compile. 1 is missed: taking a fit that reported failure, which the
+  check on its flux and place also turns away in every case tried. The
+  first pass (23 faults: 13, 5, 3 missed, 2 not compiled) found that a
+  fit of bare sky could have been used, which that check now prevents.
 
 ### 5.2 By stacking along the motion
 
@@ -916,10 +997,11 @@ form `2023AB` was accepted, and is now refused.
   last frames of a track are its lowest and least certain (0.6 to 0.9
   arcsecond against 0.15 in the middle); choosing by uncertainty within
   thirds of the track would report better positions.
-- The uncertainties reported are the ones step 6 found 1.76 times too
-  small along the motion for faint objects. That is still open, and it
-  matters here: the MPC's stated consequence of understated uncertainties
-  is rejection.
+- A report from tables measured without `--frames` carries the
+  uncertainties step 6 found 1.76 times too small along the motion for
+  faint objects, and the MPC's stated consequence of understated
+  uncertainties is rejection. Step 6a mends most of that; `report` does
+  not yet refuse or mark positions that were not measured as trails.
 - "Fainter than 16" is judged on the predicted V magnitude. The MPC does
   not say which magnitude it means.
 - The longitude in the application's comment line is written east, 0 to
@@ -1172,6 +1254,9 @@ Made by David, 2026-12-12:
    table and the night's summary. The first run covered the sequences
    holding 143 of the archive's 242 screened cases, those north of
    declination +17 less 1 sequence.
+   6a. **Done.** Known objects measured from the frames as the trails
+   their motion left (`known --measure --frames`), after step 6's open
+   question was traced to trailing.
 7. **Done.** ADES writing and both layers of validation; `objectica
    report`; the code application's rules, brought forward from step 8.
 8. The MPC orbits API client and cache; the MPC's lists from its API; the
@@ -1221,9 +1306,10 @@ The ones that can change this design:
   arcsecond on the first night), and the positions themselves scatter
   less (0.52 against 0.55 arcsecond on the first night, 0.62 against 1.02
   on the second). What is left on the first night, about 1.2 to 1.3 in
-  both directions, is not explained by trailing. Not done: the trailed
-  fit is not in `known --measure`, which works from source tables and has
-  no pixels; 4 of 581 and 2 of 22 fits failed; 1 field, 1 rig, 2 nights.
+  both directions, is not explained by trailing. The trailed fit is now
+  in `known --measure --frames` (section 5.1, step 6a). The experiment's
+  own option, `extract --refit`, was in a working tree only and is not in
+  the program.
 - The 2026-11-08 Abell 426 night, where 2 faint objects both sit 0.4
   arcsecond behind their predictions.
 - Which height the site record holds, and which geoid the MPC means.

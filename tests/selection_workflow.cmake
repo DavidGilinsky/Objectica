@@ -471,6 +471,7 @@ if(WITH_ASSIST AND DEFINED ENV{OBJ_TEST_JPL})
         list(GET fields 2 stage)
         list(GET fields 4 ra)
         list(GET fields 5 dec)
+        list(GET fields 6 x_${i})
         list(GET fields 7 y_${i})
         set(ra_${i} ${ra})
         set(dec_${i} ${dec})
@@ -564,6 +565,46 @@ if(WITH_ASSIST AND DEFINED ENV{OBJ_TEST_JPL})
     # With the circle drawn tighter than the offset nothing answers.
     run(0 "0 objects, 0 positions kept" ${OBJECTICA} known --measure
         --search 0.2 --orbit-sigma 0 --orbits ${WORK}/orbits.dat ${night})
+    # Measured from the frames. The object is drawn into a copy of the
+    # frame's pixels at its predicted place, while the table still holds
+    # the source planted 0.30" and 0.20" off: with the frames named, the
+    # position comes from the pixels, as the trail of the object's motion,
+    # and the residual is near 0. Without them, or where no frame is to be
+    # had, the table's own position stands and the report says so.
+    file(MAKE_DIRECTORY ${WORK}/night_frames)
+    foreach(i 0 1 2)
+        run(0 "" ${PLANT_KNOWN} draw ${WORK}/field.fits
+            ${WORK}/night_frames/night_${i}.fits ${x_${i}} ${y_${i}} 1.0e6)
+    endforeach()
+    run(0 "no frames given (--frames)" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${night})
+    run(0 "3 positions on 3 frames measured as the trail of the object's motion"
+        ${OBJECTICA} known --frames ${WORK}/night_frames
+        --orbits ${WORK}/orbits.dat -o ${WORK}/known_trail.fits ${night})
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known_trail.fits TRAILED 0 1 0)
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known_trail.fits TRAILED 2 1 0)
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known_trail.fits RES_RA 0 0.0 0.05)
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known_trail.fits RES_DEC 1 0.0 0.05)
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known_trail.fits KEPT 2 1 0)
+    run(0 "" ${PLANT_KNOWN} expect ${WORK}/known.fits TRAILED 0 0 0)
+    # Frames that do not hold the object (the field as it was): the fit
+    # finds no such source there, and the table's measurement stands.
+    file(MAKE_DIRECTORY ${WORK}/empty_frames)
+    foreach(i 0 1 2)
+        file(COPY_FILE ${WORK}/field.fits ${WORK}/empty_frames/night_${i}.fits)
+    endforeach()
+    run(0 "0 positions on 3 frames measured as the trail" ${OBJECTICA} known
+        --frames ${WORK}/empty_frames --orbits ${WORK}/orbits.dat ${night})
+    run(0 "dRA +0.300\"  dDec -0.200\"" ${OBJECTICA} known
+        --frames ${WORK}/empty_frames --orbits ${WORK}/orbits.dat ${night})
+    # The folder the tables are in holds no frames of theirs: a table is
+    # not taken for its own frame.
+    run(0 "no frame named night_" ${OBJECTICA} known
+        --frames ${WORK} --orbits ${WORK}/orbits.dat ${night})
+    run(0 "(3 frames)" ${OBJECTICA} known --frames ${WORK}/dark
+        --orbits ${WORK}/orbits.dat ${night})
+    run(0 "dRA +0.300\"  dDec -0.200\"" ${OBJECTICA} known
+        --frames ${WORK}/dark --orbits ${WORK}/orbits.dat ${night})
     # The night as a report for the Minor Planet Center. The table above
     # was measured with no rig known. Its times are suspect for that, so
     # nothing of it is reported; and when they are let in, the report is

@@ -56,9 +56,13 @@ imply about the clock, and whether the claimed uncertainties hold up. A
 first run on 450 raw frames of the archive found objects in 63% of the
 frames where they were predicted at V 17 to 18 and in 30% at V 18 to 19.
 The 6 objects brighter than V 17.5 came out a median 0.06 arcsecond from
-their orbits. Positions of faint moving objects scatter 1.8 times their
-claimed uncertainty along the direction of motion, which is not yet
-corrected. `objectica report` writes those positions as a report for the
+their orbits. Positions of faint moving objects scattered 1.8 times their
+claimed uncertainty along the direction of motion. The cause is that they
+trail during the exposure and were fitted as round stars. Given the
+frames (`known --measure --frames`), each object is measured again as a
+trail whose length and direction come from its orbit; on 2 real nights
+that took the ratio of scatter to claimed uncertainty from 1.52 to 1.22
+and from 2.30 to 0.95, where 1 means the claims are right. `objectica report` writes those positions as a report for the
 Minor Planet Center in its ADES format, as XML and as PSV (the same content
 with bars between fields), and checks it twice before calling it valid:
 against the MPC's own schema, and against the MPC's rules that the schema
