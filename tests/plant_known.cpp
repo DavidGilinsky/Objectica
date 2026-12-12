@@ -6,10 +6,12 @@
 //                frame's time moved, or with 1 invented source added at a
 //                stated place on the sky, so that a night of tables with a
 //                moving object of known residual can be made from 1 table.
+//                It also writes an invented KNOWN table outright, so that
+//                'objectica report' is tested where JPL's files are not.
 //                Not part of the program.
 // Created:       2026-12-12
 // Last Modified: 2026-12-12
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <cmath>
@@ -44,6 +46,63 @@ retimed(const Header &header, double seconds)
         out.add(card);
     }
     return out;
+}
+
+// A KNOWN table as 'known --measure -o' writes one, with what a report
+// reads: `objects` numbered objects from (`first`), each on `nights` nights 2
+// days apart with `each` positions 10 minutes apart, all found, kept and
+// judged, from a rig named Test-Rig. Every value is invented.
+Fits_table
+invented_known(int objects, int nights, int each, bool near_earth,
+    int first)
+{
+    Fits_table table;
+    table.name = "KNOWN";
+    const char *k_text[] = {"OBJECT", "NAME", "FRAME", "UTC", "OUTCOME",
+        "RIG", "CATALOG", "BAND"};
+    const char *k_numbers[] = {"RA", "DEC", "SIGMA_RA", "SIGMA_DEC", "MAG",
+        "SIGMA_MAG", "KEPT", "JUDGED", "EXPTIME", "RMSFIT", "NSTARS",
+        "PRED_V", "NEO", "NUMBERED", "TIMESUS"};
+    for (const char *name : k_text) {
+        Table_column column;
+        column.name = name;
+        column.is_text = true;
+        table.columns.push_back(column);
+    }
+    for (const char *name : k_numbers) {
+        Table_column column;
+        column.name = name;
+        table.columns.push_back(column);
+    }
+    const Utc_time start = *parse_utc("2026-01-02T03:04:05.674");
+    for (int o = 0; o < objects; ++o) {
+        char packed[16];
+        std::snprintf(packed, sizeof packed, "%05d", first + o);
+        for (int n = 0; n < nights; ++n) {
+            for (int k = 0; k < each; ++k) {
+                const Utc_time when = add_seconds(start,
+                    2.0 * 86400.0 * n + 600.0 * k);
+                const std::string words[] = {packed,
+                    "(" + std::to_string(first + o) + ")",
+                    "frame_" + std::to_string(n) + "_" + std::to_string(k) +
+                    ".fits", format_utc(when, 6), "found", "Test-Rig",
+                    "Gaia3E", "Gaia G"};
+                for (int c = 0; c < 8; ++c) {
+                    table.columns[static_cast<std::size_t>(c)].text
+                        .push_back(words[c]);
+                }
+                const double numbers[] = {10.0 + o + 0.5 * n + 0.001 * k,
+                    20.0 + 0.0005 * k, 0.137, 0.212, 17.4567, 0.0832, 1.0,
+                    1.0, 300.0, 0.0412, 2345.0, 17.2,
+                    near_earth ? 1.0 : 0.0, 1.0, 0.0};
+                for (int c = 0; c < 15; ++c) {
+                    table.columns[static_cast<std::size_t>(8 + c)].values
+                        .push_back(numbers[c]);
+                }
+            }
+        }
+    }
+    return table;
 }
 
 }  // namespace
@@ -126,6 +185,13 @@ main(int argc, char **argv)
             write_fits_table(argv[3], out, {}, {}, table);
             return EXIT_SUCCESS;
         }
+        if (mode == "known" && (argc == 7 || argc == 8)) {
+            write_fits_table(argv[2], Header(), {}, {},
+                invented_known(std::atoi(argv[3]), std::atoi(argv[4]),
+                std::atoi(argv[5]), std::atoi(argv[6]) != 0,
+                argc == 8 ? std::atoi(argv[7]) : 1000));
+            return EXIT_SUCCESS;
+        }
         if (mode == "expect" && argc == 7) {
             // 1 number of a KNOWN table against what it should be.
             Header header;
@@ -151,6 +217,8 @@ main(int argc, char **argv)
             "<seconds>\n       plant_known plant <in> <out> <ra> <dec> "
             "<d_ra arcsec> <d_dec arcsec> [star|blended]\n"
             "       plant_known crop <in> <out> <width> <height>\n"
+            "       plant_known known <out.fits> <objects> <nights> "
+            "<positions a night> <near-Earth: 0 or 1> [first number]\n"
             "       plant_known expect <known.fits> <column> <row> <value> "
             "<tolerance>\n");
         return EXIT_FAILURE;

@@ -8,7 +8,7 @@
                  order of building.
   Created:       2026-12-11
   Last Modified: 2026-12-12
-  Version:       0.6 (draft for review; steps 1 to 6 of 10 built)
+  Version:       0.7 (draft for review; steps 1 to 7 of 10 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -764,6 +764,169 @@ exposure. The MPC refuses a resubmitted tracklet that drops an observation
 of the one it overlaps, and asks to be contacted before remeasurements are
 sent.
 
+#### As built (step 7)
+
+Library `obj_report` (`src/report/`) and the command `objectica report`.
+Nothing is sent to the MPC by any of it.
+
+**The file as words.** `ades.cpp` holds an ADES file as the text of its
+values: header groups with their children, and observations as ordered
+fields. The MPC's rules are about that text (how many digits, which codes),
+so a file about to be written and a file read from disk go through the same
+checks. It writes and reads both forms. PSV columns are the fields any
+observation has, in the order the schema fixes; the MPC "convert[s] PSV
+submissions to XML for validation", so the command reads its own PSV back,
+turns it into XML and refuses to go on unless that equals the XML it wrote.
+
+**Printing numbers.** An uncertainty is printed with 2 significant figures
+and never as 0. A position takes the decimals of the description's formula,
+"DP = CEILING(1 - LOG10(SIGMA))", with the uncertainty in degrees; for
+right ascension that is the uncertainty on the sky over the cosine of
+declination. An uncertainty of 0.1 to 0.36 arcsecond gives 6 decimals of a
+degree, as the description's own example says. Magnitudes follow the same
+formula, held to 1 to 3 decimals. Times are printed to 0.01 second.
+
+**Which positions.** `report` reads `KNOWN` tables and takes the rows
+found, kept and of a judged track (3 or more positions). Then, by choices
+made here and not by a source:
+
+- positions whose frame time is marked suspect are left out
+  (`--suspect-times` lets them in);
+- nights are told apart by gaps of more than 12 hours;
+- an object with fewer than 3 positions on a night is left out;
+- of more than 5 on a night, 5 are reported, spread evenly through the
+  track with both ends kept (`--per-night`), following "Reporting more than
+  five measurements in a single night is generally not useful".
+
+What is left out is listed. An object reported on more than 1 night gets a
+`trkSub` for each night's tracklet (`trk0001` and so on).
+
+**The header** comes from the observatory file: a `report` section
+(observatory code, or none for `XXX`; submitter, observers, measurers;
+where the site's position came from) and each rig's `telescope` (design,
+aperture, detector, and `mode`, the MPC's code for the kind of detector). A
+report is refused when any of it is missing; nothing is assumed and nothing
+personal is compiled in. Each rig makes its own block, since the telescope
+is part of the header. `rmsTime` and `uncTime` are written only when the
+rig's time rule states them.
+
+**What `known --measure -o` now records** for this: the rig, the star
+catalog's MPC name, the band of the brightness scale, the exposure, the
+plate solution's fit and star count, the object's near-Earth and numbered
+flags from the orbit file, and whether the frame's time is suspect. A
+`KNOWN` table written before this step lacks those columns and is refused.
+The band is recorded as the solution names it ("Gaia G") and `report` turns
+it into the MPC's code (`G`); a scale it has no code for is refused. The
+first real run caught this: the name went out as the band, and both layers
+refused all 110 lines.
+
+**Layer 1, the schema.** `check_ades_schema` applies `submit.xsd` with
+libxml2. The schema is the `ades` data set: `objectica data fetch ades`
+brings it from the IAU-ADES repository and installs it only if it reads as
+a schema naming the `ades` element and a version. The copy fetched on
+2026-12-12 is byte for byte the one saved on 2026-12-08 (same SHA-256).
+With no schema at hand `report` stops and says how to get it; `--no-schema`
+checks the rules alone, and what it writes is then named a draft.
+
+**Layer 2, the rules** (`check_ades_rules`), each with its source in the
+header of `ades_check.hpp`: values of `mode`, `astCat`, `photCat`, `band`
+and `notes` from the MPC's lists; `stn` equal to the header's code; at most
+2 significant figures in `rmsRA`, `rmsDec` and `rmsMag`; no single position
+of an object on a night; no 2 positions at 1 time, and none within 5
+seconds and 2 arcseconds unless `fltr` differs; names as initials and
+surname; no `|` and no `@` in any value; no location fields; `trkSub` not
+in the form of a designation. Warnings, which do not make a file invalid: 2
+positions on a night, 2 nights of an object with no `trkSub`, a deprecated
+catalog or note, more decimals than the uncertainty supports.
+
+The MPC's lists are `config/ades_values.json`: 11 modes, 70 catalogs, 58
+bands and 41 notes, made by `evidence/m3/ades/scripts/make_ades_values.py`
+from the saved MPC page (tables dated 2026-12-08) and compared with it by
+the same script. Refreshing them from the MPC's API belongs to step 8,
+with the rest of the API client.
+
+**The code application** (`--application`): the header gains the comment
+line with the site's position in the MPC's form, and `check_application`
+requires code `XXX`, that line, and at least 10 objects that are each
+numbered, flagged near-Earth in the orbit file, predicted fainter than V
+16, on 2 nights, with 3 or more positions and at least 1 magnitude on each.
+More than 5 on a night, or nights more than a week apart, draw warnings.
+These rules were to come in step 8 and were built here, since the report
+is where they are checked.
+
+**The result.** Files are written only when both layers pass. `--draft`
+writes them as `<name>.draft.xml` and `.psv` and the command still fails.
+`report --check <file>` runs both layers on any ADES file, XML or PSV.
+
+**Measured, 2026-12-12** (outputs under `evidence/m3/ades/`):
+
+- The MPC's own 2 sample files fail layer 1 on the 2 points the research
+  found with `xmllint`: the version 2017 and an `ra` of `+0.1`. Layer 2
+  adds that their band `w` is deprecated, their note `l` is not in the
+  list, and each of their 4 objects has a single position.
+- 3 nights of the M1 field (2025-12-15 to 17, the tables of step 6 measured
+  again): 606 positions offered; 22 left out for suspect times; 1 object's
+  2 positions on a night left out; 110 positions of 22 numbered objects
+  reported, 3 to 5 an object a night, 1 object on 2 nights. Both layers
+  pass with no warning. The report's uncertainties run from 0.09 to 0.93
+  arcsecond (median 0.37 in right ascension, 0.31 in declination) and its
+  magnitudes from 16.8 to 18.7.
+- Independent check 1: `xmllint --schema` on the written XML says it
+  validates. It is another program over the same libxml2.
+- Independent check 2: a Python script sharing no code with Objectica
+  (`scripts/check_report.py`) found each of the 110 PSV lines again in the
+  3 `KNOWN` tables read with astropy and recomputed every printed value
+  from the table's numbers: 0 fields differ. Printing moved a position by
+  at most 0.018 arcsecond and a magnitude by at most 0.005.
+
+**Tests.** 3 unit test programs (number printing and both writers and
+readers against text typed by hand; 1 fault at a time against each rule;
+building a report and the application's rules), and the end-to-end test,
+which writes reports from an invented `KNOWN` table, a valid 10-object
+application among them, and so runs where JPL's files are not. The MPC's
+schema is tested only where `OBJ_TEST_ADES_XSD` names it; a stand-in schema
+written by the tests takes its place elsewhere, CI included. Fault
+injection, 2 passes: the first, of 83 faults, had 65 caught by the tests as
+CI runs them, 8 only with JPL's files or the schema named, 4 missed and 6
+that did not compile or apply. After tests were added and those faults
+rewritten, of 86 faults 80 are caught as CI runs the tests and 5 only with
+JPL's files (they are in what `known --measure` records, which needs an
+integration). 1 is missed: the command's check that its own PSV reads back
+as its XML, which no input can make fail while the writer and reader
+agree. 1 of the first pass's misses was a real gap: a `trkSub` of the
+form `2023AB` was accepted, and is now refused.
+
+**Limits.**
+
+- The IAU's own validator (the Python package `iau-ades`) was not run: it
+  is not installed here. It wraps the same schema, so its verdict on layer
+  1 should not differ, but that is untested.
+- Nothing was posted to the MPC's test endpoint, so what the MPC's
+  further checks make of such a file is unknown. That is milestone 4.
+- The record of what has been reported (section 7.2's last paragraph) is
+  not built. Nothing is sent yet; it comes with submission.
+- Station codes are not checked against the MPC's list, and a number is
+  not checked to name a real object beyond its having come from the orbit
+  file.
+- The 5 positions are chosen by time alone. On the M1 night the first and
+  last frames of a track are its lowest and least certain (0.6 to 0.9
+  arcsecond against 0.15 in the middle); choosing by uncertainty within
+  thirds of the track would report better positions.
+- The uncertainties reported are the ones step 6 found 1.76 times too
+  small along the motion for faint objects. That is still open, and it
+  matters here: the MPC's stated consequence of understated uncertainties
+  is rejection.
+- "Fainter than 16" is judged on the predicted V magnitude. The MPC does
+  not say which magnitude it means.
+- The longitude in the application's comment line is written east, 0 to
+  360, as in the MPC's example. Whether a west longitude is also taken is
+  not stated in the saved pages.
+- No application report was built from real frames: the archive holds no
+  set of 10 near-Earth asteroids on 2 nights. That needs the planner and 2
+  fresh nights.
+- 1 rig, 1 field. Comets and unnumbered objects with temporary
+  designations are not handled.
+
 ### 7.3 The code application
 
 Requirement R-506. The report for an application has extra rules (MPC
@@ -801,7 +964,9 @@ GRAPPA3E.
 
 `src/data/data_sets.cpp` (library `obj_data`) holds the registry, and
 `objectica data` lists the sets, `data fetch <set>` fetches one, and
-`data check` reads every installed file through. 4 sets are built:
+`data check` reads every installed file through. 4 sets were built in
+step 4, and step 7 added a fifth, `ades` (the MPC's report schema,
+`submit.xsd`, from the IAU-ADES repository on GitHub):
 
 | Set | Files | From |
 |---|---|---|
@@ -810,8 +975,9 @@ GRAPPA3E.
 | `earth` | `finals2000A.daily` | IERS, through the U.S. Naval Observatory |
 | `leap` | `tai-utc.dat`, `bulletinC.txt` | the U.S. Naval Observatory and IERS |
 
-The MPC's lists of bands, catalogs and codes and the ADES schema are not in
-it yet; they come with the report (step 7).
+The MPC's lists of bands, catalogs, modes and notes ship as
+`config/ades_values.json`, made from the saved MPC page (section 7.2);
+fetching them from the MPC's API comes with the API client in step 8.
 
 How a fetch goes, which is where requirement R-608 is met on the command
 line:
@@ -922,13 +1088,14 @@ What step 4 does not do:
 | Library | Holds | New in this milestone |
 |---|---|---|
 | `obj_orbit` | time scales, Earth orientation, site position (built); orbit file reader and cache; designations; two-body screening; the C file over ASSIST; state to sky position; H, G brightness | all but the first |
-| `obj_report` | ADES records, XML and PSV writers, schema and rule validation, the record of what was reported | all |
+| `obj_report` | ADES as XML and PSV, schema and rule validation, the choice and printing of positions, the code application's rules (built); the record of what was reported (with submission, milestone 4) | all |
 | `obj_data` | data set registry, fetch, verify | all |
 
 Commands: `objectica known <frame or sources.fits>` lists the predicted
 objects; `objectica known --measure <sources.fits>...` looks for them in a
 night's solved source tables and gives the measurements and residuals;
-`objectica report <night>` writes and validates a report; `objectica data`
+`objectica report <known.fits>... -o <name>` writes and validates a
+report, and `report --check <file>` validates one that exists; `objectica data`
 manages the files; `objectica targets <date>` proposes objects for the code
 application.
 
@@ -1001,8 +1168,9 @@ Made by David, 2026-12-12:
    table and the night's summary. The first run covered the sequences
    holding 143 of the archive's 242 screened cases, those north of
    declination +17 less 1 sequence.
-7. ADES writing and both layers of validation; `objectica report`.
-8. The MPC orbits API client and cache; the code application's rules; the
+7. **Done.** ADES writing and both layers of validation; `objectica
+   report`; the code application's rules, brought forward from step 8.
+8. The MPC orbits API client and cache; the MPC's lists from its API; the
    target planner.
 9. Stacking along the motion.
 10. Comets against an orbit, if their force parameters can be found.

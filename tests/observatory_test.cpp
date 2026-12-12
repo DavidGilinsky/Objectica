@@ -5,8 +5,8 @@
 //                matching, the 2 time rules with delay, the suspect-timing
 //                checks, and site resolution. All places are invented.
 // Created:       2026-12-10
-// Last Modified: 2026-12-11
-// Version:       0.2.0
+// Last Modified: 2026-12-12
+// Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <cstdlib>
@@ -262,7 +262,63 @@ main()
         test::check(example.data.jpl_contact.empty() &&
             example.data.dir.empty() && example.data.sources.empty(),
             "the example enters no contact address and no data folder");
+        test::check(example.report.mpc_code.empty() &&
+            example.report.submitter == "E. X. Ample" &&
+            example.report.measurers.size() == 1 &&
+            example.report.position_source == "GPS",
+            "the example's report section: an invented name and no code");
+        test::check(example.rigs[0].telescope.design == "Refractor" &&
+            example.rigs[0].telescope.mode == "CMO" &&
+            example.rigs[0].telescope.aperture_m.value_or(0.0) == 0.15 &&
+            example.rigs[1].telescope.design.empty() &&
+            !example.rigs[1].telescope.aperture_m,
+            "the example's first rig describes its telescope; the second "
+            "does not");
     }
+    // The report section and a rig's telescope. Nothing is assumed when
+    // they are absent.
+    const Observatory no_report = parse_observatory(
+        "{\"rigs\": [{\"name\": \"R\"}]}");
+    test::check(no_report.report.mpc_code.empty() &&
+        no_report.report.submitter.empty() &&
+        no_report.report.observers.empty() &&
+        no_report.report.measurers.empty() &&
+        no_report.report.position_source.empty() &&
+        no_report.rigs[0].telescope.design.empty() &&
+        no_report.rigs[0].telescope.mode.empty() &&
+        !no_report.rigs[0].telescope.aperture_m,
+        "with no report section and no telescope nothing is set");
+    const Observatory with_report = parse_observatory(
+        "{\"report\": {\"mpc_code\": \"Z99\", \"observatory_name\": "
+        "\"Example Ridge\", \"submitter\": \"E. X. Ample\", "
+        "\"institution\": \"A Society\", \"observers\": [\"A. One\", "
+        "\"B. Two\"], \"measurers\": [\"C. Three\"], "
+        "\"position_source\": \"a survey\"}, \"rigs\": [{\"name\": "
+        "\"R\", \"telescope\": {\"name\": \"T\", \"design\": "
+        "\"Reflector\", \"aperture_m\": 0.25, \"f_ratio\": 4.5, "
+        "\"detector\": \"CCD\", \"mode\": \"CCD\"}}]}");
+    test::check(with_report.report.mpc_code == "Z99" &&
+        with_report.report.observatory_name == "Example Ridge" &&
+        with_report.report.submitter == "E. X. Ample" &&
+        with_report.report.institution == "A Society" &&
+        with_report.report.observers.size() == 2 &&
+        with_report.report.observers[1] == "B. Two" &&
+        with_report.report.measurers.size() == 1 &&
+        with_report.report.position_source == "a survey",
+        "the report section is read");
+    const Telescope_facts &scope = with_report.rigs[0].telescope;
+    test::check(scope.name == "T" && scope.design == "Reflector" &&
+        scope.detector == "CCD" && scope.mode == "CCD" &&
+        scope.aperture_m.value_or(0.0) == 0.25 &&
+        scope.f_ratio.value_or(0.0) == 4.5, "a rig's telescope is read");
+    bool bad_aperture = false;
+    try {
+        parse_observatory("{\"rigs\": [{\"name\": \"R\", \"telescope\": "
+            "{\"aperture_m\": 0}}]}");
+    } catch (const std::runtime_error &) {
+        bad_aperture = true;
+    }
+    test::check(bad_aperture, "an aperture of 0 is refused");
     // The data section: where outside files are kept, the contact address
     // for JPL, and other sources by file name. All empty unless entered.
     const Observatory no_data = parse_observatory("{}");

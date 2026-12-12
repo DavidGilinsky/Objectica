@@ -4,8 +4,8 @@
 // Purpose:       Loading the observatory file, matching frames to rigs, and
 //                applying each rig's time rule and site check.
 // Created:       2026-12-10
-// Last Modified: 2026-12-11
-// Version:       0.3.0
+// Last Modified: 2026-12-12
+// Version:       0.4.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include "observatory.hpp"
@@ -141,6 +141,18 @@ parse_observatory(const std::string &json_text)
                 }
             }
         }
+        if (root.contains("report")) {
+            const Json &r = root.at("report");
+            obs.report.mpc_code = r.value("mpc_code", std::string());
+            obs.report.observatory_name =
+                r.value("observatory_name", std::string());
+            obs.report.submitter = r.value("submitter", std::string());
+            obs.report.institution = r.value("institution", std::string());
+            obs.report.observers = string_list(r, "observers");
+            obs.report.measurers = string_list(r, "measurers");
+            obs.report.position_source =
+                r.value("position_source", std::string());
+        }
         if (root.contains("catalog")) {
             const Json &c = root.at("catalog");
             obs.catalog.online = c.value("online", false);
@@ -219,6 +231,25 @@ parse_observatory(const std::string &json_text)
                     } catch (const std::runtime_error &e) {
                         throw std::runtime_error("rig '" + rig.name + "': " +
                             e.what());
+                    }
+                }
+                if (r.contains("telescope")) {
+                    const Json &t = r.at("telescope");
+                    rig.telescope.name = t.value("name", std::string());
+                    rig.telescope.design = t.value("design", std::string());
+                    rig.telescope.detector =
+                        t.value("detector", std::string());
+                    rig.telescope.mode = t.value("mode", std::string());
+                    rig.telescope.aperture_m =
+                        optional_number(t, "aperture_m");
+                    rig.telescope.f_ratio = optional_number(t, "f_ratio");
+                    if ((rig.telescope.aperture_m &&
+                        !(*rig.telescope.aperture_m > 0.0)) ||
+                        (rig.telescope.f_ratio &&
+                        !(*rig.telescope.f_ratio > 0.0))) {
+                        throw std::runtime_error("rig '" + rig.name +
+                            "': telescope aperture_m and f_ratio must be "
+                            "above 0");
                     }
                 }
                 obs.rigs.push_back(std::move(rig));

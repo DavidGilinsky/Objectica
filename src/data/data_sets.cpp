@@ -7,8 +7,8 @@
 //                replaced, and the leap second table from fetched files. See
 //                data_sets.hpp.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
-// Version:       0.1.0
+// Last Modified: 2026-12-12
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -191,6 +191,11 @@ data_sets()
             {{"tai-utc.dat", "https://maia.usno.navy.mil/ser7/tai-utc.dat"},
             {"bulletinC.txt",
             "https://datacenter.iers.org/data/latestVersion/bulletinC.txt"}}},
+        {"ades", "the schema the MPC checks every report against",
+            "IAU ADES working group, on GitHub",
+            "when the MPC changes the format; rarely", true,
+            {{"submit.xsd", "https://raw.githubusercontent.com/IAU-ADES/"
+            "ADES-Master/master/xsd/submit.xsd"}}},
     };
     return k_sets;
 }
@@ -337,6 +342,28 @@ describe_content(const std::string &name, const std::string &path)
             b.leap_second ? "a" : "no", b.month == 6 ? "June" : "December",
             b.year, format_utc(b.covers_until, 0).substr(0, 10).c_str());
         return text;
+    }
+    if (name == "submit.xsd") {
+        // The schema names the root element 'ades' and the versions it
+        // takes; a page of some other kind has neither.
+        const std::string schema = read_text(path);
+        const std::string mark = "<xsd:enumeration value=\"";
+        const std::size_t type = schema.find("name=\"VersionType\"");
+        if (schema.find("<xsd:schema") == std::string::npos ||
+            schema.find("<xsd:element name=\"ades\"") ==
+            std::string::npos || type == std::string::npos) {
+            throw std::runtime_error(path + ": not the ADES submission "
+                "schema");
+        }
+        const std::size_t value = schema.find(mark, type);
+        const std::size_t end = value == std::string::npos ? value :
+            schema.find('"', value + mark.size());
+        if (end == std::string::npos) {
+            throw std::runtime_error(path + ": the schema names no ADES "
+                "version");
+        }
+        return "the ADES submission schema, version " +
+            schema.substr(value + mark.size(), end - value - mark.size());
     }
     throw std::runtime_error(name + ": not a file Objectica knows");
 }

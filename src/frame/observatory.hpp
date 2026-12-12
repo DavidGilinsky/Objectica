@@ -6,8 +6,8 @@
 //                keeps; nothing here is built in (requirements R-104, R-105,
 //                R-108, R-813).
 // Created:       2026-12-10
-// Last Modified: 2026-12-11
-// Version:       0.3.0
+// Last Modified: 2026-12-12
+// Version:       0.4.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #pragma once
@@ -57,6 +57,20 @@ struct Time_rule {
     double midpoint_gap_tolerance_s = 0.2;
 };
 
+// What a report to the Minor Planet Center says of the telescope. Nothing
+// here is assumed: a report is refused for a rig that leaves out the
+// design, the aperture, the detector or the mode.
+struct Telescope_facts {
+    std::string name;       // optional
+    std::string design;     // as "Refractor"; at most 35 characters
+    std::string detector;   // as "CMOS"; at most 25 characters
+    // The MPC's code for how positions were taken: "CMO" for a CMOS
+    // camera, "CCD" for a CCD.
+    std::string mode;
+    std::optional<double> aperture_m;
+    std::optional<double> f_ratio;
+};
+
 struct Rig {
     std::string name;
     std::string site;    // name of a Site; empty for a rig that travels
@@ -68,6 +82,7 @@ struct Rig {
     std::optional<double> focal_min_mm;
     std::optional<double> focal_max_mm;
     Time_rule time;
+    Telescope_facts telescope;
 };
 
 // How the observer's archive names its folders, so that facts a filing tool
@@ -114,8 +129,27 @@ struct Data_config {
     std::vector<std::pair<std::string, std::string>> sources;
 };
 
+// Who and what a report names. All of it comes from the observer's own
+// file; nothing is compiled in.
+struct Report_config {
+    // The observatory code. Empty means none is assigned yet, and a report
+    // carries the MPC's placeholder for that.
+    std::string mpc_code;
+    std::string observatory_name;       // optional
+    // Names as the MPC wants them: initials, then the surname, a space
+    // between each part, as "E. X. Ample".
+    std::string submitter;
+    std::string institution;            // optional
+    std::vector<std::string> observers;
+    std::vector<std::string> measurers;
+    // Where the site's position came from, in a few words, for the comment
+    // line of a code application, as "GPS".
+    std::string position_source;
+};
+
 struct Observatory {
     Archive_layout archive;
+    Report_config report;
     Catalog_config catalog;
     Data_config data;
     std::vector<Site> sites;

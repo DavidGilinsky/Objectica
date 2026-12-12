@@ -5,7 +5,7 @@
 //                subcommand in the table below.
 // Created:       2026-12-10
 // Last Modified: 2026-12-12
-// Version:       0.8.0
+// Version:       0.9.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <unistd.h>
@@ -59,6 +59,9 @@
 #include "screening.hpp"
 #include "known_objects.hpp"
 #include "precise.hpp"
+#include "ades.hpp"
+#include "ades_check.hpp"
+#include "report.hpp"
 #include "eop_file.hpp"
 #include "parallel.hpp"
 #include "psf_field.hpp"
@@ -3624,6 +3627,322 @@ jpl_contact_from(const objectica::Observatory &obs)
     return obs.data.jpl_contact;
 }
 
+// Where the MPC's lists of valid ADES values are: the command line, the
+// installed copy, then the copy in the source tree.
+std::string
+find_ades_values(const std::string &from_option)
+{
+    if (!from_option.empty()) {
+        return from_option;
+    }
+    const char *candidates[] = {OBJ_INSTALL_DATA_DIR "/ades_values.json",
+                                OBJ_SOURCE_CONFIG_DIR "/ades_values.json"};
+    for (const char *path : candidates) {
+        if (readable(path)) {
+            return path;
+        }
+    }
+    return candidates[0];
+}
+
+std::string
+read_whole_file(const std::string &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        throw std::runtime_error(path + ": cannot be read");
+    }
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+// Both layers of checking, printed. Returns how many errors there were.
+// An empty schema path means layer 1 is not run.
+long
+print_ades_checks(const objectica::Ades_file &file,
+    const std::string &xml_text, const std::string &schema_path,
+    const objectica::Ades_values &values,
+    const std::vector<objectica::Ades_finding> &extra)
+{
+    using namespace objectica;
+    long errors = 0;
+    if (schema_path.empty()) {
+        std::printf("%-22snot checked\n", "the MPC's schema");
+    } else {
+        const std::vector<std::string> refused =
+            check_ades_schema(xml_text, schema_path);
+        std::printf("%-22s%s\n", "the MPC's schema", refused.empty() ?
+            "passed" : "REFUSED");
+        for (const std::string &line : refused) {
+            std::printf("  error    %s\n", line.c_str());
+        }
+        errors += static_cast<long>(refused.size());
+    }
+    std::vector<Ades_finding> findings = check_ades_rules(file, values);
+    findings.insert(findings.end(), extra.begin(), extra.end());
+    long warnings = 0;
+    long broken = 0;
+    for (const Ades_finding &f : findings) {
+        broken += f.error ? 1 : 0;
+        warnings += f.error ? 0 : 1;
+    }
+    errors += broken;
+    std::printf("%-22s%s, against the MPC's lists of %s\n",
+        "the MPC's other rules", broken > 0 ? "BROKEN" :
+        warnings > 0 ? "passed with warnings" : "passed",
+        values.generated.c_str());
+    for (const Ades_finding &f : findings) {
+        std::printf("  %-8s %s\n", f.error ? "error" : "warning",
+            f.text.c_str());
+    }
+    return errors;
+}
+
+int
+cmd_report(int argc, char **argv)
+{
+    using namespace objectica;
+    std::vector<std::string> paths;
+    std::string output;
+    std::string check_path;
+    std::string schema_option;
+    std::string values_option;
+    std::string observatory_option;
+    bool no_schema = false;
+    bool application = false;
+    bool draft = false;
+    Report_options options;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "-h" || arg == "--help") {
+            std::cout <<
+                "Usage: objectica report <known.fits>... -o <name>\n"
+                "       objectica report --check <file.xml | file.psv>\n\n"
+                "Write the positions that 'objectica known --measure -o' "
+                "recorded as a\nreport for the Minor Planet Center in ADES "
+                "form, <name>.xml and <name>.psv,\nand check it twice: "
+                "against the MPC's schema and against the MPC's rules\n"
+                "that the schema cannot express. Nothing is written unless "
+                "both pass, and\nnothing is ever sent. --check does the "
+                "same checking on a file that exists.\n\n"
+                "  --application     the report is for an observatory code "
+                "application;\n"
+                "                    its extra rules are checked too\n"
+                "  --per-night <n>   at most this many positions an object "
+                "a night\n"
+                "                    (5; 0 for all)\n"
+                "  --suspect-times   include positions whose frame times "
+                "are marked suspect\n"
+                "  --schema <xsd>    the MPC's schema, when not in the data "
+                "folder\n"
+                "                    ('objectica data fetch ades' puts it "
+                "there)\n"
+                "  --no-schema       check the rules only; the result is "
+                "not called valid\n"
+                "  --draft           write the files even when a check "
+                "fails\n"
+                "  --values <json>   the MPC's lists of valid values\n"
+                "  --observatory <file>\n";
+            return EXIT_SUCCESS;
+        }
+        if (arg == "-o" && has_value) {
+            output = argv[++i];
+        } else if (arg == "--check" && has_value) {
+            check_path = argv[++i];
+        } else if (arg == "--schema" && has_value) {
+            schema_option = argv[++i];
+        } else if (arg == "--values" && has_value) {
+            values_option = argv[++i];
+        } else if (arg == "--observatory" && has_value) {
+            observatory_option = argv[++i];
+        } else if (arg == "--per-night" && has_value) {
+            unsigned count = 0;
+            const std::string text = argv[++i];
+            if (text != "0" && !parse_thread_count(text, count)) {
+                std::cerr << "objectica report: --per-night takes a whole "
+                             "number, 0 for no limit\n";
+                return EXIT_FAILURE;
+            }
+            options.most_per_night = static_cast<int>(count);
+        } else if (arg == "--no-schema") {
+            no_schema = true;
+        } else if (arg == "--application") {
+            application = true;
+        } else if (arg == "--draft") {
+            draft = true;
+        } else if (arg == "--suspect-times") {
+            options.suspect_times = true;
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica report: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else {
+            paths.push_back(arg);
+        }
+    }
+    if (check_path.empty() == (paths.empty() || output.empty()) ||
+        (!check_path.empty() && !paths.empty())) {
+        std::cerr << "objectica report: give KNOWN tables and -o <name>, "
+                     "or --check <file>; see 'objectica report --help'\n";
+        return EXIT_FAILURE;
+    }
+    if (options.most_per_night > 0 &&
+        options.most_per_night < options.least_per_night) {
+        std::cerr << "objectica report: --per-night under "
+                  << options.least_per_night << " would leave every object "
+                     "with too few positions\n";
+        return EXIT_FAILURE;
+    }
+
+    Observatory obs;
+    const std::string obs_path = find_observatory(observatory_option);
+    if (!obs_path.empty()) {
+        obs = load_observatory(obs_path);
+    }
+    const Ades_values values =
+        load_ades_values(find_ades_values(values_option));
+    std::string schema_path;
+    if (!no_schema) {
+        schema_path = !schema_option.empty() ? schema_option :
+            data_path(find_data_dir("", obs.data.dir), "submit.xsd");
+        if (!readable(schema_path)) {
+            std::cerr << "objectica report: the MPC's schema is not at "
+                      << schema_path << "\nfetch it with 'objectica data "
+                         "fetch ades', name it with --schema, or check the "
+                         "rules alone with --no-schema\n";
+            return EXIT_FAILURE;
+        }
+    }
+
+    if (!check_path.empty()) {
+        const std::string text = read_whole_file(check_path);
+        const bool is_xml = text.find("<ades") != std::string::npos;
+        Ades_file file;
+        try {
+            file = is_xml ? read_ades_xml(text) : read_ades_psv(text);
+        } catch (const std::runtime_error &e) {
+            std::cerr << "objectica report: " << check_path << ": "
+                      << e.what() << "\n";
+            return EXIT_FAILURE;
+        }
+        long records = 0;
+        for (const Ades_block &block : file.blocks) {
+            records += static_cast<long>(block.records.size());
+        }
+        std::printf("%-22s%s (%s, version %s)\n", "file",
+            check_path.c_str(), is_xml ? "XML" : "PSV, checked as the XML "
+            "it stands for", file.version.c_str());
+        std::printf("%-22s%ld in %zu %s\n", "observations", records,
+            file.blocks.size(), file.blocks.size() == 1 ? "block" :
+            "blocks");
+        const long errors = print_ades_checks(file, is_xml ? text :
+            write_ades_xml(file), schema_path, values, {});
+        std::printf("%-22s%s\n", "result", errors > 0 ? "NOT VALID" :
+            no_schema ? "the rules hold; the schema was not checked" :
+            "valid");
+        return errors > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
+    }
+
+    std::vector<Report_position> positions;
+    for (const std::string &path : paths) {
+        Header header;
+        const Fits_table table = read_fits_table(path, "KNOWN", header);
+        const std::vector<Report_position> some =
+            positions_from_known(table, path);
+        positions.insert(positions.end(), some.begin(), some.end());
+    }
+    const std::size_t offered = positions.size();
+    const Report_selection chosen =
+        select_positions(std::move(positions), options);
+    std::printf("%-22s%zu found and kept in %zu %s, on %ld %s\n",
+        "positions offered", offered, paths.size(), paths.size() == 1 ?
+        "table" : "tables", chosen.nights, chosen.nights == 1 ? "night" :
+        "nights");
+    for (const std::string &note : chosen.notes) {
+        std::printf("  %s\n", note.c_str());
+    }
+    if (chosen.kept.empty()) {
+        std::cerr << "objectica report: no position is left to report\n";
+        return EXIT_FAILURE;
+    }
+    const Ades_file file = build_ades(chosen.kept, obs, options,
+        application, "Objectica " OBJECTICA_VERSION);
+    const std::string xml = write_ades_xml(file);
+    const std::string psv = write_ades_psv(file);
+
+    // What goes in, object by object.
+    std::printf("\n%-13s %-6s %-5s %-23s %-23s %s\n", "object", "night",
+        "count", "first (UTC)", "last (UTC)", "magnitudes");
+    std::size_t from = 0;
+    long objects = 0;
+    while (from < chosen.kept.size()) {
+        std::size_t to = from;
+        long magnitudes = 0;
+        while (to < chosen.kept.size() &&
+            chosen.kept[to].packed == chosen.kept[from].packed &&
+            chosen.kept[to].night == chosen.kept[from].night) {
+            magnitudes += std::isfinite(chosen.kept[to].mag) ? 1 : 0;
+            ++to;
+        }
+        objects += from == 0 ||
+            chosen.kept[from].packed != chosen.kept[from - 1].packed;
+        std::printf("%-13s %-6d %-5zu %-23s %-23s %ld\n",
+            unpack_designation(chosen.kept[from].packed)
+            .value_or(chosen.kept[from].packed).c_str(),
+            chosen.kept[from].night + 1, to - from,
+            format_utc(chosen.kept[from].when, 2).c_str(),
+            format_utc(chosen.kept[to - 1].when, 2).c_str(), magnitudes);
+        from = to;
+    }
+    std::printf("\n%-22s%zu of %ld %s, as observatory code %s\n",
+        "positions reported", chosen.kept.size(), objects, objects == 1 ?
+        "object" : "objects", file.blocks.front().group("observatory")
+        ->child("mpcCode")->c_str());
+    std::vector<Ades_finding> extra;
+    if (application) {
+        extra = check_application(file, chosen.kept);
+        std::printf("%-22schecked as an observatory code application\n",
+            "kind");
+    }
+    // The PSV is checked as the MPC checks it: read back and turned into
+    // XML.
+    const Ades_file from_psv = read_ades_psv(psv);
+    if (write_ades_xml(from_psv) != xml) {
+        std::cerr << "objectica report: the PSV does not read back as the "
+                     "same report as the XML; this is a fault in "
+                     "Objectica\n";
+        return EXIT_FAILURE;
+    }
+    const long errors =
+        print_ades_checks(file, xml, schema_path, values, extra);
+    const bool valid = errors == 0 && !no_schema;
+    std::printf("%-22s%s\n", "result", errors > 0 ? "NOT VALID" :
+        no_schema ? "the rules hold; the schema was not checked" : "valid");
+    if (errors > 0 && !draft) {
+        std::printf("%-22snothing; --draft writes the files as they "
+            "stand\n", "written");
+        return EXIT_FAILURE;
+    }
+    const std::string stem = output + (valid ? "" : ".draft");
+    for (const auto &item : {std::make_pair(stem + ".xml", &xml),
+        std::make_pair(stem + ".psv", &psv)}) {
+        std::ofstream out(item.first, std::ios::binary);
+        out << *item.second;
+        if (!out) {
+            std::cerr << "objectica report: cannot write " << item.first
+                      << "\n";
+            return EXIT_FAILURE;
+        }
+    }
+    std::printf("%-22s%s.xml and %s.psv%s\n", "written", stem.c_str(),
+        stem.c_str(), valid ? "" : errors > 0 ? " (drafts; NOT VALID)" :
+        " (drafts; the schema was not checked)");
+    std::printf("%-22snothing; Objectica does not submit yet\n", "sent");
+    return errors > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
+}
+
 int
 cmd_data(int argc, char **argv)
 {
@@ -3658,7 +3977,7 @@ cmd_data(int argc, char **argv)
                      "whether each is installed,\n"
                      "fetches a set you name, or checks what is on disk. "
                      "Nothing is fetched\n"
-                     "unless you ask. Sets: orbits, jpl, earth, leap.\n";
+                     "unless you ask. Sets: orbits, jpl, earth, leap, ades.\n";
         return EXIT_FAILURE;
     }
     Observatory obs;
@@ -3684,8 +4003,8 @@ cmd_data(int argc, char **argv)
             const Data_set *set = find_data_set(name);
             if (set == nullptr) {
                 std::cerr << "objectica data: no data set '" << name
-                          << "'; the sets are orbits, jpl, earth and "
-                             "leap\n";
+                          << "'; the sets are orbits, jpl, earth, leap "
+                             "and ades\n";
                 return EXIT_FAILURE;
             }
             sets.push_back(set);
@@ -3895,6 +4214,14 @@ known_measure(const Measure_request &request,
         Sky_wcs wcs;
         Utc_time when;
         bool suspect = false;
+        // For a report: the rig, the star catalog and band of the
+        // solution, the exposure, and the solution's fit.
+        std::string rig;
+        std::string catalog;
+        std::string band;
+        double exposure_s = std::nan("");
+        double rms_fit = std::nan("");
+        double stars = std::nan("");
         std::optional<Geodetic> site;
         std::string site_text;
         std::optional<double> limiting_mag;
@@ -3947,6 +4274,20 @@ known_measure(const Measure_request &request,
         }
         frame.when = *timing.mid_exposure;
         frame.suspect = timing.suspect;
+        frame.rig = rig.name;
+        frame.catalog = header.text("OBJREFCA").value_or("");
+        frame.band = header.text("OBJZPBND").value_or("");
+        frame.exposure_s = meta.exposure_s.value_or(std::nan(""));
+        frame.stars = header.number("OBJNFIT").value_or(std::nan(""));
+        {
+            const auto rms_ra = header.number("OBJRMSRA");
+            const auto rms_dec = header.number("OBJRMSDE");
+            if (rms_ra && rms_dec) {
+                // Of both coordinates together, as 1 figure.
+                frame.rms_fit = std::sqrt(0.5 * (*rms_ra * *rms_ra +
+                    *rms_dec * *rms_dec));
+            }
+        }
         const Site_result where = resolve_site(meta, obs, rig.settings);
         if (where.site != nullptr && !request.geocenter) {
             Geodetic g;
@@ -4372,17 +4713,20 @@ known_measure(const Measure_request &request,
 
     if (!request.output.empty()) {
         // One row for each frame an object is predicted on.
-        const char *k_text[] = {"OBJECT", "NAME", "FRAME", "UTC", "OUTCOME"};
+        const char *k_text[] = {"OBJECT", "NAME", "FRAME", "UTC", "OUTCOME",
+            "RIG", "CATALOG", "BAND"};
+        const int k_words = 8;
         const char *k_numbers[] = {"MJD", "PRED_RA", "PRED_DEC", "PRED_X",
             "PRED_Y", "RATE", "PA", "PRED_V", "DELTA", "R", "PHASE",
             "INSIDE", "ROW", "RA", "DEC", "SIGMA_RA", "SIGMA_DEC", "RES_RA",
             "RES_DEC", "RES_ALONG", "RES_ACROSS", "MAG", "SIGMA_MAG",
-            "KEPT", "JUDGED"};
+            "KEPT", "JUDGED", "EXPTIME", "RMSFIT", "NSTARS", "NEO",
+            "NUMBERED", "TIMESUS"};
         const char *k_units[] = {"d", "deg", "deg", "pixel", "pixel",
             "arcsec/min", "deg", "mag", "au", "au", "deg", "", "", "deg",
             "deg", "arcsec", "arcsec", "arcsec", "arcsec", "arcsec",
-            "arcsec", "mag", "mag", "", ""};
-        const int k_count = 25;
+            "arcsec", "mag", "mag", "", "", "s", "arcsec", "", "", "", ""};
+        const int k_count = 31;
         Fits_table table;
         table.name = "KNOWN";
         for (const char *name : k_text) {
@@ -4397,7 +4741,8 @@ known_measure(const Measure_request &request,
             column.unit = k_units[c];
             column.integer = column.name == "INSIDE" ||
                 column.name == "ROW" || column.name == "KEPT" ||
-                column.name == "JUDGED";
+                column.name == "JUDGED" || column.name == "NEO" ||
+                column.name == "NUMBERED" || column.name == "TIMESUS";
             table.columns.push_back(column);
         }
         const double nan = std::nan("");
@@ -4414,9 +4759,10 @@ known_measure(const Measure_request &request,
                 const Julian_date jd = utc_julian_date(frame.when);
                 const std::string words[] = {record.packed,
                     readable_designation(record), frame.name,
-                    format_utc(frame.when, 3), s.track_at >= 0 && !kept ?
-                    "dropped" : match_status_name(s.match.status)};
-                for (int c = 0; c < 5; ++c) {
+                    format_utc(frame.when, 6), s.track_at >= 0 && !kept ?
+                    "dropped" : match_status_name(s.match.status),
+                    frame.rig, frame.catalog, frame.band};
+                for (int c = 0; c < k_words; ++c) {
                     table.columns[static_cast<std::size_t>(c)].text
                         .push_back(words[c]);
                 }
@@ -4437,9 +4783,14 @@ known_measure(const Measure_request &request,
                     has ? r.along_arcsec : nan, has ? r.across_arcsec : nan,
                     has ? frame.mag[row] : nan,
                     has ? frame.sigma_mag[row] : nan, kept ? 1.0 : 0.0,
-                    object.judged >= 0 ? 1.0 : 0.0};
+                    object.judged >= 0 ? 1.0 : 0.0, frame.exposure_s,
+                    frame.rms_fit, frame.stars,
+                    record.is_near_earth() ? 1.0 : 0.0,
+                    record.is_numbered() ? 1.0 : 0.0,
+                    frame.suspect ? 1.0 : 0.0};
                 for (int c = 0; c < k_count; ++c) {
-                    table.columns[static_cast<std::size_t>(5 + c)].values
+                    table.columns[static_cast<std::size_t>(k_words + c)]
+                        .values
                         .push_back(numbers[c]);
                 }
             }
@@ -5141,6 +5492,8 @@ const Command k_commands[] = {
         "object's orbit", cmd_orbits},
     {"known", "list the catalogued minor planets predicted in a frame's "
         "field", cmd_known},
+    {"report", "write measured positions as a report for the Minor Planet "
+        "Center (ADES) and check it", cmd_report},
     {"data", "list, fetch or check the outside data files (orbits, "
         "planets, Earth rotation)", cmd_data},
     {"solve", "match a frame's sources to reference stars and fit the "

@@ -7,7 +7,7 @@
 #                defaults. Every step's result is checked.
 # Created:       2026-12-10
 # Last Modified: 2026-12-12
-# Version:       0.8.0
+# Version:       0.9.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
 file(REMOVE_RECURSE ${WORK})
@@ -564,6 +564,73 @@ if(WITH_ASSIST AND DEFINED ENV{OBJ_TEST_JPL})
     # With the circle drawn tighter than the offset nothing answers.
     run(0 "0 objects, 0 positions kept" ${OBJECTICA} known --measure
         --search 0.2 --orbit-sigma 0 --orbits ${WORK}/orbits.dat ${night})
+    # The night as a report for the Minor Planet Center. The table above
+    # was measured with no rig known. Its times are suspect for that, so
+    # nothing of it is reported; and when they are let in, the report is
+    # refused for want of a telescope. Measured again under an observatory
+    # file that names the rig, the people and the telescope (all
+    # invented), it becomes a report.
+    run(fail "3 positions left out because their frames' times are marked suspect"
+        ${OBJECTICA} report --no-schema -o ${WORK}/report ${WORK}/known.fits)
+    run(fail "names no submitter" ${OBJECTICA} report --no-schema
+        --suspect-times -o ${WORK}/report ${WORK}/known.fits)
+    file(WRITE ${WORK}/obs_report.json "{
+      \"report\": {\"submitter\": \"E. X. Ample\",
+        \"measurers\": [\"E. X. Ample\"], \"position_source\": \"GPS\"},
+      \"sites\": [{\"name\": \"Example Ridge\", \"latitude_deg\": 31.5,
+        \"longitude_deg\": -111.25, \"elevation_m\": 700.0}],
+      \"rigs\": [{\"name\": \"Test-Rig\", \"site\": \"Example Ridge\",
+        \"match\": {\"width\": 1024, \"height\": 768},
+        \"telescope\": {\"design\": \"Refractor\", \"aperture_m\": 0.15,
+          \"detector\": \"CMOS\", \"mode\": \"CMO\"}}]}")
+    set(ENV{OBJECTICA_OBSERVATORY} ${WORK}/obs_report.json)
+    run(fail "matched no rig" ${OBJECTICA} report --no-schema
+        --suspect-times -o ${WORK}/report ${WORK}/known.fits)
+    run(0 "1 object, 3 positions kept, 0 dropped" ${OBJECTICA} known
+        --measure --geocenter --orbits ${WORK}/orbits.dat
+        -o ${WORK}/known_rig.fits ${night})
+    # What measuring recorded reaches the report: 3 positions with their
+    # magnitudes, catalog, exposure and the solution's fit, and the orbit
+    # file's flags for the object.
+    run(0 "positions reported    3 of 1 object, as observatory code XXX"
+        ${OBJECTICA} report --no-schema -o ${WORK}/report
+        ${WORK}/known_rig.fits)
+    file(STRINGS ${WORK}/report.draft.psv report_lines REGEX "^123 ")
+    list(LENGTH report_lines report_count)
+    if(NOT report_count EQUAL 3)
+        message(FATAL_ERROR "the report holds ${report_count} lines of "
+            "object 123, not 3")
+    endif()
+    file(STRINGS ${WORK}/report.draft.psv report_head
+        REGEX "^permID\\|mode\\|stn\\|obsTime.*\\|astCat\\|mag *\\|rmsMag\\|band\\|photCat\\|exp *\\|rmsFit\\|nStars")
+    if(NOT report_head)
+        message(FATAL_ERROR "the report's column names are not as expected")
+    endif()
+    file(STRINGS ${WORK}/report.draft.psv report_catalog
+        REGEX "\\|Gaia3 *\\|15\\.0+ *\\|[0-9.]+ *\\|G +\\|Gaia3 ")
+    list(LENGTH report_catalog report_count)
+    if(NOT report_count EQUAL 3)
+        message(FATAL_ERROR "the report's lines lack the catalog, the "
+            "planted magnitude or the band")
+    endif()
+    run(fail "123 is not a near-Earth asteroid in the orbit file"
+        ${OBJECTICA} report --no-schema --application
+        -o ${WORK}/application ${WORK}/known_rig.fits)
+    # With the MPC's own schema, where a test machine has it.
+    if(DEFINED ENV{OBJ_TEST_ADES_XSD})
+        run(0 "result                valid" ${OBJECTICA} report
+            --schema $ENV{OBJ_TEST_ADES_XSD} -o ${WORK}/report
+            ${WORK}/known_rig.fits)
+        run(0 "the MPC's schema      passed" ${OBJECTICA} report
+            --schema $ENV{OBJ_TEST_ADES_XSD} --check ${WORK}/report.psv)
+        file(READ ${WORK}/report.xml report_xml)
+        string(REPLACE "<stn>XXX</stn>" "<stn>XXX</stn><prog>01</prog>"
+            report_bad "${report_xml}")
+        file(WRITE ${WORK}/report_bad.xml "${report_bad}")
+        run(fail "the MPC's schema      REFUSED" ${OBJECTICA} report
+            --schema $ENV{OBJ_TEST_ADES_XSD} --check ${WORK}/report_bad.xml)
+    endif()
+    set(ENV{OBJECTICA_OBSERVATORY} ${WORK}/observatory.json)
     # A table whose frame was never solved is refused.
     run(0 "" ${OBJECTICA} extract -o ${WORK}/unsolved.sources.fits
         ${WORK}/field.fits)
@@ -642,6 +709,194 @@ run(fail "what was installed is left as it was" ${DATA} fetch earth)
 run(0 "ok      finals2000A.daily    3 days" ${DATA} check earth)
 file(REMOVE ${WORK}/server/tai-utc.dat)
 run(fail "FAILED" ${DATA} fetch leap)
+# The schema for reports, fetched the same way. A stand-in that knows the
+# root element and the version stands for the MPC's; a report file written
+# by hand is then checked through the data folder with no option.
+file(WRITE ${WORK}/server/submit.xsd "<xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">
+<xsd:simpleType name=\"VersionType\"><xsd:restriction base=\"xsd:string\">
+<xsd:enumeration value=\"2022\"/></xsd:restriction></xsd:simpleType>
+<xsd:complexType name=\"ADESType\"><xsd:sequence>
+<xsd:any processContents=\"skip\" minOccurs=\"1\" maxOccurs=\"unbounded\"/>
+</xsd:sequence><xsd:attribute name=\"version\" type=\"VersionType\" use=\"required\"/>
+</xsd:complexType><xsd:element name=\"ades\" type=\"ADESType\"/></xsd:schema>
+")
+file(WRITE ${WORK}/obs_ades.json "{\"data\": {\"sources\": {
+  \"submit.xsd\": \"file://${WORK}/server/submit.xsd\"}}}")
+set(HAND "# observatory
+! mpcCode XXX
+# submitter
+! name E. X. Ample
+# measurers
+! name E. X. Ample
+# telescope
+! design Refractor
+! aperture 0.15
+! detector CMOS
+permID|mode|stn|obsTime|ra|dec|rmsRA|rmsDec|astCat
+433|CMO|XXX|2026-01-02T03:04:05.67Z|10.123456|-5.123456|0.15|0.12|Gaia3
+433|CMO|XXX|2026-01-02T03:14:05.67Z|10.124456|-5.123456|0.15|0.12|Gaia3
+433|CMO|XXX|2026-01-02T03:24:05.67Z|10.125456|-5.123456|0.15|0.12|Gaia3
+")
+file(WRITE ${WORK}/hand.psv "# version=2022\n${HAND}")
+file(WRITE ${WORK}/hand_2017.psv "# version=2017\n${HAND}")
+string(REPLACE "433|CMO|XXX|2026-01-02T03:24:05.67Z|10.125456|-5.123456|0.15|0.12|Gaia3\n"
+    "" HAND_SHORT "${HAND}")
+string(REPLACE "|0.15|0.12|Gaia3" "|0.153|0.12|Gaia9" HAND_ODD "${HAND}")
+file(WRITE ${WORK}/hand_short.psv "# version=2022\n${HAND_SHORT}")
+file(WRITE ${WORK}/hand_odd.psv "# version=2022\n${HAND_ODD}")
+set(REPORT ${OBJECTICA} report --observatory ${WORK}/obs_ades.json)
+run(fail "objectica data fetch ades" ${REPORT} --check ${WORK}/hand.psv)
+run(0 "the rules hold; the schema was not checked" ${REPORT} --no-schema
+    --check ${WORK}/hand.psv)
+run(0 "installed: the ADES submission schema, version 2022" ${OBJECTICA}
+    data --observatory ${WORK}/obs_ades.json fetch ades)
+run(0 "result                valid" ${REPORT} --check ${WORK}/hand.psv)
+run(fail "the MPC's schema      REFUSED" ${REPORT}
+    --check ${WORK}/hand_2017.psv)
+run(fail "takes 2022 only" ${REPORT} --check ${WORK}/hand_2017.psv)
+run(0 "433 has 2 positions on a night" ${REPORT}
+    --check ${WORK}/hand_short.psv)
+run(fail "rmsRA '0.153' shows more than 2 significant figures" ${REPORT}
+    --check ${WORK}/hand_odd.psv)
+run(fail "astCat 'Gaia9' is not in the MPC's list" ${REPORT}
+    --check ${WORK}/hand_odd.psv)
+# A file that only the schema objects to (an attribute the root may not
+# have) is not valid, though every rule holds.
+file(WRITE ${WORK}/hand_attr.xml "<?xml version='1.0' encoding='UTF-8'?>
+<ades version=\"2022\" extra=\"1\"><obsBlock><obsContext>
+<observatory><mpcCode>XXX</mpcCode></observatory>
+<submitter><name>E. X. Ample</name></submitter>
+<measurers><name>E. X. Ample</name></measurers>
+<telescope><design>Refractor</design><aperture>0.15</aperture>
+<detector>CMOS</detector></telescope></obsContext><obsData>
+<optical><permID>433</permID><mode>CMO</mode><stn>XXX</stn>
+<obsTime>2026-01-02T03:04:05.67Z</obsTime><ra>10.123456</ra>
+<dec>-5.123456</dec><astCat>Gaia3</astCat></optical>
+<optical><permID>433</permID><mode>CMO</mode><stn>XXX</stn>
+<obsTime>2026-01-02T03:14:05.67Z</obsTime><ra>10.124456</ra>
+<dec>-5.123456</dec><astCat>Gaia3</astCat></optical>
+<optical><permID>433</permID><mode>CMO</mode><stn>XXX</stn>
+<obsTime>2026-01-02T03:24:05.67Z</obsTime><ra>10.125456</ra>
+<dec>-5.123456</dec><astCat>Gaia3</astCat></optical>
+</obsData></obsBlock></ades>
+")
+run(fail "the MPC's other rules passed" ${REPORT}
+    --check ${WORK}/hand_attr.xml)
+run(0 "the rules hold; the schema was not checked" ${REPORT} --no-schema
+    --check ${WORK}/hand_attr.xml)
+file(WRITE ${WORK}/server/submit.xsd "<html>Sorry: Page not Found</html>\n")
+run(fail "what was installed is left as it was" ${OBJECTICA}
+    data --observatory ${WORK}/obs_ades.json fetch ades)
+run(0 "result                valid" ${REPORT} --check ${WORK}/hand.psv)
+# A report from a KNOWN table. The table is invented outright, so this
+# runs where JPL's files are not; the schema is the stand-in installed
+# above. The people, the place and the telescope are invented too.
+file(WRITE ${WORK}/obs_made.json "{
+  \"report\": {\"submitter\": \"E. X. Ample\",
+    \"measurers\": [\"E. X. Ample\"], \"position_source\": \"GPS\"},
+  \"sites\": [{\"name\": \"Example Ridge\", \"latitude_deg\": 31.5,
+    \"longitude_deg\": -111.25, \"elevation_m\": 700.0}],
+  \"rigs\": [{\"name\": \"Test-Rig\", \"site\": \"Example Ridge\",
+    \"telescope\": {\"design\": \"Refractor\", \"aperture_m\": 0.15,
+      \"detector\": \"CMOS\", \"mode\": \"CMO\"}}]}")
+set(MADE ${OBJECTICA} report --observatory ${WORK}/obs_made.json)
+run(0 "" ${PLANT_KNOWN} known ${WORK}/made1.fits 1 1 4 0)
+run(0 "" ${PLANT_KNOWN} known ${WORK}/made12.fits 1 1 12 0)
+run(0 "" ${PLANT_KNOWN} known ${WORK}/made9.fits 9 2 3 1)
+run(0 "" ${PLANT_KNOWN} known ${WORK}/made10.fits 10 2 3 1)
+run(0 "positions reported    4 of 1 object, as observatory code XXX"
+    ${MADE} -o ${WORK}/made ${WORK}/made1.fits)
+run(0 "result                valid" ${MADE} -o ${WORK}/made
+    ${WORK}/made1.fits)
+run(0 "sent                  nothing" ${MADE} -o ${WORK}/made
+    ${WORK}/made1.fits)
+if(NOT EXISTS ${WORK}/made.xml OR NOT EXISTS ${WORK}/made.psv)
+    message(FATAL_ERROR "a valid report was not written")
+endif()
+file(STRINGS ${WORK}/made.psv made_lines
+    REGEX "^1000 *\\|CMO *\\|XXX\\|2026-01-02T03:[0-9][0-9]:05\\.67Z\\|10\\.00[0-3]000 *\\|20\\.00[0-9]+ *\\|0\\.14 *\\|0\\.21 *\\|Gaia3E\\|17\\.457\\|0\\.083 *\\|G +\\|Gaia3E *\\|300\\|0\\.04 *\\|2345")
+list(LENGTH made_lines made_count)
+if(NOT made_count EQUAL 4)
+    message(FATAL_ERROR "the report's 4 lines are not as expected")
+endif()
+# What was written reads back and passes the same checks, in both forms.
+run(0 "observations          4 in 1 block" ${MADE} --check ${WORK}/made.psv)
+run(0 "result                valid" ${MADE} --check ${WORK}/made.xml)
+# With the schema waived the files are drafts, and named so.
+run(0 "made_ns.draft.xml and ${WORK}/made_ns.draft.psv (drafts; the schema was not checked)"
+    ${MADE} --no-schema -o ${WORK}/made_ns ${WORK}/made1.fits)
+if(EXISTS ${WORK}/made_ns.xml OR NOT EXISTS ${WORK}/made_ns.draft.xml)
+    message(FATAL_ERROR "a report with no schema check was not kept a draft")
+endif()
+# At most 5 an object a night unless told otherwise.
+run(0 "1000: 5 of 12 positions on night 1 reported" ${MADE}
+    -o ${WORK}/made_five ${WORK}/made12.fits)
+run(0 "positions reported    12 of 1 object" ${MADE} --per-night 0
+    -o ${WORK}/made_all ${WORK}/made12.fits)
+run(fail "would leave every object with too few" ${MADE} --per-night 2
+    -o ${WORK}/made_two ${WORK}/made12.fits)
+# 2 tables together: the positions of both.
+run(0 "" ${PLANT_KNOWN} known ${WORK}/made_other.fits 2 1 3 0 2000)
+run(0 "positions reported    10 of 3 objects" ${MADE}
+    -o ${WORK}/made_both ${WORK}/made1.fits ${WORK}/made_other.fits)
+# The code application. 1 object on 1 night is none, and the report says
+# why and writes nothing; asked for as a draft it is written, marked, and
+# still a failure.
+run(fail "0 objects meet the rules of a code application; at least 10"
+    ${MADE} --application -o ${WORK}/application ${WORK}/made1.fits)
+run(fail "1000 is not a near-Earth asteroid in the orbit file" ${MADE}
+    --application -o ${WORK}/application ${WORK}/made1.fits)
+run(fail "1000 is here on 1 night" ${MADE} --application
+    -o ${WORK}/application ${WORK}/made1.fits)
+run(fail "written               nothing" ${MADE} --application
+    -o ${WORK}/application ${WORK}/made1.fits)
+if(EXISTS ${WORK}/application.xml OR EXISTS ${WORK}/application.draft.xml)
+    message(FATAL_ERROR "a refused report was written")
+endif()
+run(fail "(drafts; NOT VALID)" ${MADE} --application --draft
+    -o ${WORK}/application_draft ${WORK}/made1.fits)
+run(0 "! line Long. 248 45 00.0 E, Lat. 31 30 00.0 N, Alt. 700m, GPS"
+    ${CMAKE_COMMAND} -E cat ${WORK}/application_draft.draft.psv)
+run(fail "9 objects meet the rules of a code application; at least 10"
+    ${MADE} --application -o ${WORK}/application9 ${WORK}/made9.fits)
+# 10 near-Earth asteroids on 2 nights, 3 positions each: an application.
+run(0 "positions reported    60 of 10 objects, as observatory code XXX"
+    ${MADE} --application -o ${WORK}/application10 ${WORK}/made10.fits)
+run(0 "checked as an observatory code application" ${MADE} --application
+    -o ${WORK}/application10 ${WORK}/made10.fits)
+run(0 "result                valid" ${MADE} --application
+    -o ${WORK}/application10 ${WORK}/made10.fits)
+file(STRINGS ${WORK}/application10.psv app_line
+    REGEX "^! line Long\\. 248 45 00\\.0 E, Lat\\. 31 30 00\\.0 N, Alt\\. 700m, GPS$")
+file(STRINGS ${WORK}/application10.psv app_tracks REGEX "\\|trk00[0-9][0-9]\\|")
+list(LENGTH app_tracks app_count)
+if(NOT app_line OR NOT app_count EQUAL 60)
+    message(FATAL_ERROR "the application lacks its comment line or its "
+        "60 named tracklet lines (${app_count})")
+endif()
+# The same 10 as an ordinary report carry no position of the site.
+run(0 "result                valid" ${MADE} -o ${WORK}/ordinary10
+    ${WORK}/made10.fits)
+file(STRINGS ${WORK}/ordinary10.psv ordinary_line REGEX "Long\\.")
+if(ordinary_line)
+    message(FATAL_ERROR "an ordinary report states the site's position")
+endif()
+# Under an assigned code the report carries it, and is no application.
+file(READ ${WORK}/obs_made.json obs_made)
+string(REPLACE "\"submitter\"" "\"mpc_code\": \"Z99\", \"submitter\""
+    obs_coded "${obs_made}")
+file(WRITE ${WORK}/obs_coded.json "${obs_coded}")
+run(0 "as observatory code Z99" ${OBJECTICA} report
+    --observatory ${WORK}/obs_coded.json -o ${WORK}/coded ${WORK}/made1.fits)
+run(fail "carries the code XXX, not 'Z99'" ${OBJECTICA} report
+    --observatory ${WORK}/obs_coded.json --application
+    -o ${WORK}/coded_app ${WORK}/made10.fits)
+# A table from before the report's columns existed is refused.
+run(fail "no table named 'KNOWN'" ${MADE} -o ${WORK}/from_sources ${WORK}/field.sources.fits)
+run(fail "give KNOWN tables" ${OBJECTICA} report)
+run(fail "give KNOWN tables" ${OBJECTICA} report ${WORK}/hand.psv)
+run(fail "cannot be read" ${REPORT} --check ${WORK}/no_such_report.psv)
+run(fail "unknown option" ${OBJECTICA} report --send)
 run(fail "no data set 'weather'" ${DATA} fetch weather)
 run(fail "name a set" ${DATA} fetch)
 run(fail "Usage" ${DATA} remove orbits)
