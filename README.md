@@ -41,8 +41,15 @@ Earth. Checked against JPL Horizons on 39 real objects in the archive's
 fields they were 7 to 46 arcseconds off, each inside its stated margin.
 A 40th, a near-Earth object passing 0.02 au from the Earth, was 0.9 degree
 off, so near-Earth objects within 2 degrees of a field are kept whatever
-their margin. These positions say what to look for and are not yet good
-enough to judge a measurement. `objectica data` lists, fetches and checks
+their margin. Each candidate's orbit is then integrated from its epoch
+under the Sun, planets, Moon and 16 massive asteroids (ASSIST and REBOUND
+over JPL's planetary files) and seen from the site with light-time allowed
+for. Started from JPL Horizons' own state for (433) Eros, that places Eros
+within 0.00002 arcsecond of Horizons from a survey site. Started from the
+MPC orbit file's rounded elements, 40 real objects came out a median 0.04
+arcsecond from Horizons, 39 of them within 0.1, and the near-Earth object
+above within 0.4 where two-body motion had it 0.9 degree off. Nothing is
+matched to a measured source yet; that is the next step. `objectica data` lists, fetches and checks
 the outside files this needs (the MPC's orbit file, JPL's planetary files,
 the IERS files of the Earth's rotation and of leap seconds). Nothing is
 fetched unless you name it, the size is shown first, and a download is
@@ -469,10 +476,14 @@ the least certain.
 ## Building
 
 What exists today needs a C++17 compiler, CMake 3.16 or later, pkg-config,
-CFITSIO, libxml2 and libcurl (`libcfitsio-dev`, `libxml2-dev` and
-`libcurl4-openssl-dev` on Debian and Ubuntu):
+CFITSIO, libxml2, libcurl and zlib (`libcfitsio-dev`, `libxml2-dev`,
+`libcurl4-openssl-dev` and `zlib1g-dev` on Debian and Ubuntu). ASSIST and
+REBOUND, which integrate orbits, are git submodules and are compiled by the
+build; `-DOBJ_WITH_ASSIST=OFF` leaves them out, and Objectica then lists
+known objects from the screening alone and says so:
 
 ```sh
+git submodule update --init
 cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
@@ -484,8 +495,7 @@ Sites, rigs and time rules are yours to supply. Copy
 `~/.config/objectica/observatory.json` and replace its invented values.
 Without that file the `frame` command still reports the header.
 
-Later milestones add WCSLIB, Eigen, libcurl and MariaDB
-Connector/C, plus ASSIST and REBOUND for orbit integration. CUDA will be
+Later milestones add MariaDB Connector/C. CUDA will be
 optional at build time. External data files are fetched after installation.
 
 ## License

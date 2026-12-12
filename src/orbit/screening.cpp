@@ -6,8 +6,8 @@
 //                model and the screening of a whole orbit file on all cores. See
 //                screening.hpp.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
-// Version:       0.1.0
+// Last Modified: 2026-12-12
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -170,6 +170,29 @@ two_body_drift_arcsec(double span_days, bool near_earth)
     return value(a) * std::pow(span / a.days, slope);
 }
 
+void
+sky_motion(const Sky_prediction &first, const Sky_prediction &second,
+    double minutes, double &rate_arcsec_per_min, double &pa_deg)
+{
+    const double moved = sky_separation_deg(first.ra_deg, first.dec_deg,
+        second.ra_deg, second.dec_deg);
+    rate_arcsec_per_min = moved * 3600.0 / std::fabs(minutes);
+    double d_ra = second.ra_deg - first.ra_deg;
+    if (d_ra > 180.0) {
+        d_ra -= 360.0;
+    } else if (d_ra < -180.0) {
+        d_ra += 360.0;
+    }
+    const double east = d_ra * std::cos(first.dec_deg * k_degree);
+    const double north = second.dec_deg - first.dec_deg;
+    const double sign = minutes > 0.0 ? 1.0 : -1.0;
+    double pa = std::atan2(sign * east, sign * north) / k_degree;
+    if (pa < 0.0) {
+        pa += 360.0;
+    }
+    pa_deg = pa;
+}
+
 std::vector<Screen_candidate>
 screen_two_body(const Orbit_catalog &catalog, const Observer &observer,
     const Observer *later, const Screen_field &field,
@@ -229,26 +252,8 @@ screen_two_body(const Orbit_catalog &catalog, const Observer &observer,
                 if (later != nullptr && minutes != 0.0) {
                     const Sky_prediction then =
                         predict_two_body(el, record.h, record.g, *later);
-                    const double moved = sky_separation_deg(at.ra_deg,
-                        at.dec_deg, then.ra_deg, then.dec_deg);
-                    c.rate_arcsec_per_min =
-                        moved * 3600.0 / std::fabs(minutes);
-                    double d_ra = then.ra_deg - at.ra_deg;
-                    if (d_ra > 180.0) {
-                        d_ra -= 360.0;
-                    } else if (d_ra < -180.0) {
-                        d_ra += 360.0;
-                    }
-                    const double east =
-                        d_ra * std::cos(at.dec_deg * k_degree);
-                    const double north = then.dec_deg - at.dec_deg;
-                    const double sign = minutes > 0.0 ? 1.0 : -1.0;
-                    double pa =
-                        std::atan2(sign * east, sign * north) / k_degree;
-                    if (pa < 0.0) {
-                        pa += 360.0;
-                    }
-                    c.motion_pa_deg = pa;
+                    sky_motion(at, then, minutes, c.rate_arcsec_per_min,
+                        c.motion_pa_deg);
                 }
                 mine.push_back(c);
             }
