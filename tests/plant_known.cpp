@@ -13,7 +13,7 @@
 //                Not part of the program.
 // Created:       2026-12-12
 // Last Modified: 2026-12-12
-// Version:       0.3.0
+// Version:       0.4.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <cmath>
@@ -54,10 +54,12 @@ retimed(const Header &header, double seconds)
 // A KNOWN table as 'known --measure -o' writes one, with what a report
 // reads: `objects` numbered objects from (`first`), each on `nights` nights 2
 // days apart with `each` positions 10 minutes apart, all found, kept and
-// judged, from a rig named Test-Rig. Every value is invented.
+// judged, from a rig named Test-Rig. Each moved 2.5 arcseconds during its
+// exposure under stars 3.3 wide, and was fitted as that trail unless
+// `as_trails` is false. Every value is invented.
 Fits_table
 invented_known(int objects, int nights, int each, bool near_earth,
-    int first)
+    int first, bool as_trails)
 {
     Fits_table table;
     table.name = "KNOWN";
@@ -65,7 +67,8 @@ invented_known(int objects, int nights, int each, bool near_earth,
         "RIG", "CATALOG", "BAND"};
     const char *k_numbers[] = {"RA", "DEC", "SIGMA_RA", "SIGMA_DEC", "MAG",
         "SIGMA_MAG", "KEPT", "JUDGED", "EXPTIME", "RMSFIT", "NSTARS",
-        "PRED_V", "NEO", "NUMBERED", "TIMESUS"};
+        "PRED_V", "NEO", "NUMBERED", "TIMESUS", "RATE", "TRAILED",
+        "SEEING"};
     for (const char *name : k_text) {
         Table_column column;
         column.name = name;
@@ -97,8 +100,9 @@ invented_known(int objects, int nights, int each, bool near_earth,
                 const double numbers[] = {10.0 + o + 0.5 * n + 0.001 * k,
                     20.0 + 0.0005 * k, 0.137, 0.212, 17.4567, 0.0832, 1.0,
                     1.0, 300.0, 0.0412, 2345.0, 17.2,
-                    near_earth ? 1.0 : 0.0, 1.0, 0.0};
-                for (int c = 0; c < 15; ++c) {
+                    near_earth ? 1.0 : 0.0, 1.0, 0.0, 0.5,
+                    as_trails ? 1.0 : 0.0, 3.3};
+                for (int c = 0; c < 18; ++c) {
                     table.columns[static_cast<std::size_t>(8 + c)].values
                         .push_back(numbers[c]);
                 }
@@ -208,11 +212,12 @@ main(int argc, char **argv)
             write_fits_float(argv[3], frame.image, frame.header, {}, {});
             return EXIT_SUCCESS;
         }
-        if (mode == "known" && (argc == 7 || argc == 8)) {
+        if (mode == "known" && argc >= 7 && argc <= 9) {
             write_fits_table(argv[2], Header(), {}, {},
                 invented_known(std::atoi(argv[3]), std::atoi(argv[4]),
                 std::atoi(argv[5]), std::atoi(argv[6]) != 0,
-                argc == 8 ? std::atoi(argv[7]) : 1000));
+                argc >= 8 ? std::atoi(argv[7]) : 1000,
+                !(argc == 9 && std::string(argv[8]) == "stars")));
             return EXIT_SUCCESS;
         }
         if (mode == "expect" && argc == 7) {
@@ -243,7 +248,8 @@ main(int argc, char **argv)
             "       plant_known draw <frame in> <frame out> <x> <y> "
             "<flux>\n"
             "       plant_known known <out.fits> <objects> <nights> "
-            "<positions a night> <near-Earth: 0 or 1> [first number]\n"
+            "<positions a night> <near-Earth: 0 or 1> [first number "
+            "[stars]]\n"
             "       plant_known expect <known.fits> <column> <row> <value> "
             "<tolerance>\n");
         return EXIT_FAILURE;

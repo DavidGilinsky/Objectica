@@ -141,6 +141,18 @@ parse_observatory(const std::string &json_text)
                 }
             }
         }
+        if (root.contains("mpc")) {
+            const Json &m = root.at("mpc");
+            obs.mpc.online = m.value("online", false);
+            obs.mpc.url = m.value("url", std::string());
+            obs.mpc.orbit_max_age_days =
+                optional_number(m, "orbit_max_age_days");
+            if (obs.mpc.orbit_max_age_days &&
+                !(*obs.mpc.orbit_max_age_days >= 0.0)) {
+                throw std::runtime_error(
+                    "mpc: orbit_max_age_days must not be negative");
+            }
+        }
         if (root.contains("report")) {
             const Json &r = root.at("report");
             obs.report.mpc_code = r.value("mpc_code", std::string());

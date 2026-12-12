@@ -262,6 +262,8 @@ main()
         test::check(example.data.jpl_contact.empty() &&
             example.data.dir.empty() && example.data.sources.empty(),
             "the example enters no contact address and no data folder");
+        test::check(!example.mpc.online,
+            "the example leaves the MPC's API turned off");
         test::check(example.report.mpc_code.empty() &&
             example.report.submitter == "E. X. Ample" &&
             example.report.measurers.size() == 1 &&
@@ -275,6 +277,24 @@ main()
             "the example's first rig describes its telescope; the second "
             "does not");
     }
+    // The MPC's API: off unless turned on.
+    test::check(!parse_observatory("{}").mpc.online &&
+        !parse_observatory("{\"mpc\": {}}").mpc.online,
+        "the MPC's API is off unless turned on");
+    const Observatory with_mpc = parse_observatory("{\"mpc\": {\"online\": "
+        "true, \"url\": \"http://127.0.0.1:1/api\", "
+        "\"orbit_max_age_days\": 7}}");
+    test::check(with_mpc.mpc.online &&
+        with_mpc.mpc.url == "http://127.0.0.1:1/api" &&
+        with_mpc.mpc.orbit_max_age_days.value_or(0.0) == 7.0,
+        "the mpc section is read");
+    bool bad_age = false;
+    try {
+        parse_observatory("{\"mpc\": {\"orbit_max_age_days\": -1}}");
+    } catch (const std::runtime_error &) {
+        bad_age = true;
+    }
+    test::check(bad_age, "a negative age is refused");
     // The report section and a rig's telescope. Nothing is assumed when
     // they are absent.
     const Observatory no_report = parse_observatory(

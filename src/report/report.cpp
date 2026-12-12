@@ -100,9 +100,10 @@ positions_from_known(const Fits_table &table, const std::string &path)
     const Table_column *band = need("BAND", true);
     const char *k_numbers[] = {"RA", "DEC", "SIGMA_RA", "SIGMA_DEC", "MAG",
         "SIGMA_MAG", "KEPT", "JUDGED", "EXPTIME", "RMSFIT", "NSTARS",
-        "PRED_V", "NEO", "NUMBERED", "TIMESUS"};
-    const Table_column *n[15];
-    for (int c = 0; c < 15; ++c) {
+        "PRED_V", "NEO", "NUMBERED", "TIMESUS", "RATE", "TRAILED",
+        "SEEING"};
+    const Table_column *n[18];
+    for (int c = 0; c < 18; ++c) {
         n[c] = need(k_numbers[c], false);
     }
     std::vector<Report_position> out;
@@ -138,6 +139,9 @@ positions_from_known(const Fits_table &table, const std::string &path)
         p.near_earth = n[12]->values[r] == 1.0;
         p.numbered = n[13]->values[r] == 1.0;
         p.suspect_time = n[14]->values[r] == 1.0;
+        p.trail_arcsec = n[15]->values[r] * p.exposure_s / 60.0;
+        p.fitted_as_trail = n[16]->values[r] == 1.0;
+        p.seeing_arcsec = n[17]->values[r];
         if (!std::isfinite(p.ra_deg) || !std::isfinite(p.dec_deg) ||
             !(p.sigma_ra_arcsec > 0.0) || !(p.sigma_dec_arcsec > 0.0) ||
             !std::isfinite(p.sigma_ra_arcsec) ||
@@ -151,11 +155,43 @@ positions_from_known(const Fits_table &table, const std::string &path)
     return out;
 }
 
+bool
+is_trailed_image(const Report_position &position)
+{
+    if (!std::isfinite(position.trail_arcsec)) {
+        return false;
+    }
+    const double limit = std::isfinite(position.seeing_arcsec) &&
+        position.seeing_arcsec > 0.0 ? 0.5 * position.seeing_arcsec : 1.0;
+    return position.trail_arcsec >= limit;
+}
+
 Report_selection
 select_positions(std::vector<Report_position> positions,
     const Report_options &options)
 {
     Report_selection out;
+    {
+        const auto as_star = [](const Report_position &p) {
+            return is_trailed_image(p) && !p.fitted_as_trail;
+        };
+        const long count = std::count_if(positions.begin(), positions.end(),
+            as_star);
+        if (count > 0 && !options.star_fits) {
+            positions.erase(std::remove_if(positions.begin(),
+                positions.end(), as_star), positions.end());
+            out.star_fits_dropped = count;
+            out.notes.push_back(std::to_string(count) + " positions left "
+                "out: the object trailed during the exposure and was "
+                "fitted as a star, which understates the uncertainty along "
+                "its motion; measure with 'known --measure --frames'");
+        } else if (count > 0) {
+            out.star_fits_kept = count;
+            out.notes.push_back(std::to_string(count) + " positions of "
+                "trailed images fitted as stars are reported as asked; "
+                "their uncertainty along the motion is understated");
+        }
+    }
     if (!options.suspect_times) {
         const auto first = std::remove_if(positions.begin(),
             positions.end(), [](const Report_position &p) {
@@ -442,6 +478,9 @@ build_ades(const std::vector<Report_position> &kept,
                 add("band", mpc_band(p.band));
                 add("photCat", p.catalog);
             }
+            if (std::isfinite(p.seeing_arcsec) && p.seeing_arcsec >= 0.05) {
+                add("seeing", ades_fixed(p.seeing_arcsec, 1));
+            }
             if (std::isfinite(p.exposure_s) && p.exposure_s > 0.0) {
                 add("exp", p.exposure_s >= 10.0 ?
                     ades_fixed(p.exposure_s, 0) :
@@ -458,6 +497,9 @@ build_ades(const std::vector<Report_position> &kept,
                 *rig->time.systematic_uncertainty_s > 0.0) {
                 add("uncTime",
                     ades_uncertainty(*rig->time.systematic_uncertainty_s));
+            }
+            if (is_trailed_image(p)) {
+                add("notes", "t");      // the MPC's "Trailed image"
             }
             block.records.push_back(std::move(record));
         }

@@ -104,7 +104,7 @@ const char *k_orbits =
 void
 test_registry()
 {
-    test::check_eq(data_sets().size(), std::size_t(5), "5 data sets");
+    test::check_eq(data_sets().size(), std::size_t(6), "6 data sets");
     const Data_set *jpl = find_data_set("jpl");
     test::check(jpl != nullptr && jpl->files.size() == 2 && !jpl->changes,
         "JPL's 2 files, which never change");
@@ -286,10 +286,52 @@ test_content(const std::string &dir)
         test::check(threw, "a schema lacking the version or the ades "
             "element is refused");
     }
+    // The MPC's lists as its API answers them.
+    write_file(path, "{\"request\": {\"band\": \"all\"}, \"response\": ["
+        "{\"allowed\": true, \"band\": \"G\", \"deprecated\": false}, "
+        "{\"allowed\": true, \"band\": \"C\", \"deprecated\": true}]}");
+    test::check_eq(describe_content("mag-band.json", path),
+        std::string("2 bands"), "the list of bands");
+    write_file(path, "{\"response\": [{\"ades_code\": \"Gaia3\", "
+        "\"deprecated\": false}]}");
+    test::check_eq(describe_content("catalog-codes.json", path),
+        std::string("1 catalogs"), "the list of catalogs");
+    {
+        std::string codes = "{";
+        for (int k = 0; k < 120; ++k) {
+            char code[8];
+            std::snprintf(code, sizeof code, "Z%02d", k % 100);
+            const std::string c = k < 100 ? code : "Y" +
+                std::string(code).substr(1);
+            codes += std::string(k > 0 ? ", " : "") + "\"" + c +
+                "\": {\"obscode\": \"" + c + "\"}";
+        }
+        write_file(path, codes + "}");
+        test::check_eq(describe_content("obscodes.json", path),
+            std::string("120 observatory codes"),
+            "the list of observatory codes");
+        write_file(path, "{\"Z01\": {\"obscode\": \"Z01\"}}");
+        bool short_list = false;
+        try {
+            describe_content("obscodes.json", path);
+        } catch (const std::runtime_error &) {
+            short_list = true;
+        }
+        test::check(short_list, "a list of 1 observatory is refused");
+    }
+    write_file(path, "{\"response\": [{\"band\": \"G\"}]}");
+    bool no_flag = false;
+    try {
+        describe_content("mag-band.json", path);
+    } catch (const std::runtime_error &) {
+        no_flag = true;
+    }
+    test::check(no_flag, "a band entry without its flags is refused");
     // Each kind refuses a file that is not of its kind: here a web page.
     write_file(path, "<html><body>Sorry: Page not Found</body></html>\n");
     for (const char *name : {"de440.bsp", "sb441-n16.bsp", "MPCORB.DAT.gz",
         "finals2000A.daily", "tai-utc.dat", "bulletinC.txt", "submit.xsd",
+        "mag-band.json", "catalog-codes.json", "obscodes.json",
         "something.else"}) {
         bool threw = false;
         try {
@@ -316,7 +358,8 @@ test_fetch(const std::string &root)
     Data_set fixed;
     fixed.id = "jpl";
     fixed.changes = false;
-    fixed.files = {{"de440.bsp", "file://" + server + "/de440.bsp"}};
+    fixed.files = {{"de440.bsp", "file://" + server + "/de440.bsp", "",
+        ""}};
     const Data_file &file = fixed.files[0];
     Fetch_options options;
     long long last_seen = 0;
@@ -430,7 +473,7 @@ test_fetch(const std::string &root)
     moving.id = "earth";
     moving.changes = true;
     moving.files = {{"finals2000A.daily",
-        "file://" + server + "/finals2000A.daily"}};
+        "file://" + server + "/finals2000A.daily", "", ""}};
     write_file(server + "/finals2000A.daily", finals_text(5, -0.1));
     const Fetch_result one =
         fetch_file(dir, moving, moving.files[0], options);

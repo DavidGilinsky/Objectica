@@ -24,6 +24,12 @@
     "jpl_contact": "",
     "sources": {}
   },
+  "mpc_about": "Optional. The Minor Planet Center's API gives an object's orbit with every digit and its uncertainty, where the orbit file rounds it. online says whether Objectica may ask it ('objectica known --measure --mpc-orbits'); it is false unless you set it. A request carries the object's designation and nothing about you or your site. Orbits fetched are kept in the data folder and asked for again when older than orbit_max_age_days.",
+  "mpc": {
+    "online": false,
+    "url": "",
+    "orbit_max_age_days": 30
+  },
   "report_about": "Optional until you write a report for the Minor Planet Center. mpc_code is your observatory code; leave it empty until one is assigned and reports carry the placeholder XXX. Names are initials then surname with a space between each part, which is the form the MPC asks for. position_source says in a few words where the site's position came from; it goes in the comment line a code application needs. Give no address or telephone number here: the MPC asks that none appear inside a report.",
   "report": {
     "mpc_code": "",

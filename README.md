@@ -73,7 +73,16 @@ and so on). From 3 real nights of the archive it wrote a valid report of
 an observatory code application. Nothing is sent: submission comes with
 milestone 4. The names in a report, the observatory code and the
 telescope's description come from your observatory file, and nothing
-personal is compiled in. `objectica data` lists, fetches and checks
+personal is compiled in. A trailed image that was fitted as a star is
+left out of a report unless you ask for it, and trailed images carry the
+MPC's note for them. `objectica targets --date <night>` lists the numbered
+near-Earth asteroids your site can observe that night: bright enough,
+high enough and for long enough in the dark hours (31 of V 16 to 18 on
+the night it was first run, where a code application needs 10). The
+Moon is not yet considered. With the MPC's API turned on in your
+observatory file (it is off by default), `known --measure --mpc-orbits`
+takes orbits from it and `data fetch lists` brings the MPC's current
+lists of bands, catalogs and observatory codes. `objectica data` lists, fetches and checks
 the outside files this needs (the MPC's orbit file, JPL's planetary files,
 the IERS files of the Earth's rotation and of leap seconds, and the MPC's
 report schema). Nothing is

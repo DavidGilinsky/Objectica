@@ -32,7 +32,9 @@
 // with fewer than 3 on a night is left out; "fainter than 16" is judged on
 // the predicted V magnitude; the longitude in the comment line is east,
 // 0 to 360, as in the MPC's example; an uncertainty under 0.001 arcsecond
-// is printed as 0.001.
+// is printed as 0.001; a trailed image whose position was fitted as a
+// star is left out unless asked for, because its uncertainty along the
+// motion is understated.
 #pragma once
 
 #include <string>
@@ -71,6 +73,13 @@ struct Report_position {
     bool near_earth = false;
     bool numbered = false;
     bool suspect_time = false;
+    // The image: how far the object moved during the exposure (its rate
+    // times the exposure; NaN when either is unknown), the stars' width
+    // in the frame (NaN when unknown), and whether the position comes
+    // from a fit of that trail or of a star's shape.
+    double trail_arcsec = 0.0;
+    double seeing_arcsec = 0.0;
+    bool fitted_as_trail = false;
     int night = 0;              // set by select_positions
 };
 
@@ -84,13 +93,25 @@ struct Report_options {
     int least_per_night = 3;
     int most_per_night = 5;     // 0 for no limit
     bool suspect_times = false; // report positions whose time is suspect
+    // Report positions of trailed images that were fitted as stars.
+    bool star_fits = false;
     int time_decimals = 2;
 };
+
+// True when the object moved at least half a star width during the
+// exposure, or at least 1 arcsecond where the stars' width is unknown.
+// Measured (design-known-objects.md, section 13): fitted as stars, such
+// images' positions scatter 1.9 times their claimed uncertainty along the
+// motion, and shorter ones 1.2 times. The MPC's note for it is 't',
+// "Trailed image".
+bool is_trailed_image(const Report_position &position);
 
 struct Report_selection {
     std::vector<Report_position> kept;      // by object, then time
     std::vector<std::string> notes;         // what was left out, and why
     long suspect_dropped = 0;
+    long star_fits_dropped = 0;     // trailed images fitted as stars
+    long star_fits_kept = 0;        // the same, let in by star_fits
     long nights = 0;
 };
 

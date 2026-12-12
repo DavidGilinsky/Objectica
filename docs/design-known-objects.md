@@ -8,7 +8,7 @@
                  order of building.
   Created:       2026-12-11
   Last Modified: 2026-12-12
-  Version:       0.8 (draft for review; steps 1 to 7 of 10 and 6a built)
+  Version:       0.9 (draft for review; steps 1 to 8 of 10 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -153,6 +153,60 @@ request (MPC report, section 4). Responses are cached on disk by object and
 by the orbit's epoch. The API is an outside service, so by requirement R-813
 it is a setting, off by default. With it off, residuals are computed from
 the rounded file and marked as limited by that rounding.
+
+#### As built (step 8)
+
+`src/data/mpc_api.cpp` reads the API's answer, asks for 1 object, and
+keeps what came back in the data folder (`mpc_orb/<packed>.json`).
+`objectica known --measure --mpc-orbits` takes each candidate's orbit
+from it. The API is asked only when the observatory file's `mpc` section
+sets `online`; an answer kept from before is used either way, and one
+older than `orbit_max_age_days` (30) is asked for again. Requests are
+half a second apart, against the MPC's limit of 5 a second. A request
+carries the object's designation and nothing else.
+
+**Observed** in 5 answers fetched on 2026-12-12 (`evidence/m3/mpcapi/`):
+
+- The answer holds 3 element sets, Cartesian, cometary and Keplerian,
+  each with uncertainties and a covariance. Its system is named
+  `Ecliptic`, frame `ICRF`, with the obliquity 84381.448 arcseconds, and
+  its epoch is a modified Julian date in `TDT`.
+- For (433) the Keplerian set is the orbit file's record with more
+  digits (a 1.4582437174251626 against 1.4582437), at the same epoch.
+- **Derived** (`check_car_against_kep.py`, 4 objects): the Cartesian
+  set rebuilt from the Keplerian one as heliocentric, ecliptic, with the
+  Gaussian constant agrees with the Cartesian set given within 5e-15 au
+  in position and 4e-14 au a day in velocity. So the Keplerian set is read and put
+  through the same code as the orbit file's elements; no second path
+  from a state was written.
+- An object the MPC does not know comes back with status 200 and an
+  empty list, not an error.
+
+What is not read: the covariance, and non-gravitational terms. An orbit
+that says it has such terms is refused.
+
+**The design changed here.** The draft meant the API to remove the
+rounding from residuals. Measured on the 2 M1 nights, it changes little:
+
+| | 2025-12-15, orbit file | API | 2025-12-17, orbit file | API |
+|---|---|---|---|---|
+| Objects' mean residuals differ by, in RA | 0.161" | 0.158" | 0.426" | 0.394" |
+| The same in declination | 0.093" | 0.092" | 0.115" | 0.124" |
+| Scatter over claimed uncertainty | 1.22 | 1.22 | 0.95 | 0.96 |
+| Clock offset, seconds | -0.6, give or take 2.7 | -0.2, give or take 2.7 | -16.5, give or take 16.9 | -19.1, give or take 15.9 |
+
+The rounding of the orbit file is therefore not what limits these
+residuals; the measurements are. The API's real addition is the orbit's
+uncertainty, which is not yet used: `--orbit-sigma` is still 1 figure
+for every object.
+
+The MPC's lists of bands, catalogs and observatory codes come the same
+way: `objectica data fetch lists` asks the API for each (the 3 answers
+fetched through it on 2026-12-12 equal, byte for byte, the copies saved
+by hand that morning: 58 bands, 70 catalogs, 2745 codes). `report` uses
+them in place of the shipped lists when the data folder holds them, and
+then also requires the observatory code to be one the MPC lists, or XXX.
+Modes and notes have no API and stay with the shipped file.
 
 ### 3.3 Designations
 
@@ -997,11 +1051,19 @@ form `2023AB` was accepted, and is now refused.
   last frames of a track are its lowest and least certain (0.6 to 0.9
   arcsecond against 0.15 in the middle); choosing by uncertainty within
   thirds of the track would report better positions.
-- A report from tables measured without `--frames` carries the
-  uncertainties step 6 found 1.76 times too small along the motion for
-  faint objects, and the MPC's stated consequence of understated
-  uncertainties is rejection. Step 6a mends most of that; `report` does
-  not yet refuse or mark positions that were not measured as trails.
+- **Trailed images** (added after step 6a). An image counts as trailed
+  when the object moved at least half a star width during the exposure
+  (1 arcsecond where the stars' width is unknown). Such a position fitted
+  as a star, which is what measuring without `known --frames` gives, is
+  left out of a report and counted, because its uncertainty along the
+  motion is understated and the MPC's stated consequence of that is
+  rejection; `--star-fits` lets it in with a warning. Every trailed image
+  reported carries the MPC's note `t`, "Trailed image", and each
+  observation states the frame's `seeing`. On the 2 M1 nights: measured
+  from the tables alone, all 603 positions are left out; measured with
+  the frames, 6 are (their trail fits failed) and a valid report of 111
+  positions results, each with note `t`, which the IAU's validator also
+  passes (`evidence/m3/trail/report_loop_2026-12-12.txt`).
 - "Fainter than 16" is judged on the predicted V magnitude. The MPC does
   not say which magnitude it means.
 - The longitude in the application's comment line is written east, 0 to
@@ -1027,6 +1089,68 @@ brightness and motion that are well placed from the site on a given night.
 How many of those the 185 mm rig reaches on a typical night is not known
 yet; the planner's first output answers it.
 
+### 7.4 The target planner (as built, step 8)
+
+`objectica targets --date <YYYY-MM-DD>` lists the numbered near-Earth
+asteroids a site can observe on the night that begins on that date
+(`src/orbit/planner.cpp`): those of predicted V 16 to 18 that stand 30
+degrees or more above the horizon for an hour or more while the Sun is
+12 degrees or more below it. Every limit is an option, as are other
+orbits and unnumbered objects.
+
+- The site's zenith is the difference of the site's place at 2 heights,
+  so it rests on the Earth orientation code of step 1. The Sun comes
+  from the approximate Earth. Objects are placed by two-body motion at
+  each 10 minutes of the dark hours.
+- For each object the list gives when it stands highest in the dark, its
+  altitude then, the hours it is above the least altitude, and its
+  place, rate and position angle at that time. With JPL's files
+  installed those last come from the integrated orbit.
+
+**Measured against astropy 6.0.0** for an invented site
+(`evidence/m3/planner/`, no refraction on either side): 16 altitudes of
+fixed directions over 2026 to 2030 within 0.0052 degree, 4 of the Sun
+within 0.0098 degree, and the start and end of the dark hours on 3
+nights within 41 seconds. astropy's places are apparent; aberration (up
+to 0.006 degree) is not applied here, and UT1 - UTC is taken as 0.
+
+**The question section 7.3 left open** (how many qualifying objects a
+night offers). For the night of 2026-12-12 at the home site, of 3874
+numbered near-Earth asteroids in the orbit file:
+
+| Faintest V | Objects up 30 degrees for an hour or more |
+|---|---|
+| 18.0 | 31 |
+| 18.5 | 54 |
+| 19.0 | 72 |
+
+All 31 were placed by integration, in 3 seconds. An application needs
+10, each on 2 nights. Step 6 found objects in 63% of frames at V 17 to
+18 and 30% at V 18 to 19 in 300-second frames, so the 31 are within
+reach and the fainter ones are not dependable. Their rates run from 0.1
+to 19 arcseconds a minute; at 5 a minute an object crosses a star's
+width in 36 seconds, so the exposure has to be chosen per target, which
+the planner does not yet do.
+
+**Tests of step 8.** 2 new unit test programs (the API client against a
+stand-in doorway, never the network; the planner against the astropy
+values and an invented catalog), more cases in 4 others, and the
+end-to-end test extended with `targets`, kept API answers and fetched
+lists. Fault injection (`evidence/m3/step8/`): of 53 faults, 47 were
+caught by the tests as CI runs them, 2 only with JPL's files, 3 missed
+and 1 did not compile. After 2 tests were added, the 2 real misses are
+caught, and the fault that did not compile, rewritten, is caught with
+JPL's files. The third miss is an equivalent: a check that an unknown
+trail length is not a trailed image, which the comparison after it
+already answers.
+
+**Limits.** The Moon is not considered, nor the horizon's obstructions,
+nor how crowded the field is (the M1 field's crowding cost many
+positions in step 6). 1 night was run. The list was not compared with
+another planner or with JPL Horizons; the precise places rest on step
+5's comparison with Horizons. Without JPL's files the places are
+screening places, which the command says.
+
 ## 8. Data sets
 
 `objectica data` lists, fetches and checks the outside files this milestone
@@ -1051,8 +1175,10 @@ GRAPPA3E.
 `src/data/data_sets.cpp` (library `obj_data`) holds the registry, and
 `objectica data` lists the sets, `data fetch <set>` fetches one, and
 `data check` reads every installed file through. 4 sets were built in
-step 4, and step 7 added a fifth, `ades` (the MPC's report schema,
-`submit.xsd`, from the IAU-ADES repository on GitHub):
+step 4, step 7 added a fifth, `ades` (the MPC's report schema,
+`submit.xsd`, from the IAU-ADES repository on GitHub), and step 8 a
+sixth, `lists` (the MPC's bands, catalogs and observatory codes, each 1
+answer of its API):
 
 | Set | Files | From |
 |---|---|---|
@@ -1259,8 +1385,10 @@ Made by David, 2026-12-12:
    question was traced to trailing.
 7. **Done.** ADES writing and both layers of validation; `objectica
    report`; the code application's rules, brought forward from step 8.
-8. The MPC orbits API client and cache; the MPC's lists from its API; the
-   target planner.
+8. **Done.** The MPC orbits API client and its kept answers
+   (`known --measure --mpc-orbits`); the MPC's lists from its API (`data
+   fetch lists`); the target planner (`objectica targets`). Before it,
+   `report` was made to leave out trailed images fitted as stars.
 9. Stacking along the motion.
 10. Comets against an orbit, if their force parameters can be found.
 

@@ -140,6 +140,58 @@ parse_ades_values(const std::string &json_text)
     return values;
 }
 
+void
+take_mpc_lists(Ades_values &values, const std::string &bands_json,
+    const std::string &catalogs_json, const std::string &obscodes_json)
+{
+    try {
+        if (!bands_json.empty()) {
+            std::vector<Ades_code> bands;
+            const Json root = Json::parse(bands_json);
+            for (const Json &item : root.at("response")) {
+                Ades_code code;
+                code.code = item.at("band").get<std::string>();
+                code.allowed = item.value("allowed", true);
+                code.deprecated = item.at("deprecated").get<bool>();
+                bands.push_back(code);
+            }
+            if (bands.empty()) {
+                throw std::runtime_error("the list of bands is empty");
+            }
+            values.bands = bands;
+        }
+        if (!catalogs_json.empty()) {
+            std::vector<Ades_code> catalogs;
+            const Json root = Json::parse(catalogs_json);
+            for (const Json &item : root.at("response")) {
+                Ades_code code;
+                code.code = item.at("ades_code").get<std::string>();
+                code.deprecated = item.at("deprecated").get<bool>();
+                catalogs.push_back(code);
+            }
+            if (catalogs.empty()) {
+                throw std::runtime_error("the list of catalogs is empty");
+            }
+            values.catalogs = catalogs;
+        }
+        if (!obscodes_json.empty()) {
+            std::vector<std::string> stations;
+            const Json root = Json::parse(obscodes_json);
+            for (const auto &item : root.items()) {
+                stations.push_back(item.key());
+            }
+            if (stations.empty()) {
+                throw std::runtime_error("the list of observatory codes "
+                    "is empty");
+            }
+            values.stations = stations;
+        }
+    } catch (const Json::exception &e) {
+        throw std::runtime_error(std::string("the MPC's lists: ") +
+            e.what());
+    }
+}
+
 Ades_values
 load_ades_values(const std::string &path)
 {
@@ -259,6 +311,12 @@ check_ades_rules(const Ades_file &file, const Ades_values &values)
             error(here + "the header has no observatory code");
         } else {
             code = *observatory->child("mpcCode");
+            if (!values.stations.empty() && code != "XXX" &&
+                std::find(values.stations.begin(), values.stations.end(),
+                code) == values.stations.end()) {
+                error(here + "the header's code '" + code + "' is not an "
+                    "observatory code the MPC lists");
+            }
         }
         const struct {
             const char *group;

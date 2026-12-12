@@ -56,10 +56,12 @@
 #include "designation.hpp"
 #include "orbit_file.hpp"
 #include "data_sets.hpp"
+#include "mpc_api.hpp"
 #include "screening.hpp"
 #include "known_objects.hpp"
 #include "known_trail.hpp"
 #include "precise.hpp"
+#include "planner.hpp"
 #include "ades.hpp"
 #include "ades_check.hpp"
 #include "report.hpp"
@@ -3741,6 +3743,12 @@ cmd_report(int argc, char **argv)
                 "                    (5; 0 for all)\n"
                 "  --suspect-times   include positions whose frame times "
                 "are marked suspect\n"
+                "  --star-fits       include positions of trailed images "
+                "that were fitted\n"
+                "                    as stars (measured without 'known "
+                "--frames'); their\n"
+                "                    uncertainty along the motion is "
+                "understated\n"
                 "  --schema <xsd>    the MPC's schema, when not in the data "
                 "folder\n"
                 "                    ('objectica data fetch ades' puts it "
@@ -3780,6 +3788,8 @@ cmd_report(int argc, char **argv)
             draft = true;
         } else if (arg == "--suspect-times") {
             options.suspect_times = true;
+        } else if (arg == "--star-fits") {
+            options.star_fits = true;
         } else if (!arg.empty() && arg[0] == '-') {
             std::cerr << "objectica report: unknown option '" << arg
                       << "'\n";
@@ -3807,8 +3817,32 @@ cmd_report(int argc, char **argv)
     if (!obs_path.empty()) {
         obs = load_observatory(obs_path);
     }
-    const Ades_values values =
-        load_ades_values(find_ades_values(values_option));
+    Ades_values values = load_ades_values(find_ades_values(values_option));
+    {
+        // The lists fetched from the MPC's API, where the data folder
+        // holds them, take the place of the shipped ones.
+        const std::string dir = find_data_dir("", obs.data.dir);
+        std::string texts[3];
+        const char *k_names[] = {"mag-band.json", "catalog-codes.json",
+            "obscodes.json"};
+        std::string newest;
+        for (int k = 0; k < 3; ++k) {
+            const std::string path = data_path(dir, k_names[k]);
+            if (readable(path)) {
+                texts[k] = read_whole_file(path);
+                const File_status status =
+                    file_status(dir, {k_names[k], "", "", ""});
+                newest = std::max(newest, status.fetched.substr(0,
+                    std::min<std::size_t>(10, status.fetched.size())));
+            }
+        }
+        if (!texts[0].empty() || !texts[1].empty() || !texts[2].empty()) {
+            take_mpc_lists(values, texts[0], texts[1], texts[2]);
+            if (!newest.empty()) {
+                values.generated = newest + " (fetched from its API)";
+            }
+        }
+    }
     std::string schema_path;
     if (!no_schema) {
         schema_path = !schema_option.empty() ? schema_option :
@@ -3949,6 +3983,283 @@ cmd_report(int argc, char **argv)
     return errors > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
+// The objects a site can observe on a night: numbered near-Earth asteroids
+// of a wanted brightness that stand high enough for long enough in the
+// dark hours. The first use is choosing targets for an observatory code
+// application.
+int
+cmd_targets(int argc, char **argv)
+{
+    using namespace objectica;
+    std::string date;
+    std::string site_name;
+    std::string orbits_option;
+    std::string observatory_option;
+    std::string output;
+    double sun_limit = -12.0;
+    bool screen_only = false;
+    Plan_options options;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "-h" || arg == "--help") {
+            std::cout <<
+                "Usage: objectica targets --date <YYYY-MM-DD> [options]\n\n"
+                "Lists the numbered near-Earth asteroids a site can observe "
+                "on the night that\nbegins on that date: those of V 16 to "
+                "18 that stand 30 degrees or more above\nthe horizon for "
+                "an hour or more while the Sun is 12 degrees or more "
+                "below it.\nThe Moon, the horizon's obstructions and how "
+                "crowded a field is are not\nconsidered. Places are "
+                "refined by integrating each orbit when JPL's files\nare "
+                "installed.\n\n"
+                "  --site <name>       a site of the observatory file, "
+                "when it has several\n"
+                "  --faintest <V>      faintest predicted V (18)\n"
+                "  --brightest <V>     brightest (16, the limit of a code "
+                "application)\n"
+                "  --altitude <deg>    least altitude (30)\n"
+                "  --hours <h>         least time above it in the dark "
+                "(1)\n"
+                "  --sun <deg>         the Sun's altitude below which it "
+                "is dark (-12)\n"
+                "  --all-orbits        not only near-Earth asteroids\n"
+                "  --unnumbered        not only numbered objects\n"
+                "  --screen            screening places only; integrate "
+                "nothing\n"
+                "  --orbits <file>     the MPC's orbit file, when not in "
+                "the data folder\n"
+                "  -o <file>           write the list as tab-separated "
+                "text\n"
+                "  --observatory <file>\n";
+            return EXIT_SUCCESS;
+        }
+        if (arg == "--date" && has_value) {
+            date = argv[++i];
+        } else if (arg == "--site" && has_value) {
+            site_name = argv[++i];
+        } else if (arg == "--faintest" && has_value) {
+            options.faintest_v = std::atof(argv[++i]);
+        } else if (arg == "--brightest" && has_value) {
+            options.brightest_v = std::atof(argv[++i]);
+        } else if (arg == "--altitude" && has_value) {
+            options.least_altitude_deg = std::atof(argv[++i]);
+        } else if (arg == "--hours" && has_value) {
+            options.least_hours = std::atof(argv[++i]);
+        } else if (arg == "--sun" && has_value) {
+            sun_limit = std::atof(argv[++i]);
+        } else if (arg == "--all-orbits") {
+            options.near_earth_only = false;
+        } else if (arg == "--unnumbered") {
+            options.numbered_only = false;
+        } else if (arg == "--screen") {
+            screen_only = true;
+        } else if (arg == "--orbits" && has_value) {
+            orbits_option = argv[++i];
+        } else if (arg == "--observatory" && has_value) {
+            observatory_option = argv[++i];
+        } else if (arg == "-o" && has_value) {
+            output = argv[++i];
+        } else {
+            std::cerr << "objectica targets: unknown argument '" << arg
+                      << "'; see 'objectica targets --help'\n";
+            return EXIT_FAILURE;
+        }
+    }
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    if (date.size() != 10 || std::sscanf(date.c_str(), "%4d-%2d-%2d", &year,
+        &month, &day) != 3 || !parse_utc(date + "T12:00:00")) {
+        std::cerr << "objectica targets: give the night as --date "
+                     "YYYY-MM-DD, the date its evening falls on\n";
+        return EXIT_FAILURE;
+    }
+    if (!(options.faintest_v > options.brightest_v) ||
+        !(options.least_altitude_deg >= 0.0) ||
+        !(options.least_altitude_deg < 90.0) ||
+        !(options.least_hours >= 0.0) || !(sun_limit < 0.0) ||
+        !(sun_limit > -60.0)) {
+        std::cerr << "objectica targets: the faintest magnitude must be "
+                     "above the brightest, the altitude from 0 to under "
+                     "90, the hours not negative, and the Sun's limit "
+                     "below 0\n";
+        return EXIT_FAILURE;
+    }
+    Observatory obs;
+    const std::string obs_path = find_observatory(observatory_option);
+    if (!obs_path.empty()) {
+        obs = load_observatory(obs_path);
+    }
+    const Site *where = nullptr;
+    if (!site_name.empty()) {
+        where = find_site(obs, site_name);
+    } else if (obs.sites.size() == 1) {
+        where = &obs.sites.front();
+    }
+    if (where == nullptr) {
+        std::cerr << "objectica targets: "
+                  << (site_name.empty() ? "the observatory file has " +
+                      std::to_string(obs.sites.size()) + " sites; name 1 "
+                      "with --site" : "no site '" + site_name + "' in the "
+                      "observatory file") << "\n";
+        return EXIT_FAILURE;
+    }
+    Geodetic site;
+    site.east_longitude = where->longitude_deg * k_pi / 180.0;
+    site.latitude = where->latitude_deg * k_pi / 180.0;
+    site.height_m = where->elevation_m;
+
+    const std::string data_dir = find_data_dir("", obs.data.dir);
+    bool orbits_from_data = false;
+    const std::string orbit_path =
+        find_orbit_file(orbits_option, data_dir, orbits_from_data);
+    if (orbit_path.empty()) {
+        std::cerr << "objectica targets: no orbit file; fetch it with "
+                     "'objectica data fetch orbits' or name it with "
+                     "--orbits\n";
+        return EXIT_FAILURE;
+    }
+    const Leap_table leap = best_leap_table(data_dir);
+    const Utc_time noon = local_noon(site, year, month, day);
+    const Dark_hours dark = dark_hours(site, noon, sun_limit, leap);
+    std::printf("%-22s%s, at site %s\n", "night of", date.c_str(),
+        where->name.c_str());
+    if (!dark.any) {
+        std::printf("%-22snone: the Sun does not get %.0f degrees below "
+            "the horizon\n", "dark hours", -sun_limit);
+        return EXIT_SUCCESS;
+    }
+    std::printf("%-22s%s to %s UTC, %.1f hours with the Sun %.0f degrees "
+        "or more down\n", "dark hours", format_utc(dark.start, 0).c_str(),
+        format_utc(dark.end, 0).c_str(), dark.hours, -sun_limit);
+
+    const Orbit_catalog catalog = orbits_from_data ?
+        load_orbit_catalog(orbit_path, orbit_path + ".objorb") :
+        read_orbit_file(orbit_path);
+    long pool = 0;
+    for (const Orbit_record &r : catalog.records) {
+        pool += (!options.near_earth_only || r.is_near_earth()) &&
+            (!options.numbered_only || r.is_numbered()) ? 1 : 0;
+    }
+    const std::vector<Target> targets =
+        plan_targets(catalog, site, dark, options, leap);
+    std::printf("%-22s%ld %s%s in the orbit file; %zu of V %.1f to %.1f "
+        "stand %.0f degrees up for %.1f h or more\n", "objects", pool,
+        options.numbered_only ? "numbered " : "",
+        options.near_earth_only ? "near-Earth asteroids" : "minor planets",
+        targets.size(), options.brightest_v, options.faintest_v,
+        options.least_altitude_deg, options.least_hours);
+
+    // The places refined by integration, where that is possible.
+    struct Refined {
+        Sky_prediction at;
+        double rate = std::nan("");
+        double pa = std::nan("");
+        bool done = false;
+    };
+    std::vector<Refined> refined(targets.size());
+    std::string places = "screening places (two-body motion): good to "
+        "arcminutes, and to no better than a degree for an object passing "
+        "close";
+    const std::string planets = data_path(data_dir, "de440.bsp");
+    const std::string asteroids = data_path(data_dir, "sb441-n16.bsp");
+    if (!screen_only && assist_built_in() &&
+        std::filesystem::exists(planets) &&
+        std::filesystem::exists(asteroids)) {
+        const std::unique_ptr<Ephemeris> jpl =
+            open_assist_ephemeris(planets, asteroids);
+        const Earth_orientation rotation;
+        long done = 0;
+        for (std::size_t i = 0; i < targets.size(); ++i) {
+            const Orbit_record &record = catalog.records[
+                static_cast<std::size_t>(targets[i].index)];
+            try {
+                const Precise_observer now = precise_observer(*jpl,
+                    targets[i].best, &site, leap, rotation);
+                const Precise_observer then = precise_observer(*jpl,
+                    add_seconds(targets[i].best, 600.0), &site, leap,
+                    rotation);
+                const Orbit_start start =
+                    orbit_start(*jpl, elements_of(record));
+                Orbit_start arrived;
+                refined[i].at = predict_precise(*jpl, start, now, record.h,
+                    record.g, &arrived);
+                const Sky_prediction next = predict_precise(*jpl, arrived,
+                    then, record.h, record.g);
+                sky_motion(refined[i].at, next, 10.0, refined[i].rate,
+                    refined[i].pa);
+                refined[i].done = true;
+                ++done;
+            } catch (const std::exception &) {
+                // An orbit the integration cannot follow keeps its
+                // screening place.
+            }
+        }
+        places = std::to_string(done) + " of " +
+            std::to_string(targets.size()) + " places from integrated "
+            "orbits (" + jpl->description() + "); the rest are screening "
+            "places";
+    } else if (!screen_only) {
+        places += "; with JPL's files installed ('objectica data fetch "
+            "jpl') they are refined";
+    }
+    std::printf("%-22s%s\n", "places", places.c_str());
+    if (targets.empty()) {
+        return EXIT_SUCCESS;
+    }
+    std::FILE *file = nullptr;
+    if (!output.empty()) {
+        file = std::fopen(output.c_str(), "w");
+        if (file == nullptr) {
+            std::cerr << "objectica targets: cannot write " << output
+                      << "\n";
+            return EXIT_FAILURE;
+        }
+        std::fprintf(file, "packed\tname\tV\tbest_utc\taltitude_deg\t"
+            "hours_up\tra_deg\tdec_deg\trate_arcsec_per_min\tpa_deg\t"
+            "delta_au\tU\tplace\n");
+    }
+    std::printf("\n%-10s %5s  %-19s %4s %5s %10s %10s %7s %4s %7s %1s\n",
+        "object", "V", "best (UTC)", "alt", "hours", "RA", "Dec", "\"/min",
+        "PA", "au", "U");
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        const Target &t = targets[i];
+        const Orbit_record &record =
+            catalog.records[static_cast<std::size_t>(t.index)];
+        const Sky_prediction &at = refined[i].done ? refined[i].at : t.at;
+        const double rate = refined[i].done ? refined[i].rate :
+            t.rate_arcsec_per_min;
+        const double pa = refined[i].done ? refined[i].pa : t.pa_deg;
+        std::printf("%-10s %5.1f  %-19s %4.0f %5.1f %10.4f %+10.4f %7.2f "
+            "%4.0f %7.3f %c%s\n", readable_designation(record).c_str(),
+            at.v_mag, format_utc(t.best, 0).c_str(), t.altitude_deg,
+            t.hours, at.ra_deg, at.dec_deg, rate, pa, at.delta_au,
+            record.uncertainty == '\0' ? ' ' : record.uncertainty,
+            refined[i].done ? "" : "  screening place");
+        if (file != nullptr) {
+            std::fprintf(file, "%s\t%s\t%.2f\t%s\t%.1f\t%.2f\t%.5f\t%.5f\t"
+                "%.3f\t%.1f\t%.4f\t%c\t%s\n", record.packed,
+                readable_designation(record).c_str(), at.v_mag,
+                format_utc(t.best, 0).c_str(), t.altitude_deg, t.hours,
+                at.ra_deg, at.dec_deg, rate, pa, at.delta_au,
+                record.uncertainty == '\0' ? ' ' : record.uncertainty,
+                refined[i].done ? "integrated" : "screening");
+        }
+    }
+    std::printf("\nbest: when the object stands highest in the dark hours; "
+        "alt: its altitude then,\nwith no refraction; hours: time above "
+        "%.0f degrees in the dark; RA, Dec, the rate\nand its position "
+        "angle are for that time, from the site; U: the MPC's uncertainty"
+        "\nparameter, 0 the best. The Moon is not considered.\n",
+        options.least_altitude_deg);
+    if (file != nullptr) {
+        std::fclose(file);
+        std::printf("%-22s%s\n", "list written", output.c_str());
+    }
+    return EXIT_SUCCESS;
+}
+
 int
 cmd_data(int argc, char **argv)
 {
@@ -3983,7 +4294,7 @@ cmd_data(int argc, char **argv)
                      "whether each is installed,\n"
                      "fetches a set you name, or checks what is on disk. "
                      "Nothing is fetched\n"
-                     "unless you ask. Sets: orbits, jpl, earth, leap, ades.\n";
+                     "unless you ask. Sets: orbits, jpl, earth, leap, ades, lists.\n";
         return EXIT_FAILURE;
     }
     Observatory obs;
@@ -4009,8 +4320,8 @@ cmd_data(int argc, char **argv)
             const Data_set *set = find_data_set(name);
             if (set == nullptr) {
                 std::cerr << "objectica data: no data set '" << name
-                          << "'; the sets are orbits, jpl, earth, leap "
-                             "and ades\n";
+                          << "'; the sets are orbits, jpl, earth, leap, "
+                             "ades and lists\n";
                 return EXIT_FAILURE;
             }
             sets.push_back(set);
@@ -4176,6 +4487,9 @@ struct Measure_request {
     // Folders holding the frames the tables were made from. With them,
     // every object found is measured again as the trail its motion left.
     std::vector<std::string> frame_dirs;
+    // Take each candidate's orbit from the MPC's API, or from what was
+    // kept of its answers, where there is one; the orbit file's otherwise.
+    bool mpc_orbits = false;
     objectica::Match_options match;
     objectica::Track_options track;
 };
@@ -4231,6 +4545,7 @@ known_measure(const Measure_request &request,
         double exposure_s = std::nan("");
         double rms_fit = std::nan("");
         double stars = std::nan("");
+        double seeing = std::nan("");   // the stars' width, arcseconds
         std::optional<Geodetic> site;
         std::string site_text;
         std::optional<double> limiting_mag;
@@ -4295,6 +4610,8 @@ known_measure(const Measure_request &request,
         frame.band = header.text("OBJZPBND").value_or("");
         frame.exposure_s = meta.exposure_s.value_or(std::nan(""));
         frame.stars = header.number("OBJNFIT").value_or(std::nan(""));
+        frame.seeing = header.number("OBJFWHM").value_or(std::nan("")) *
+            header.number("OBJSCALE").value_or(std::nan(""));
         {
             const auto rms_ra = header.number("OBJRMSRA");
             const auto rms_dec = header.number("OBJRMSDE");
@@ -4483,6 +4800,7 @@ known_measure(const Measure_request &request,
     };
     struct Object {
         long index = 0;
+        bool from_api = false;      // its orbit is the MPC API's
         std::vector<Sighting> sightings;    // frames it is predicted on
         std::vector<Known_measurement> track;
         int judged = 0;
@@ -4496,14 +4814,43 @@ known_measure(const Measure_request &request,
         double chance = 0.0;
     };
     std::vector<Object> objects;
+    // The MPC's API gives the orbit file's orbits with every digit. It is
+    // asked only when the observatory file turns it on; what it answered
+    // before is used either way.
+    Curl_http mpc_http;
+    Mpc_orbit_settings mpc_settings;
+    mpc_settings.online = obs.mpc.online;
+    mpc_settings.url = obs.mpc.url;
+    mpc_settings.dir = request.data_dir + "/mpc_orb";
+    mpc_settings.max_age_days = obs.mpc.orbit_max_age_days.value_or(30.0);
+    Mpc_orbits mpc_orbits(mpc_http, mpc_settings);
+    constexpr std::size_t k_most_asked = 500;
+    const bool ask_mpc = request.mpc_orbits &&
+        candidates.size() <= k_most_asked;
+    long orbits_from_api = 0;
+    std::vector<std::string> mpc_notes;
     for (const long index : candidates) {
         const Orbit_record &record =
             catalog.records[static_cast<std::size_t>(index)];
         Object object;
         object.index = index;
+        Elements elements = elements_of(record);
+        if (ask_mpc) {
+            std::string note;
+            if (const auto orbit = mpc_orbits.get(record.packed, note)) {
+                elements = orbit->elements;
+                object.from_api = true;
+                ++orbits_from_api;
+            }
+            if (!note.empty() && mpc_notes.size() < 3 &&
+                std::find(mpc_notes.begin(), mpc_notes.end(), note) ==
+                mpc_notes.end()) {
+                mpc_notes.push_back(note);
+            }
+        }
         std::vector<Known_prediction> places;
         try {
-            places = predict_for_frames(*jpl, elements_of(record), record.h,
+            places = predict_for_frames(*jpl, elements, record.h,
                 record.g, now, later, k_motion_minutes);
         } catch (const std::exception &) {
             // An orbit the integration cannot start from: its epoch is
@@ -4849,6 +5196,22 @@ known_measure(const Measure_request &request,
         "drop: dropped from the track, '-' when\nfewer than %d were found "
         "and the track could not be judged; chnc: how many\nsources chance "
         "alone would put in this object's circles\n", request.track.least);
+    if (request.mpc_orbits) {
+        const long total = static_cast<long>(candidates.size());
+        if (!ask_mpc) {
+            std::printf("\n%-22sthe orbit file's: %ld candidates are more "
+                "than the %zu the MPC's API is asked for\n", "orbits",
+                total, k_most_asked);
+        } else {
+            std::printf("\n%-22s%ld of %ld from the MPC's API (%ld asked "
+                "for now, the rest kept from before); %ld from the orbit "
+                "file\n", "orbits", orbits_from_api, total,
+                mpc_orbits.fetched(), total - orbits_from_api);
+        }
+        for (const std::string &note : mpc_notes) {
+            std::printf("%-22s%s\n", "", note.c_str());
+        }
+    }
     if (!request.frame_dirs.empty()) {
         std::printf("\n%-22s%ld position%s on %ld frame%s measured as the "
             "trail of the object's motion\n", "as trails", refit.trailed,
@@ -4953,20 +5316,20 @@ known_measure(const Measure_request &request,
     if (!request.output.empty()) {
         // One row for each frame an object is predicted on.
         const char *k_text[] = {"OBJECT", "NAME", "FRAME", "UTC", "OUTCOME",
-            "RIG", "CATALOG", "BAND"};
-        const int k_words = 8;
+            "RIG", "CATALOG", "BAND", "ORBIT"};
+        const int k_words = 9;
         const char *k_numbers[] = {"MJD", "PRED_RA", "PRED_DEC", "PRED_X",
             "PRED_Y", "RATE", "PA", "PRED_V", "DELTA", "R", "PHASE",
             "INSIDE", "ROW", "RA", "DEC", "SIGMA_RA", "SIGMA_DEC", "RES_RA",
             "RES_DEC", "RES_ALONG", "RES_ACROSS", "MAG", "SIGMA_MAG",
             "KEPT", "JUDGED", "EXPTIME", "RMSFIT", "NSTARS", "NEO",
-            "NUMBERED", "TIMESUS", "TRAILED", "TRAIL"};
+            "NUMBERED", "TIMESUS", "TRAILED", "TRAIL", "SEEING"};
         const char *k_units[] = {"d", "deg", "deg", "pixel", "pixel",
             "arcsec/min", "deg", "mag", "au", "au", "deg", "", "", "deg",
             "deg", "arcsec", "arcsec", "arcsec", "arcsec", "arcsec",
             "arcsec", "mag", "mag", "", "", "s", "arcsec", "", "", "", "",
-            "", "arcsec"};
-        const int k_count = 33;
+            "", "arcsec", "arcsec"};
+        const int k_count = 34;
         Fits_table table;
         table.name = "KNOWN";
         for (const char *name : k_text) {
@@ -5002,7 +5365,8 @@ known_measure(const Measure_request &request,
                     readable_designation(record), frame.name,
                     format_utc(frame.when, 6), s.track_at >= 0 && !kept ?
                     "dropped" : match_status_name(s.match.status),
-                    frame.rig, frame.catalog, frame.band};
+                    frame.rig, frame.catalog, frame.band,
+                    object.from_api ? "api" : "file"};
                 for (int c = 0; c < k_words; ++c) {
                     table.columns[static_cast<std::size_t>(c)].text
                         .push_back(words[c]);
@@ -5029,7 +5393,7 @@ known_measure(const Measure_request &request,
                     record.is_near_earth() ? 1.0 : 0.0,
                     record.is_numbered() ? 1.0 : 0.0,
                     frame.suspect ? 1.0 : 0.0, s.trailed ? 1.0 : 0.0,
-                    s.trailed ? s.trail_arcsec : nan};
+                    s.trailed ? s.trail_arcsec : nan, frame.seeing};
                 for (int c = 0; c < k_count; ++c) {
                     table.columns[static_cast<std::size_t>(k_words + c)]
                         .values
@@ -5071,6 +5435,8 @@ known_measure(const Measure_request &request,
             "cos(dec)",
             "TRAILED 1: measured as a trail of length TRAIL along PA, "
             "not as a star",
+            "ORBIT: 'api' for an orbit from the MPC's API, 'file' for the "
+            "orbit file's",
             "KEPT 1: found and not dropped. JUDGED 1: the object had "
             "enough positions",
             "for its track to be tested; only those enter the header's "
@@ -5100,6 +5466,7 @@ cmd_known(int argc, char **argv)
     bool every = false;
     bool geocenter = false;
     std::vector<std::string> frame_dirs;
+    bool mpc_orbits = false;
     bool screen_only = false;
     bool measure = false;
     bool list = false;
@@ -5142,6 +5509,8 @@ cmd_known(int argc, char **argv)
             geocenter = true;
         } else if (arg == "--frames" && has_value) {
             frame_dirs.push_back(argv[++i]);
+        } else if (arg == "--mpc-orbits") {
+            mpc_orbits = true;
         } else if (arg == "-o" && has_value) {
             output = argv[++i];
         } else if (!arg.empty() && arg[0] == '-') {
@@ -5222,7 +5591,13 @@ cmd_known(int argc, char **argv)
                      "motion left during\n"
                      "the exposure, which is what a moving object's "
                      "position and uncertainty\n"
-                     "should come from.\n";
+                     "should come from. --mpc-orbits takes each "
+                     "candidate's orbit from the MPC's\n"
+                     "API, which gives every digit where the orbit file "
+                     "rounds; the API is asked\n"
+                     "only if the observatory file's mpc section turns it "
+                     "on, and what it\n"
+                     "answered before is used either way.\n";
         return EXIT_FAILURE;
     }
     Observatory obs;
@@ -5262,6 +5637,7 @@ cmd_known(int argc, char **argv)
         request.geocenter = geocenter;
         request.list = list;
         request.frame_dirs = frame_dirs;
+        request.mpc_orbits = mpc_orbits;
         request.match = match_options;
         return known_measure(request, obs);
     }
@@ -5750,6 +6126,8 @@ const Command k_commands[] = {
         "object's orbit", cmd_orbits},
     {"known", "list the catalogued minor planets predicted in a frame's "
         "field", cmd_known},
+    {"targets", "list the near-Earth asteroids a site can observe on a "
+        "night", cmd_targets},
     {"report", "write measured positions as a report for the Minor Planet "
         "Center (ADES) and check it", cmd_report},
     {"data", "list, fetch or check the outside data files (orbits, "

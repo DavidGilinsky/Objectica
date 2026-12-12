@@ -226,6 +226,7 @@ add_library(obj_orbit STATIC
     src/orbit/eop_file.cpp
     src/orbit/known_objects.cpp
     src/orbit/orbit_file.cpp
+    src/orbit/planner.cpp
     src/orbit/precise.cpp
     src/orbit/screening.cpp
     src/orbit/site_position.cpp
@@ -243,11 +244,12 @@ endif()
 # ---- Data set library ----
 # The outside data files: what is installed, fetching and checking.
 add_library(obj_data STATIC
-    src/data/data_sets.cpp)
+    src/data/data_sets.cpp
+    src/data/mpc_api.cpp)
 target_include_directories(obj_data PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/data)
-target_link_libraries(obj_data PUBLIC obj_core obj_orbit
-    PRIVATE obj_catalog obj_json)
+target_link_libraries(obj_data PUBLIC obj_core obj_orbit obj_catalog
+    PRIVATE obj_json)
 
 # ---- Report library ----
 # ADES for the Minor Planet Center: the file as XML and PSV, the schema
@@ -313,7 +315,7 @@ if(OBJ_BUILD_TESTS)
     endforeach()
     foreach(name time_scales earth_orientation site_position designation
         orbit_file two_body screening eop_file precise assist
-        known_objects)
+        known_objects planner)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -338,6 +340,12 @@ if(OBJ_BUILD_TESTS)
     target_link_libraries(download_test PRIVATE obj_catalog obj_httplib
         Threads::Threads)
     add_test(NAME download_test COMMAND download_test
+        ${CMAKE_CURRENT_BINARY_DIR})
+    add_executable(mpc_api_test tests/mpc_api_test.cpp)
+    target_include_directories(mpc_api_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(mpc_api_test PRIVATE obj_data ZLIB::ZLIB)
+    add_test(NAME mpc_api_test COMMAND mpc_api_test
         ${CMAKE_CURRENT_BINARY_DIR})
     add_executable(data_sets_test tests/data_sets_test.cpp)
     target_include_directories(data_sets_test PRIVATE
