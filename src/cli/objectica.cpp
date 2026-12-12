@@ -58,6 +58,7 @@
 #include "data_sets.hpp"
 #include "screening.hpp"
 #include "known_objects.hpp"
+#include "known_trail.hpp"
 #include "precise.hpp"
 #include "ades.hpp"
 #include "ades_check.hpp"
@@ -1838,7 +1839,8 @@ run_extraction(const std::string &path, const std::string &dialects_option,
     const std::string &profile,
     const objectica::Background_options &bg_options,
     objectica::Find_options options, objectica::Psf_options psf_options,
-    const objectica::Measure_options &measure_options)
+    const objectica::Measure_options &measure_options,
+    bool measure_all = true)
 {
     using namespace objectica;
     Extraction e;
@@ -1867,8 +1869,12 @@ run_extraction(const std::string &path, const std::string &dialects_option,
         found = find_sources(p.detection, p.background, options);
         e.psf = measure_psf(view, found.sources, psf_options);
     }
-    e.measured = measure_sources(view, found.sources, e.psf,
-        measure_options);
+    // A caller that wants the frame's sky and star shape only, to fit a
+    // few places of its own, stops here.
+    if (measure_all) {
+        e.measured = measure_sources(view, found.sources, e.psf,
+            measure_options);
+    }
     e.options = options;
     return e;
 }
@@ -4167,6 +4173,9 @@ struct Measure_request {
     bool every = false;
     bool geocenter = false;
     bool list = false;
+    // Folders holding the frames the tables were made from. With them,
+    // every object found is measured again as the trail its motion left.
+    std::vector<std::string> frame_dirs;
     objectica::Match_options match;
     objectica::Track_options track;
 };
@@ -4229,6 +4238,13 @@ known_measure(const Measure_request &request,
         std::vector<Known_source> sources;
         std::vector<double> mag;
         std::vector<double> sigma_mag;
+        // Each source on the detector as its star fit left it, and the
+        // factors the frame's check put on fitted uncertainties: what a
+        // second fit of the same source starts from and replaces.
+        std::vector<double> pixel[7];   // x, y, sigma_x, sigma_y, rho,
+                                        // flux, sigma_flux
+        double position_factor = 1.0;
+        double brightness_factor = 1.0;
         // How many sources chance alone puts in the least circle.
         double chance = 0.0;
     };
@@ -4316,6 +4332,15 @@ known_measure(const Measure_request &request,
                 sky_separation_deg(frame.field.ra_deg, frame.field.dec_deg,
                 cra, cdec));
         }
+        const char *k_pixel[] = {"x", "y", "sigma_x", "sigma_y", "rho",
+            "flux", "sigma_flux"};
+        for (int c = 0; c < 7; ++c) {
+            if (const Table_column *column = table.column(k_pixel[c])) {
+                frame.pixel[c] = column->values;
+            }
+        }
+        frame.position_factor = header.number("OBJPSCAL").value_or(1.0);
+        frame.brightness_factor = header.number("OBJMSCAL").value_or(1.0);
         const std::size_t rows = columns[0]->values.size();
         frame.sources.resize(rows);
         long measured = 0;
@@ -4453,6 +4478,8 @@ known_measure(const Measure_request &request,
         double y = 0.0;
         Known_match match;
         long track_at = -1;         // its place in the object's track
+        bool trailed = false;       // measured as the trail of its motion
+        double trail_arcsec = 0.0;  // the trail's length on the sky
     };
     struct Object {
         long index = 0;
@@ -4504,6 +4531,196 @@ known_measure(const Measure_request &request,
                 s.predicted.at.dec_deg, s.predicted.pa_deg, frame.sources,
                 request.match);
             object.chance += frame.chance;
+            object.sightings.push_back(s);
+        }
+        objects.push_back(std::move(object));
+    }
+
+    // With the frames at hand, every source that answered is measured
+    // again as the trail the object's motion left during the exposure:
+    // the frame's star shape drawn along a segment whose length and
+    // direction come from the orbit (known_trail.hpp). A place where that
+    // fit fails keeps its star fit.
+    struct Refit_count {
+        long frames = 0;
+        long no_frame = 0;
+        long trailed = 0;
+        long kept_star = 0;
+        std::vector<std::string> notes;
+    };
+    Refit_count refit;
+    if (!request.frame_dirs.empty()) {
+        // Which sightings lie on which frame.
+        std::vector<std::vector<std::pair<std::size_t, std::size_t>>>
+            on_frame(frames.size());
+        for (std::size_t o = 0; o < objects.size(); ++o) {
+            for (std::size_t i = 0; i < objects[o].sightings.size(); ++i) {
+                const Sighting &s = objects[o].sightings[i];
+                if (s.match.status == Match_status::Found) {
+                    on_frame[s.frame].emplace_back(o, i);
+                }
+            }
+        }
+        std::vector<std::size_t> wanted;
+        for (std::size_t f = 0; f < frames.size(); ++f) {
+            if (!on_frame[f].empty()) {
+                wanted.push_back(f);
+            }
+        }
+        std::mutex tally;
+        // Several frames at once: 1 frame's work leaves most cores idle
+        // (design-extraction-solving.md, section 10.1).
+        parallel_ranges(static_cast<long>(wanted.size()),
+            std::min<unsigned>(8, thread_limit()),
+            [&](long begin, long end) {
+            for (long w = begin; w < end; ++w) {
+                Frame &frame = frames[wanted[static_cast<std::size_t>(w)]];
+                const auto &places =
+                    on_frame[wanted[static_cast<std::size_t>(w)]];
+                long trailed = 0;
+                long kept_star = 0;
+                std::string note;
+                bool had_frame = false;
+                try {
+                    // The frame of a table: the table's name with its
+                    // ending taken off, in 1 of the folders given.
+                    std::string stem = frame.name;
+                    for (const char *ending : {".sky.fits", ".sources.fits",
+                        ".fits", ".fit"}) {
+                        const std::string e = ending;
+                        if (stem.size() > e.size() && stem.compare(
+                            stem.size() - e.size(), e.size(), e) == 0) {
+                            stem.erase(stem.size() - e.size());
+                            break;
+                        }
+                    }
+                    std::string frame_path;
+                    for (const std::string &dir : request.frame_dirs) {
+                        for (const char *ending : {".fits", ".fit"}) {
+                            const std::string candidate =
+                                dir + "/" + stem + ending;
+                            if (frame_path.empty() &&
+                                candidate != frame.path &&
+                                readable(candidate)) {
+                                frame_path = candidate;
+                            }
+                        }
+                    }
+                    if (frame_path.empty()) {
+                        throw std::runtime_error("no frame named " + stem +
+                            ".fits in the folders given");
+                    }
+                    if (frame.pixel[0].size() != frame.sources.size() ||
+                        frame.pixel[6].size() != frame.sources.size()) {
+                        throw std::runtime_error("the table lacks its "
+                            "sources' detector positions");
+                    }
+                    const Extraction e = run_extraction(frame_path,
+                        request.dialects_option, "", 0.0, 0.0, "moffat",
+                        Background_options(), Find_options(), Psf_options(),
+                        Measure_options(), false);
+                    const Prepared_frame &p = e.p;
+                    if (p.frame.image.width != frame.width ||
+                        p.frame.image.height != frame.height) {
+                        throw std::runtime_error(frame_path + " is not "
+                            "the size of the frame the table was made "
+                            "from");
+                    }
+                    had_frame = true;
+                    const Frame_view view = make_frame_view(p.frame.image,
+                        p.layout ? &*p.layout : nullptr, p.bad.empty() ?
+                        nullptr : &p.bad, p.saturation ?
+                        static_cast<float>(*p.saturation) :
+                        std::numeric_limits<float>::infinity(),
+                        p.detection, p.background, e.gain);
+                    for (const auto &place : places) {
+                        Sighting &s =
+                            objects[place.first].sightings[place.second];
+                        const std::size_t row =
+                            static_cast<std::size_t>(s.match.row);
+                        const double length = s.predicted
+                            .rate_arcsec_per_min * frame.exposure_s / 60.0;
+                        const double old_flux = frame.pixel[5][row];
+                        const Trail_on_frame trail = std::isfinite(length) ?
+                            trail_on_frame(frame.wcs,
+                            s.predicted.at.ra_deg, s.predicted.at.dec_deg,
+                            s.predicted.pa_deg, length) : Trail_on_frame();
+                        if (!trail.ok || !(old_flux > 0.0)) {
+                            ++kept_star;
+                            continue;
+                        }
+                        const Fit_result fit = fit_known_trail(view, e.psf,
+                            frame.pixel[0][row], frame.pixel[1][row],
+                            old_flux, trail.length_px, trail.angle_deg);
+                        // A fit that worked must also be of the source
+                        // the table found: about as much light, and not
+                        // further off than half the trail and a star's
+                        // width. Anything else is noise or a neighbor.
+                        const double moved = std::hypot(
+                            fit.x - frame.pixel[0][row],
+                            fit.y - frame.pixel[1][row]);
+                        if (!fit.ok() || !(fit.flux > 0.5 * old_flux) ||
+                            moved > 0.5 * trail.length_px +
+                            e.psf.median_fwhm) {
+                            ++kept_star;
+                            continue;
+                        }
+                        const Fit_on_sky before = fit_on_sky(frame.wcs,
+                            frame.pixel[0][row], frame.pixel[1][row],
+                            frame.pixel[2][row], frame.pixel[3][row],
+                            frame.pixel[4][row]);
+                        const Fit_on_sky after = fit_on_sky(frame.wcs,
+                            fit.x, fit.y, fit.sigma_x, fit.sigma_y,
+                            fit.rho);
+                        Known_source &source = frame.sources[row];
+                        source.ra_deg = after.ra_deg;
+                        source.dec_deg = after.dec_deg;
+                        source.sigma_ra_arcsec = exchange_fit_part(
+                            source.sigma_ra_arcsec, frame.position_factor,
+                            before.var_ra, after.var_ra);
+                        source.sigma_dec_arcsec = exchange_fit_part(
+                            source.sigma_dec_arcsec, frame.position_factor,
+                            before.var_dec, after.var_dec);
+                        if (std::isfinite(frame.mag[row])) {
+                            const double k_mag = 2.5 / std::log(10.0);
+                            const double was = k_mag *
+                                frame.pixel[6][row] / old_flux;
+                            const double now_is = k_mag * fit.sigma_flux /
+                                fit.flux;
+                            frame.mag[row] -=
+                                2.5 * std::log10(fit.flux / old_flux);
+                            frame.sigma_mag[row] = exchange_fit_part(
+                                frame.sigma_mag[row],
+                                frame.brightness_factor, was * was,
+                                now_is * now_is);
+                        }
+                        s.match.residual = residual_of(
+                            s.predicted.at.ra_deg, s.predicted.at.dec_deg,
+                            s.predicted.pa_deg, source);
+                        s.trailed = true;
+                        s.trail_arcsec = length;
+                        ++trailed;
+                    }
+                } catch (const std::exception &e) {
+                    note = frame.name + ": " + e.what();
+                    kept_star = static_cast<long>(places.size()) - trailed;
+                }
+                const std::lock_guard<std::mutex> lock(tally);
+                refit.frames += had_frame ? 1 : 0;
+                refit.no_frame += had_frame ? 0 : 1;
+                refit.trailed += trailed;
+                refit.kept_star += kept_star;
+                if (!note.empty() && refit.notes.size() < 5) {
+                    refit.notes.push_back(note);
+                }
+            }
+        });
+    }
+
+    // Each object's track from the sources that answered, judged.
+    for (Object &object : objects) {
+        for (Sighting &s : object.sightings) {
+            const Frame &frame = frames[s.frame];
             if (s.match.status == Match_status::Found) {
                 Known_measurement m;
                 m.minutes = seconds_between(frames.front().when,
@@ -4518,12 +4735,14 @@ known_measure(const Measure_request &request,
             } else {
                 ++object.aside;
             }
-            object.sightings.push_back(s);
+        }
+        if (object.not_integrated ==
+            static_cast<long>(frames.size())) {
+            continue;       // never integrated: nothing to judge
         }
         object.judged = judge_track(object.track, request.track);
         object.summary = summarize_object(object.track,
             request.match.prediction_sigma_arcsec);
-        objects.push_back(std::move(object));
     }
     // A track too short to be judged is listed and left out of the
     // night's sums: 1 or 2 positions cannot show that they belong to the
@@ -4630,6 +4849,26 @@ known_measure(const Measure_request &request,
         "drop: dropped from the track, '-' when\nfewer than %d were found "
         "and the track could not be judged; chnc: how many\nsources chance "
         "alone would put in this object's circles\n", request.track.least);
+    if (!request.frame_dirs.empty()) {
+        std::printf("\n%-22s%ld position%s on %ld frame%s measured as the "
+            "trail of the object's motion\n", "as trails", refit.trailed,
+            refit.trailed == 1 ? "" : "s", refit.frames,
+            refit.frames == 1 ? "" : "s");
+        if (refit.kept_star > 0) {
+            std::printf("%-22s%ld position%s kept as measured in the "
+                "table: the trail fit failed, or\n%-22sthe frame was not "
+                "to be had (%ld frame%s)\n", "", refit.kept_star,
+                refit.kept_star == 1 ? "" : "s", "", refit.no_frame,
+                refit.no_frame == 1 ? "" : "s");
+        }
+        for (const std::string &note : refit.notes) {
+            std::printf("%-22s%s\n", "", note.c_str());
+        }
+    } else {
+        std::printf("\n%-22sno frames given (--frames): positions are the "
+            "tables' own, which fit\n%-22sa moving object as a star and "
+            "claim too little along its motion\n", "as stars", "");
+    }
     std::printf("\n%-22s%d object%s, %d position%s kept, %ld dropped for "
         "disagreeing with their track\n", "measured", night.objects,
         night.objects == 1 ? "" : "s", night.measurements,
@@ -4721,12 +4960,13 @@ known_measure(const Measure_request &request,
             "INSIDE", "ROW", "RA", "DEC", "SIGMA_RA", "SIGMA_DEC", "RES_RA",
             "RES_DEC", "RES_ALONG", "RES_ACROSS", "MAG", "SIGMA_MAG",
             "KEPT", "JUDGED", "EXPTIME", "RMSFIT", "NSTARS", "NEO",
-            "NUMBERED", "TIMESUS"};
+            "NUMBERED", "TIMESUS", "TRAILED", "TRAIL"};
         const char *k_units[] = {"d", "deg", "deg", "pixel", "pixel",
             "arcsec/min", "deg", "mag", "au", "au", "deg", "", "", "deg",
             "deg", "arcsec", "arcsec", "arcsec", "arcsec", "arcsec",
-            "arcsec", "mag", "mag", "", "", "s", "arcsec", "", "", "", ""};
-        const int k_count = 31;
+            "arcsec", "mag", "mag", "", "", "s", "arcsec", "", "", "", "",
+            "", "arcsec"};
+        const int k_count = 33;
         Fits_table table;
         table.name = "KNOWN";
         for (const char *name : k_text) {
@@ -4742,7 +4982,8 @@ known_measure(const Measure_request &request,
             column.integer = column.name == "INSIDE" ||
                 column.name == "ROW" || column.name == "KEPT" ||
                 column.name == "JUDGED" || column.name == "NEO" ||
-                column.name == "NUMBERED" || column.name == "TIMESUS";
+                column.name == "NUMBERED" || column.name == "TIMESUS" ||
+                column.name == "TRAILED";
             table.columns.push_back(column);
         }
         const double nan = std::nan("");
@@ -4787,7 +5028,8 @@ known_measure(const Measure_request &request,
                     frame.rms_fit, frame.stars,
                     record.is_near_earth() ? 1.0 : 0.0,
                     record.is_numbered() ? 1.0 : 0.0,
-                    frame.suspect ? 1.0 : 0.0};
+                    frame.suspect ? 1.0 : 0.0, s.trailed ? 1.0 : 0.0,
+                    s.trailed ? s.trail_arcsec : nan};
                 for (int c = 0; c < k_count; ++c) {
                     table.columns[static_cast<std::size_t>(k_words + c)]
                         .values
@@ -4827,6 +5069,8 @@ known_measure(const Measure_request &request,
             std::filesystem::path(request.orbit_path).filename().string(),
             "residuals are measured less predicted; RES_RA is times "
             "cos(dec)",
+            "TRAILED 1: measured as a trail of length TRAIL along PA, "
+            "not as a star",
             "KEPT 1: found and not dropped. JUDGED 1: the object had "
             "enough positions",
             "for its track to be tested; only those enter the header's "
@@ -4855,6 +5099,7 @@ cmd_known(int argc, char **argv)
     std::optional<double> faintest;
     bool every = false;
     bool geocenter = false;
+    std::vector<std::string> frame_dirs;
     bool screen_only = false;
     bool measure = false;
     bool list = false;
@@ -4895,6 +5140,8 @@ cmd_known(int argc, char **argv)
             every = true;
         } else if (arg == "--geocenter") {
             geocenter = true;
+        } else if (arg == "--frames" && has_value) {
+            frame_dirs.push_back(argv[++i]);
         } else if (arg == "-o" && has_value) {
             output = argv[++i];
         } else if (!arg.empty() && arg[0] == '-') {
@@ -4955,7 +5202,8 @@ cmd_known(int argc, char **argv)
                      "[-o <known.fits>]\n"
                      "           [--search <arcsec>] "
                      "[--orbit-sigma <arcsec>]\n"
-                     "           <sources.fits> [<sources.fits>...]\n"
+                     "           [--frames <folder>]... "
+                     "<sources.fits> [<sources.fits>...]\n"
                      "Looks for each predicted object among the sources of "
                      "a night's solved\n"
                      "tables ('objectica solve -o'), holds the candidates "
@@ -4965,7 +5213,16 @@ cmd_known(int argc, char **argv)
                      "the uncertainties claimed are borne out. -o writes "
                      "the KNOWN table, and\n"
                      "--list prints every position. More than 1 table "
-                     "implies --measure.\n";
+                     "implies --measure.\n"
+                     "--frames names a folder holding the frames the tables "
+                     "were made from\n"
+                     "(a table's name with .sky.fits or .sources.fits "
+                     "replaced by .fits). Each\n"
+                     "object found is then measured again as the trail its "
+                     "motion left during\n"
+                     "the exposure, which is what a moving object's "
+                     "position and uncertainty\n"
+                     "should come from.\n";
         return EXIT_FAILURE;
     }
     Observatory obs;
@@ -5004,6 +5261,7 @@ cmd_known(int argc, char **argv)
         request.every = every;
         request.geocenter = geocenter;
         request.list = list;
+        request.frame_dirs = frame_dirs;
         request.match = match_options;
         return known_measure(request, obs);
     }

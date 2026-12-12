@@ -7,11 +7,13 @@
 //                stated place on the sky, so that a night of tables with a
 //                moving object of known residual can be made from 1 table.
 //                It also writes an invented KNOWN table outright, so that
-//                'objectica report' is tested where JPL's files are not.
+//                'objectica report' is tested where JPL's files are not,
+//                and draws a source into a copy of a frame's pixels, so
+//                that measuring from the frames is tested.
 //                Not part of the program.
 // Created:       2026-12-12
 // Last Modified: 2026-12-12
-// Version:       0.2.0
+// Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <cmath>
@@ -22,6 +24,7 @@
 
 #include "fits_file.hpp"
 #include "projection.hpp"
+#include "synth_frame.hpp"
 #include "utc_time.hpp"
 #include "wcs_cards.hpp"
 
@@ -185,6 +188,26 @@ main(int argc, char **argv)
             write_fits_table(argv[3], out, {}, {}, table);
             return EXIT_SUCCESS;
         }
+        if (mode == "draw" && argc == 7) {
+            // A copy of a frame with 1 more star in its pixels, of the
+            // synthetic frames' own shape and with no noise of its own.
+            Fits_frame frame = read_fits(argv[2], true);
+            synth::Options options;
+            options.width = frame.image.width;
+            options.height = frame.image.height;
+            options.sky = 0.0;
+            options.noise = false;
+            synth::Star star;
+            star.x = std::atof(argv[4]);
+            star.y = std::atof(argv[5]);
+            star.flux = std::atof(argv[6]);
+            const Image added = synth::make_frame(options, {star});
+            for (std::size_t i = 0; i < frame.image.pixels.size(); ++i) {
+                frame.image.pixels[i] += added.pixels[i];
+            }
+            write_fits_float(argv[3], frame.image, frame.header, {}, {});
+            return EXIT_SUCCESS;
+        }
         if (mode == "known" && (argc == 7 || argc == 8)) {
             write_fits_table(argv[2], Header(), {}, {},
                 invented_known(std::atoi(argv[3]), std::atoi(argv[4]),
@@ -217,6 +240,8 @@ main(int argc, char **argv)
             "<seconds>\n       plant_known plant <in> <out> <ra> <dec> "
             "<d_ra arcsec> <d_dec arcsec> [star|blended]\n"
             "       plant_known crop <in> <out> <width> <height>\n"
+            "       plant_known draw <frame in> <frame out> <x> <y> "
+            "<flux>\n"
             "       plant_known known <out.fits> <objects> <nights> "
             "<positions a night> <near-Earth: 0 or 1> [first number]\n"
             "       plant_known expect <known.fits> <column> <row> <value> "
