@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 #include "fits_file.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -457,9 +458,9 @@ write_fits_table(const std::string &path, const Header &copy_from,
     const Fits_table &table)
 {
     const std::size_t rows =
-        table.columns.empty() ? 0 : table.columns.front().values.size();
+        table.columns.empty() ? 0 : table.columns.front().rows();
     for (const Table_column &column : table.columns) {
-        if (column.values.size() != rows) {
+        if (column.rows() != rows) {
             throw std::runtime_error(path + ": table column '" +
                 column.name + "' has a different number of rows");
         }
@@ -493,9 +494,21 @@ write_fits_table(const std::string &path, const Header &copy_from,
     std::vector<char *> units;
     char form_double[] = "D";
     char form_int[] = "J";
-    for (const Table_column &column : table.columns) {
+    // A column of words is as wide as its longest row, and never empty.
+    std::vector<std::string> text_forms(table.columns.size());
+    for (std::size_t c = 0; c < table.columns.size(); ++c) {
+        const Table_column &column = table.columns[c];
         names.push_back(const_cast<char *>(column.name.c_str()));
-        forms.push_back(column.integer ? form_int : form_double);
+        if (column.is_text) {
+            std::size_t widest = 1;
+            for (const std::string &word : column.text) {
+                widest = std::max(widest, word.size());
+            }
+            text_forms[c] = std::to_string(widest) + "A";
+            forms.push_back(const_cast<char *>(text_forms[c].c_str()));
+        } else {
+            forms.push_back(column.integer ? form_int : form_double);
+        }
         units.push_back(const_cast<char *>(column.unit.c_str()));
     }
     fits_create_tbl(f, BINARY_TBL, static_cast<LONGLONG>(rows), count,
@@ -504,7 +517,14 @@ write_fits_table(const std::string &path, const Header &copy_from,
     for (int c = 0; c < count && rows > 0; ++c) {
         const Table_column &column =
             table.columns[static_cast<std::size_t>(c)];
-        if (column.integer) {
+        if (column.is_text) {
+            std::vector<char *> words(rows);
+            for (std::size_t r = 0; r < rows; ++r) {
+                words[r] = const_cast<char *>(column.text[r].c_str());
+            }
+            fits_write_col(f, TSTRING, c + 1, 1, 1,
+                static_cast<LONGLONG>(rows), words.data(), &status);
+        } else if (column.integer) {
             std::vector<long> whole(rows);
             for (std::size_t r = 0; r < rows; ++r) {
                 whole[r] = std::lround(column.values[r]);
@@ -569,6 +589,33 @@ read_fits_table(const std::string &path, const std::string &name,
         long width = 0;
         if (fits_get_coltype(f, c, &type, &repeat, &width, &status)) {
             fail(path, status);
+        }
+        if (type == TSTRING) {
+            column.is_text = true;
+            const std::size_t wide = static_cast<std::size_t>(width);
+            std::vector<char> buffer(
+                static_cast<std::size_t>(rows) * (wide + 1) + 1);
+            std::vector<char *> words(static_cast<std::size_t>(rows));
+            for (std::size_t r = 0; r < words.size(); ++r) {
+                words[r] = buffer.data() + r * (wide + 1);
+            }
+            char blank[] = "";
+            if (rows > 0 && fits_read_col(f, TSTRING, c, 1, 1,
+                static_cast<LONGLONG>(rows), blank, words.data(), nullptr,
+                &status)) {
+                fail(path, status);
+            }
+            for (char *word : words) {
+                // FITS pads a word with spaces, so trailing ones carry
+                // nothing; an empty word comes back as 1 space.
+                std::string text = word;
+                while (!text.empty() && text.back() == ' ') {
+                    text.pop_back();
+                }
+                column.text.push_back(std::move(text));
+            }
+            table.columns.push_back(std::move(column));
+            continue;
         }
         column.integer = type == TLONG || type == TINT32BIT ||
             type == TSHORT || type == TBYTE;

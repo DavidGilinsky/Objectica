@@ -57,6 +57,7 @@
 #include "orbit_file.hpp"
 #include "data_sets.hpp"
 #include "screening.hpp"
+#include "known_objects.hpp"
 #include "precise.hpp"
 #include "eop_file.hpp"
 #include "parallel.hpp"
@@ -3813,6 +3814,677 @@ screen_status_name(objectica::Screen_status status, bool solved)
     return "";
 }
 
+// The word for a match's outcome, as printed and as the KNOWN table holds
+// it.
+const char *
+match_status_name(objectica::Match_status status)
+{
+    switch (status) {
+    case objectica::Match_status::Found:
+        return "found";
+    case objectica::Match_status::NotFound:
+        return "not found";
+    case objectica::Match_status::Crowded:
+        return "crowded";
+    case objectica::Match_status::OnStar:
+        return "on a star";
+    case objectica::Match_status::Spoiled:
+        return "spoiled";
+    }
+    return "";
+}
+
+// What `known --measure` is told on the command line.
+struct Measure_request {
+    std::vector<std::string> paths;
+    std::string orbit_path;
+    std::string copy_path;
+    std::string data_dir;
+    std::string dialects_option;
+    std::string output;
+    std::optional<double> faintest;
+    bool every = false;
+    bool geocenter = false;
+    bool list = false;
+    objectica::Match_options match;
+    objectica::Track_options track;
+};
+
+// A night's solved source tables against the orbit file: each object
+// predicted on a frame is looked for among that frame's sources, the
+// candidates of a night are held to each other, and the residuals are
+// summed up. Positions come from stage 2 only; with no ASSIST or without
+// JPL's files this stops, since a screening place is never compared with
+// a measurement.
+int
+known_measure(const Measure_request &request,
+    const objectica::Observatory &obs)
+{
+    using namespace objectica;
+    if (!assist_built_in()) {
+        std::cerr << "objectica known: this build has no ASSIST, so no "
+                     "orbit is integrated, and a screening position is "
+                     "never compared with a measurement\n";
+        return EXIT_FAILURE;
+    }
+    const std::string planets = data_path(request.data_dir, "de440.bsp");
+    const std::string asteroids =
+        data_path(request.data_dir, "sb441-n16.bsp");
+    std::string missing;
+    for (const std::string &file : {planets, asteroids}) {
+        if (!std::filesystem::exists(file)) {
+            missing += (missing.empty() ? "" : " and ") + file;
+        }
+    }
+    if (!missing.empty()) {
+        std::cerr << "objectica known: measuring against orbits needs "
+                     "JPL's planetary files (766 MB together), and "
+                  << missing << " is not installed\n"
+                     "fetch them with 'objectica data fetch jpl'\n";
+        return EXIT_FAILURE;
+    }
+
+    // Every frame: its solution, time, site and sources.
+    struct Frame {
+        std::string path;
+        std::string name;
+        int width = 0;
+        int height = 0;
+        Sky_wcs wcs;
+        Utc_time when;
+        bool suspect = false;
+        std::optional<Geodetic> site;
+        std::string site_text;
+        std::optional<double> limiting_mag;
+        Screen_field field;
+        std::vector<Known_source> sources;
+        std::vector<double> mag;
+        std::vector<double> sigma_mag;
+        // How many sources chance alone puts in the least circle.
+        double chance = 0.0;
+    };
+    const Dialect_table dialects =
+        load_dialect_table(find_dialect_table(request.dialects_option));
+    std::vector<Frame> frames;
+    for (const std::string &path : request.paths) {
+        Frame frame;
+        frame.path = path;
+        frame.name = std::filesystem::path(path).filename().string();
+        Header header;
+        const Fits_table table = read_fits_table(path, "SOURCES", header);
+        const char *k_needed[] = {"RA", "DEC", "SIGMA_RA", "SIGMA_DEC",
+            "MAG", "SIGMA_MAG", "STAR_G", "flags"};
+        const Table_column *columns[8];
+        for (int c = 0; c < 8; ++c) {
+            columns[c] = table.column(k_needed[c]);
+            if (columns[c] == nullptr || columns[c]->is_text) {
+                throw std::runtime_error(path + ": the table has no " +
+                    k_needed[c] + " column, so its frame was not solved; "
+                    "'objectica solve -o' writes a table that has");
+            }
+        }
+        const auto wcs = wcs_from_header(header);
+        const auto width = header.number("OBJWIDTH");
+        const auto height = header.number("OBJHEIGH");
+        if (!wcs || !width || !height) {
+            throw std::runtime_error(path + ": the table's header holds "
+                "no plate solution or no frame size");
+        }
+        frame.wcs = *wcs;
+        frame.width = static_cast<int>(*width);
+        frame.height = static_cast<int>(*height);
+        const Frame_meta meta = resolve_frame_meta(header, dialects);
+        const Rig_identity rig = identify_rig(obs, meta, frame.width,
+            frame.height, read_archive_path(obs.archive,
+            std::filesystem::absolute(path).lexically_normal().string()));
+        const Frame_timing timing = resolve_timing(meta, rig.settings);
+        if (!timing.mid_exposure) {
+            throw std::runtime_error(path + ": the frame gives no "
+                "mid-exposure time, and a position without a time "
+                "measures nothing");
+        }
+        frame.when = *timing.mid_exposure;
+        frame.suspect = timing.suspect;
+        const Site_result where = resolve_site(meta, obs, rig.settings);
+        if (where.site != nullptr && !request.geocenter) {
+            Geodetic g;
+            g.east_longitude = where.site->longitude_deg * k_pi / 180.0;
+            g.latitude = where.site->latitude_deg * k_pi / 180.0;
+            // The observatory file's height is above sea level and this
+            // wants it above the ellipsoid; see the design, section 4.3.
+            g.height_m = where.site->elevation_m;
+            frame.site = g;
+            frame.site_text = "site " + where.site->name;
+        } else {
+            frame.site_text = "the Earth's center";
+        }
+        frame.limiting_mag = header.number("OBJLIMAG");
+        // The circle about the frame's middle that reaches its corners.
+        pixel_to_sky(frame.wcs, 0.5 * (frame.width - 1),
+            0.5 * (frame.height - 1), frame.field.ra_deg,
+            frame.field.dec_deg);
+        for (int corner = 0; corner < 4; ++corner) {
+            double cra = 0.0;
+            double cdec = 0.0;
+            pixel_to_sky(frame.wcs,
+                (corner & 1) != 0 ? frame.width - 1.0 : 0.0,
+                (corner & 2) != 0 ? frame.height - 1.0 : 0.0, cra, cdec);
+            frame.field.radius_deg = std::max(frame.field.radius_deg,
+                sky_separation_deg(frame.field.ra_deg, frame.field.dec_deg,
+                cra, cdec));
+        }
+        const std::size_t rows = columns[0]->values.size();
+        frame.sources.resize(rows);
+        long measured = 0;
+        frame.mag = columns[4]->values;
+        frame.sigma_mag = columns[5]->values;
+        for (std::size_t r = 0; r < rows; ++r) {
+            Known_source &s = frame.sources[r];
+            s.ra_deg = columns[0]->values[r];
+            s.dec_deg = columns[1]->values[r];
+            s.sigma_ra_arcsec = columns[2]->values[r];
+            s.sigma_dec_arcsec = columns[3]->values[r];
+            s.on_star = std::isfinite(columns[6]->values[r]);
+            const unsigned flags =
+                static_cast<unsigned>(std::lround(columns[7]->values[r]));
+            s.spoiled = (flags & (k_src_edge | k_src_saturated |
+                k_src_blended)) != 0;
+            measured += std::isfinite(s.ra_deg) ? 1 : 0;
+        }
+        {
+            // The pixel scale, from 1 pixel's step at the frame's middle.
+            double ra = 0.0;
+            double dec = 0.0;
+            pixel_to_sky(frame.wcs, 0.5 * (frame.width - 1) + 1.0,
+                0.5 * (frame.height - 1), ra, dec);
+            const double scale = 3600.0 * sky_separation_deg(
+                frame.field.ra_deg, frame.field.dec_deg, ra, dec);
+            frame.chance = chance_sources(measured, frame.width,
+                frame.height, scale, request.match.least_radius_arcsec);
+        }
+        frames.push_back(std::move(frame));
+    }
+    std::sort(frames.begin(), frames.end(),
+        [](const Frame &a, const Frame &b) {
+            return a.when.ns < b.when.ns;
+        });
+
+    // How faint to look: the deepest frame's limit plus 1, unless told.
+    Screen_options screen;
+    std::string faintest_text = "no limit";
+    if (request.every) {
+        // No limit.
+    } else if (request.faintest) {
+        screen.faintest_v = *request.faintest;
+        faintest_text = "V " + number_text(*request.faintest, 1) +
+            ", from the command line";
+    } else {
+        double deepest = std::nan("");
+        for (const Frame &frame : frames) {
+            if (frame.limiting_mag && !(deepest >= *frame.limiting_mag)) {
+                deepest = *frame.limiting_mag;
+            }
+        }
+        if (std::isfinite(deepest)) {
+            screen.faintest_v = deepest + 1.0;
+            faintest_text = "V " + number_text(screen.faintest_v, 1) +
+                ", the deepest frame's limiting magnitude plus 1";
+        } else {
+            screen.faintest_v = 20.0;
+            faintest_text = "V 20.0, the default with no limiting "
+                "magnitude in hand";
+        }
+    }
+
+    const Leap_table leap = best_leap_table(request.data_dir);
+    const Orbit_catalog catalog = request.copy_path.empty() ?
+        read_orbit_file(request.orbit_path) :
+        load_orbit_catalog(request.orbit_path, request.copy_path);
+
+    // Screening at the first, middle and last frame; an object is a
+    // candidate if any of the 3 keeps it. Its margin and the reach kept
+    // for near-Earth objects are far wider than a night's motion.
+    std::vector<long> candidates;
+    {
+        std::vector<std::size_t> at = {0, frames.size() / 2,
+            frames.size() - 1};
+        std::sort(at.begin(), at.end());
+        at.erase(std::unique(at.begin(), at.end()), at.end());
+        for (const std::size_t i : at) {
+            const Frame &frame = frames[i];
+            const Geodetic *site = frame.site ? &*frame.site : nullptr;
+            const Observer observer =
+                approximate_observer(frame.when, site, leap);
+            for (const Screen_candidate &c : screen_two_body(catalog,
+                observer, nullptr, frame.field, screen)) {
+                candidates.push_back(c.index);
+            }
+        }
+        std::sort(candidates.begin(), candidates.end());
+        candidates.erase(std::unique(candidates.begin(), candidates.end()),
+            candidates.end());
+    }
+
+    const std::unique_ptr<Ephemeris> jpl =
+        open_assist_ephemeris(planets, asteroids);
+    // The Earth's rotation for each frame, when the data folder's file
+    // reaches its date.
+    std::optional<Eop_table> eop;
+    const std::string eop_path =
+        data_path(request.data_dir, "finals2000A.daily");
+    if (std::filesystem::exists(eop_path)) {
+        std::ifstream in(eop_path);
+        std::stringstream text;
+        text << in.rdbuf();
+        eop = Eop_table::from_finals(text.str());
+    }
+    const double k_motion_minutes = 10.0;
+    std::vector<Precise_observer> now;
+    std::vector<Precise_observer> later;
+    long with_rotation = 0;
+    long suspect = 0;
+    bool leap_confirmed = true;
+    for (const Frame &frame : frames) {
+        Earth_orientation rotation;
+        if (eop) {
+            if (const auto value = eop->lookup(frame.when)) {
+                rotation = value->orientation;
+                ++with_rotation;
+            }
+        }
+        const Geodetic *site = frame.site ? &*frame.site : nullptr;
+        now.push_back(precise_observer(*jpl, frame.when, site, leap,
+            rotation));
+        later.push_back(precise_observer(*jpl,
+            add_seconds(frame.when, 60.0 * k_motion_minutes), site, leap,
+            rotation));
+        leap_confirmed = leap_confirmed && now.back().leap_seconds_confirmed;
+        suspect += frame.suspect ? 1 : 0;
+    }
+
+    // Each object's place at each frame, and the source that answers.
+    struct Sighting {
+        std::size_t frame = 0;
+        Known_prediction predicted;
+        double x = 0.0;
+        double y = 0.0;
+        Known_match match;
+        long track_at = -1;         // its place in the object's track
+    };
+    struct Object {
+        long index = 0;
+        std::vector<Sighting> sightings;    // frames it is predicted on
+        std::vector<Known_measurement> track;
+        int judged = 0;
+        Object_summary summary;
+        long found = 0;
+        long none = 0;
+        long aside = 0;
+        long not_integrated = 0;
+        // How many sources chance alone would put in the circles drawn
+        // for this object, from each frame's own density of sources.
+        double chance = 0.0;
+    };
+    std::vector<Object> objects;
+    for (const long index : candidates) {
+        const Orbit_record &record =
+            catalog.records[static_cast<std::size_t>(index)];
+        Object object;
+        object.index = index;
+        std::vector<Known_prediction> places;
+        try {
+            places = predict_for_frames(*jpl, elements_of(record), record.h,
+                record.g, now, later, k_motion_minutes);
+        } catch (const std::exception &) {
+            // An orbit the integration cannot start from: its epoch is
+            // outside JPL's files, or it is not an ellipse.
+            object.not_integrated = static_cast<long>(frames.size());
+            objects.push_back(std::move(object));
+            continue;
+        }
+        for (std::size_t f = 0; f < frames.size(); ++f) {
+            const Frame &frame = frames[f];
+            if (!places[f].done) {
+                ++object.not_integrated;
+                continue;
+            }
+            Sighting s;
+            s.frame = f;
+            s.predicted = places[f];
+            if (!sky_to_pixel(frame.wcs, s.predicted.at.ra_deg,
+                s.predicted.at.dec_deg, s.x, s.y) || s.x < 0.0 ||
+                s.y < 0.0 || s.x > frame.width - 1.0 ||
+                s.y > frame.height - 1.0) {
+                continue;       // not on this frame
+            }
+            s.match = match_known(s.predicted.at.ra_deg,
+                s.predicted.at.dec_deg, s.predicted.pa_deg, frame.sources,
+                request.match);
+            object.chance += frame.chance;
+            if (s.match.status == Match_status::Found) {
+                Known_measurement m;
+                m.minutes = seconds_between(frames.front().when,
+                    frame.when) / 60.0;
+                m.rate_arcsec_per_min = s.predicted.rate_arcsec_per_min;
+                m.residual = s.match.residual;
+                s.track_at = static_cast<long>(object.track.size());
+                object.track.push_back(m);
+                ++object.found;
+            } else if (s.match.status == Match_status::NotFound) {
+                ++object.none;
+            } else {
+                ++object.aside;
+            }
+            object.sightings.push_back(s);
+        }
+        object.judged = judge_track(object.track, request.track);
+        object.summary = summarize_object(object.track,
+            request.match.prediction_sigma_arcsec);
+        objects.push_back(std::move(object));
+    }
+    // A track too short to be judged is listed and left out of the
+    // night's sums: 1 or 2 positions cannot show that they belong to the
+    // object, and chance puts a source in a circle now and then.
+    std::vector<std::vector<Known_measurement>> tracks;
+    long on_some_frame = 0;
+    long dropped = 0;
+    long not_integrated = 0;
+    long unjudged = 0;
+    for (const Object &object : objects) {
+        if (object.judged >= 0) {
+            tracks.push_back(object.track);
+        } else if (!object.track.empty()) {
+            ++unjudged;
+        }
+        on_some_frame += object.sightings.empty() ? 0 : 1;
+        dropped += object.judged > 0 ? object.judged : 0;
+        not_integrated += object.not_integrated > 0 ? 1 : 0;
+    }
+    const Night_summary night = summarize_night(tracks,
+        request.match.prediction_sigma_arcsec);
+
+    std::printf("%-22s%zu from %s%s\n", "orbits", catalog.records.size(),
+        request.orbit_path.c_str(),
+        catalog.from_binary_copy ? " (binary copy)" : "");
+    std::printf("%-22s%zu, %s to %s UTC\n", "frames", frames.size(),
+        format_utc(frames.front().when, 0).c_str(),
+        format_utc(frames.back().when, 0).c_str());
+    std::printf("%-22s%s\n", "observer", frames.front().site_text.c_str());
+    std::printf("%-22s%s\n", "faintest kept", faintest_text.c_str());
+    std::printf("%-22s%s\n", "integrated by", jpl->description().c_str());
+    std::printf("%-22sUT1 - UTC from the data folder for %ld of %zu "
+        "frames, taken as 0 for the rest\n", "Earth's rotation",
+        with_rotation, frames.size());
+    std::printf("%-22sa source within %.1f sigma of a prediction, the "
+        "orbit's own taken as %.2f\",\n%-22sand never under %.1f\" or "
+        "over %.1f\"\n", "what answers", request.match.sigmas,
+        request.match.prediction_sigma_arcsec, "",
+        request.match.least_radius_arcsec,
+        request.match.largest_radius_arcsec);
+    std::printf("%-22s%zu screened, %ld predicted on at least 1 frame\n",
+        "objects", objects.size(), on_some_frame);
+    if (not_integrated > 0) {
+        std::printf("%-22s%ld could not be integrated for some or all "
+            "frames\n", "", not_integrated);
+    }
+    if (suspect > 0) {
+        std::printf("%-22s%ld of the frames have their timing marked "
+            "suspect\n", "note", suspect);
+    }
+    if (!leap_confirmed) {
+        std::printf("%-22sthe leap second table does not reach these "
+            "dates; 'objectica data fetch leap' brings it up to date\n",
+            "note");
+    }
+
+    std::printf("\nResiduals are measured less predicted, in arcseconds; "
+        "0 is agreement.\n");
+    std::printf("%-13s %5s %6s %5s %4s %4s %4s %4s %4s %7s %7s %6s %6s "
+        "%7s %7s %8s %5s\n", "object", "V", "\"/min", "pa", "on", "fnd",
+        "none", "asid", "drop", "dRA", "dDec", "sRA", "sDec", "along",
+        "across", "clock s", "chnc");
+    for (const Object &object : objects) {
+        if (object.sightings.empty()) {
+            continue;
+        }
+        const Orbit_record &record =
+            catalog.records[static_cast<std::size_t>(object.index)];
+        const Known_prediction &first = object.sightings.front().predicted;
+        const Object_summary &s = object.summary;
+        char mag[16] = "    -";
+        if (std::isfinite(first.at.v_mag)) {
+            std::snprintf(mag, sizeof mag, "%5.1f", first.at.v_mag);
+        }
+        const auto cell = [](double v, int width, int decimals) {
+            char text[24];
+            if (std::isfinite(v)) {
+                std::snprintf(text, sizeof text, "%+*.*f", width, decimals,
+                    v);
+            } else {
+                std::snprintf(text, sizeof text, "%*s", width, "-");
+            }
+            return std::string(text);
+        };
+        char drop[16] = "   -";
+        if (object.judged >= 0) {
+            std::snprintf(drop, sizeof drop, "%4d", object.judged);
+        }
+        std::printf("%-13s %s %6.3f %5.1f %4zu %4ld %4ld %4ld %s %s %s "
+            "%s %s %s %s %s %5.2f\n", readable_designation(record).c_str(),
+            mag, first.rate_arcsec_per_min, first.pa_deg,
+            object.sightings.size(), object.found, object.none,
+            object.aside, drop,
+            cell(s.mean_ra_arcsec, 7, 3).c_str(),
+            cell(s.mean_dec_arcsec, 7, 3).c_str(),
+            cell(s.scatter_ra_arcsec, 6, 3).c_str(),
+            cell(s.scatter_dec_arcsec, 6, 3).c_str(),
+            cell(s.mean_along_arcsec, 7, 3).c_str(),
+            cell(s.mean_across_arcsec, 7, 3).c_str(),
+            cell(s.clock_s, 8, 1).c_str(), object.chance);
+    }
+    std::printf("on: frames the object is predicted on; fnd, none, asid: "
+        "found, not found, set\naside (crowded, on a star, or spoiled); "
+        "drop: dropped from the track, '-' when\nfewer than %d were found "
+        "and the track could not be judged; chnc: how many\nsources chance "
+        "alone would put in this object's circles\n", request.track.least);
+    std::printf("\n%-22s%d object%s, %d position%s kept, %ld dropped for "
+        "disagreeing with their track\n", "measured", night.objects,
+        night.objects == 1 ? "" : "s", night.measurements,
+        night.measurements == 1 ? "" : "s", dropped);
+    if (unjudged > 0) {
+        std::printf("%-22s%ld more object%s with fewer than %d positions: "
+            "listed above, and left out of\n%-22swhat follows\n", "",
+            unjudged, unjudged == 1 ? "" : "s", request.track.least, "");
+    }
+    if (night.objects > 0) {
+        std::printf("%-22sdRA %+.3f\"  dDec %+.3f\"", "mean of the objects",
+            night.mean_ra_arcsec, night.mean_dec_arcsec);
+        if (night.objects > 1) {
+            std::printf(", differing from object to object by %.3f\" and "
+                "%.3f\"", night.between_ra_arcsec, night.between_dec_arcsec);
+        }
+        std::printf("\n");
+    }
+    if (night.freedom > 0) {
+        std::printf("%-22s%.2f times the uncertainties claimed, over %d "
+            "degrees of freedom\n%-22s(1 is what honest claims give; each "
+            "object's own mean is taken out first)\n", "scatter",
+            night.ratio, night.freedom, "");
+        if (night.implied_floor_arcsec > 0.0) {
+            std::printf("%-22s%.3f\" added to every claim would bring "
+                "that to 1\n", "", night.implied_floor_arcsec);
+        }
+    } else {
+        std::printf("%-22sno object has 2 positions, so the scatter "
+            "cannot be judged\n", "scatter");
+    }
+    if (std::isfinite(night.clock_s)) {
+        std::printf("%-22s%+.1f s, give or take %.1f: what added to the "
+            "frames' times would best\n%-22sexplain the residuals along "
+            "the motion. An orbit's own error counts as %.2f\"\n%-22sand "
+            "is not told from a clock error by 1 object\n", "clock",
+            night.clock_s, night.sigma_clock_s, "",
+            request.match.prediction_sigma_arcsec, "");
+        if (night.clock_disagreement > 1.0) {
+            std::printf("%-22sthe objects disagree about it by %.1f times "
+                "what their uncertainties allow,\n%-22sand its uncertainty "
+                "is widened by that\n", "", night.clock_disagreement, "");
+        }
+    }
+
+    if (request.list) {
+        std::printf("\n%-13s %-23s %10s %10s %8s %8s %-9s %7s %7s %7s %7s "
+            "%6s\n", "object", "time (UTC)", "ra", "dec", "x", "y",
+            "outcome", "dRA", "dDec", "along", "across", "mag");
+        for (const Object &object : objects) {
+            const Orbit_record &record =
+                catalog.records[static_cast<std::size_t>(object.index)];
+            for (const Sighting &s : object.sightings) {
+                const Frame &frame = frames[s.frame];
+                const bool has = s.match.row >= 0;
+                const bool kept = s.track_at >= 0 && object.track[
+                    static_cast<std::size_t>(s.track_at)].kept;
+                const char *outcome = s.track_at >= 0 && !kept ?
+                    "dropped" : match_status_name(s.match.status);
+                if (has) {
+                    std::printf("%-13s %-23s %10.5f %+10.5f %8.1f %8.1f "
+                        "%-9s %+7.3f %+7.3f %+7.3f %+7.3f %6.2f\n",
+                        readable_designation(record).c_str(),
+                        format_utc(frame.when, 3).c_str(),
+                        s.predicted.at.ra_deg, s.predicted.at.dec_deg, s.x,
+                        s.y, outcome, s.match.residual.ra_arcsec,
+                        s.match.residual.dec_arcsec,
+                        s.match.residual.along_arcsec,
+                        s.match.residual.across_arcsec,
+                        frame.mag[static_cast<std::size_t>(s.match.row)]);
+                } else {
+                    std::printf("%-13s %-23s %10.5f %+10.5f %8.1f %8.1f "
+                        "%-9s\n", readable_designation(record).c_str(),
+                        format_utc(frame.when, 3).c_str(),
+                        s.predicted.at.ra_deg, s.predicted.at.dec_deg, s.x,
+                        s.y, outcome);
+                }
+            }
+        }
+    }
+
+    if (!request.output.empty()) {
+        // One row for each frame an object is predicted on.
+        const char *k_text[] = {"OBJECT", "NAME", "FRAME", "UTC", "OUTCOME"};
+        const char *k_numbers[] = {"MJD", "PRED_RA", "PRED_DEC", "PRED_X",
+            "PRED_Y", "RATE", "PA", "PRED_V", "DELTA", "R", "PHASE",
+            "INSIDE", "ROW", "RA", "DEC", "SIGMA_RA", "SIGMA_DEC", "RES_RA",
+            "RES_DEC", "RES_ALONG", "RES_ACROSS", "MAG", "SIGMA_MAG",
+            "KEPT", "JUDGED"};
+        const char *k_units[] = {"d", "deg", "deg", "pixel", "pixel",
+            "arcsec/min", "deg", "mag", "au", "au", "deg", "", "", "deg",
+            "deg", "arcsec", "arcsec", "arcsec", "arcsec", "arcsec",
+            "arcsec", "mag", "mag", "", ""};
+        const int k_count = 25;
+        Fits_table table;
+        table.name = "KNOWN";
+        for (const char *name : k_text) {
+            Table_column column;
+            column.name = name;
+            column.is_text = true;
+            table.columns.push_back(column);
+        }
+        for (int c = 0; c < k_count; ++c) {
+            Table_column column;
+            column.name = k_numbers[c];
+            column.unit = k_units[c];
+            column.integer = column.name == "INSIDE" ||
+                column.name == "ROW" || column.name == "KEPT" ||
+                column.name == "JUDGED";
+            table.columns.push_back(column);
+        }
+        const double nan = std::nan("");
+        for (const Object &object : objects) {
+            const Orbit_record &record =
+                catalog.records[static_cast<std::size_t>(object.index)];
+            for (const Sighting &s : object.sightings) {
+                const Frame &frame = frames[s.frame];
+                const bool has = s.match.row >= 0;
+                const bool kept = s.track_at >= 0 && object.track[
+                    static_cast<std::size_t>(s.track_at)].kept;
+                const std::size_t row = has ?
+                    static_cast<std::size_t>(s.match.row) : 0;
+                const Julian_date jd = utc_julian_date(frame.when);
+                const std::string words[] = {record.packed,
+                    readable_designation(record), frame.name,
+                    format_utc(frame.when, 3), s.track_at >= 0 && !kept ?
+                    "dropped" : match_status_name(s.match.status)};
+                for (int c = 0; c < 5; ++c) {
+                    table.columns[static_cast<std::size_t>(c)].text
+                        .push_back(words[c]);
+                }
+                const Residual &r = s.match.residual;
+                const double numbers[] = {
+                    (jd.day - 2400000.5) + jd.fraction,
+                    s.predicted.at.ra_deg, s.predicted.at.dec_deg, s.x, s.y,
+                    s.predicted.rate_arcsec_per_min, s.predicted.pa_deg,
+                    s.predicted.at.v_mag, s.predicted.at.delta_au,
+                    s.predicted.at.r_au, s.predicted.at.phase_deg,
+                    static_cast<double>(s.match.inside),
+                    static_cast<double>(s.match.row),
+                    has ? frame.sources[row].ra_deg : nan,
+                    has ? frame.sources[row].dec_deg : nan,
+                    has ? r.sigma_ra_arcsec : nan,
+                    has ? r.sigma_dec_arcsec : nan,
+                    has ? r.ra_arcsec : nan, has ? r.dec_arcsec : nan,
+                    has ? r.along_arcsec : nan, has ? r.across_arcsec : nan,
+                    has ? frame.mag[row] : nan,
+                    has ? frame.sigma_mag[row] : nan, kept ? 1.0 : 0.0,
+                    object.judged >= 0 ? 1.0 : 0.0};
+                for (int c = 0; c < k_count; ++c) {
+                    table.columns[static_cast<std::size_t>(5 + c)].values
+                        .push_back(numbers[c]);
+                }
+            }
+        }
+        std::vector<Card> cards;
+        const auto number_card = [&](const char *key, double value,
+            const char *comment) {
+            Card card;
+            card.key = key;
+            card.value = std::isfinite(value) ? number_text(value, 4) : "";
+            card.comment = comment;
+            if (std::isfinite(value)) {
+                cards.push_back(card);
+            }
+        };
+        number_card("OBJNFRAM", static_cast<double>(frames.size()),
+            "frames searched");
+        number_card("OBJKNOBJ", night.objects, "objects measured");
+        number_card("OBJKNPOS", night.measurements, "positions kept");
+        number_card("OBJKPSIG", request.match.prediction_sigma_arcsec,
+            "[arcsec] taken as the orbits' own error");
+        number_card("OBJKRATI", night.ratio,
+            "scatter over claimed uncertainty; 1 is right");
+        number_card("OBJKFLOR", night.implied_floor_arcsec,
+            "[arcsec] floor that would bring it to 1");
+        number_card("OBJKCLOK", night.clock_s,
+            "[s] to add to the frames' times");
+        number_card("OBJKCLSG", night.sigma_clock_s,
+            "[s] uncertainty of the clock offset");
+        const std::vector<std::string> history = {
+            "Objectica known --measure: predicted places from " +
+            jpl->description(),
+            "orbits from " +
+            std::filesystem::path(request.orbit_path).filename().string(),
+            "residuals are measured less predicted; RES_RA is times "
+            "cos(dec)",
+            "KEPT 1: found and not dropped. JUDGED 1: the object had "
+            "enough positions",
+            "for its track to be tested; only those enter the header's "
+            "sums"};
+        write_fits_table(request.output, Header(), cards, history, table);
+        std::printf("\n%-22s%s (%zu rows)\n", "table written",
+            request.output.c_str(), table.columns.front().text.size());
+    }
+    return EXIT_SUCCESS;
+}
+
 int
 cmd_known(int argc, char **argv)
 {
@@ -3831,11 +4503,23 @@ cmd_known(int argc, char **argv)
     bool every = false;
     bool geocenter = false;
     bool screen_only = false;
+    bool measure = false;
+    bool list = false;
+    std::vector<std::string> more_paths;
+    Match_options match_options;
     for (int i = 0; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has_value = i + 1 < argc;
         if (arg == "--screen") {
             screen_only = true;
+        } else if (arg == "--measure") {
+            measure = true;
+        } else if (arg == "--list") {
+            list = true;
+        } else if (arg == "--search" && has_value) {
+            match_options.least_radius_arcsec = std::atof(argv[++i]);
+        } else if (arg == "--orbit-sigma" && has_value) {
+            match_options.prediction_sigma_arcsec = std::atof(argv[++i]);
         } else if (arg == "--orbits" && has_value) {
             orbits_option = argv[++i];
         } else if (arg == "--copy" && has_value) {
@@ -3867,9 +4551,26 @@ cmd_known(int argc, char **argv)
         } else if (path.empty()) {
             path = arg;
         } else {
-            std::cerr << "objectica known: takes one file\n";
-            return EXIT_FAILURE;
+            more_paths.push_back(arg);
         }
+    }
+    // More than 1 table is a night to measure.
+    measure = measure || !more_paths.empty();
+    if (measure && (screen_only || ra || dec || radius ||
+        !date_option.empty() || path.empty())) {
+        std::cerr << "objectica known: measuring takes solved source "
+                     "tables and none of --screen, --date, --ra, --dec "
+                     "and --radius\n";
+        return EXIT_FAILURE;
+    }
+    match_options.largest_radius_arcsec = std::max(
+        match_options.largest_radius_arcsec,
+        match_options.least_radius_arcsec);
+    if (!(match_options.least_radius_arcsec > 0.0) ||
+        !(match_options.prediction_sigma_arcsec >= 0.0)) {
+        std::cerr << "objectica known: --search must be above 0 and "
+                     "--orbit-sigma not under 0\n";
+        return EXIT_FAILURE;
     }
     const bool field_named = ra && dec && radius;
     if ((ra || dec || radius) && !field_named) {
@@ -3895,7 +4596,23 @@ cmd_known(int argc, char **argv)
                      "JPL's files, which\n"
                      "'objectica data fetch jpl' installs. --screen stops "
                      "after the screening.\n"
-                     "With no frame, name the field and the date.\n";
+                     "With no frame, name the field and the date.\n"
+                     "\n"
+                     "       objectica known --measure [--list] "
+                     "[-o <known.fits>]\n"
+                     "           [--search <arcsec>] "
+                     "[--orbit-sigma <arcsec>]\n"
+                     "           <sources.fits> [<sources.fits>...]\n"
+                     "Looks for each predicted object among the sources of "
+                     "a night's solved\n"
+                     "tables ('objectica solve -o'), holds the candidates "
+                     "of a night to each\n"
+                     "other, and reports the residuals, what they say of "
+                     "the clock, and whether\n"
+                     "the uncertainties claimed are borne out. -o writes "
+                     "the KNOWN table, and\n"
+                     "--list prints every position. More than 1 table "
+                     "implies --measure.\n";
         return EXIT_FAILURE;
     }
     Observatory obs;
@@ -3919,6 +4636,23 @@ cmd_known(int argc, char **argv)
     if (orbits_from_data && copy_path.empty()) {
         // The data folder's file gets its binary copy beside it.
         copy_path = data_path(data_dir, "MPCORB.objorb");
+    }
+    if (measure) {
+        Measure_request request;
+        request.paths.push_back(path);
+        request.paths.insert(request.paths.end(), more_paths.begin(),
+            more_paths.end());
+        request.orbit_path = orbit_path;
+        request.copy_path = copy_path;
+        request.data_dir = data_dir;
+        request.dialects_option = dialects_option;
+        request.output = output;
+        request.faintest = faintest;
+        request.every = every;
+        request.geocenter = geocenter;
+        request.list = list;
+        request.match = match_options;
+        return known_measure(request, obs);
     }
 
     // What the frame says: its size, its solution if it has one, its

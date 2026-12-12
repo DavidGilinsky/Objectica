@@ -113,7 +113,20 @@ with a stand-in. `objectica known` integrates every screening candidate and
 stops when JPL's files are missing (`--screen` lists the screening alone).
 `tests/assist_test.cpp` holds stage 2 to saved Horizons tables
 (`tests/precise_reference.hpp`) and runs only when `OBJ_TEST_JPL` names the
-folder of JPL's 2 files; run it before moving either pin.
+folder of JPL's 2 files; run it before moving either pin. Step 6:
+`known_objects.cpp` is the arithmetic of measuring known objects (places
+per frame, the source that answers within a circle of 2 to 6 arcseconds,
+residuals along and across the motion, the track test, the night's
+summary with its clock offset and the ratio of scatter to claimed
+uncertainty); `objectica known --measure <sources.fits>...` runs it over a
+night's solved tables and `-o` writes the `KNOWN` table, whose columns of
+words `write_fits_table` now supports. A track of fewer than 3 positions
+is listed and never summed. `tests/stand_in_ephemeris.hpp` is the
+ephemeris tests use in place of JPL's files, and `tests/plant_known.cpp`
+plants a moving object of known residual into copies of a solved table
+for the workflow test, whose measuring part runs only with `OBJ_TEST_JPL`
+set. Measured on the archive: claimed uncertainties of faint moving
+objects are 1.76 times too small along the motion (open).
 Data tests use invented files through `file://` addresses, and
 `tests/download_test.cpp` starts a web server inside the test on the
 loopback address; neither leaves the machine. The milestone's
@@ -219,8 +232,9 @@ src/orbit/    time scales, the Earth's orientation and a site's position
               in space; MPC designations and the orbit file reader;
               two-body motion, an approximate Earth and the screening of
               the orbit file against a field; the C doorway to ASSIST and
-              REBOUND and the precise place of an object from a site
-              (milestone 3, growing)
+              REBOUND and the precise place of an object from a site;
+              known objects matched to a night's sources, residuals and
+              the night's summary (milestone 3, growing)
 src/data/     the outside data files: registry, state on disk, fetching
               with checks, the leap second table from fetched files
 src/cli/      the objectica program; one row in k_commands per subcommand

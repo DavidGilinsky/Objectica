@@ -4,7 +4,7 @@
   Purpose:       Project overview: goals, planned features, architecture
                  summary, requirements summary, and current status.
   Created:       2026-12-10
-  Last Modified: 2026-12-11
+  Last Modified: 2026-12-12
   Version:       0.2.0
   License:       GPL-3.0-or-later
 -->
@@ -48,8 +48,17 @@ for. Started from JPL Horizons' own state for (433) Eros, that places Eros
 within 0.00002 arcsecond of Horizons from a survey site. Started from the
 MPC orbit file's rounded elements, 40 real objects came out a median 0.04
 arcsecond from Horizons, 39 of them within 0.1, and the near-Earth object
-above within 0.4 where two-body motion had it 0.9 degree off. Nothing is
-matched to a measured source yet; that is the next step. `objectica data` lists, fetches and checks
+above within 0.4 where two-body motion had it 0.9 degree off.
+`objectica known --measure` then looks for each predicted object among the
+sources of a night's solved frames, holds a night's candidates to each
+other, and reports the residuals (measured less predicted), what they
+imply about the clock, and whether the claimed uncertainties hold up. A
+first run on 450 raw frames of the archive found objects in 63% of the
+frames where they were predicted at V 17 to 18 and in 30% at V 18 to 19.
+The 6 objects brighter than V 17.5 came out a median 0.06 arcsecond from
+their orbits. Positions of faint moving objects scatter 1.8 times their
+claimed uncertainty along the direction of motion, which is not yet
+corrected. Nothing is reported yet; the ADES writer is the next step. `objectica data` lists, fetches and checks
 the outside files this needs (the MPC's orbit file, JPL's planetary files,
 the IERS files of the Earth's rotation and of leap seconds). Nothing is
 fetched unless you name it, the size is shown first, and a download is
