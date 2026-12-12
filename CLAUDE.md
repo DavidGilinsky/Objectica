@@ -126,7 +126,29 @@ ephemeris tests use in place of JPL's files, and `tests/plant_known.cpp`
 plants a moving object of known residual into copies of a solved table
 for the workflow test, whose measuring part runs only with `OBJ_TEST_JPL`
 set. Measured on the archive: claimed uncertainties of faint moving
-objects are 1.76 times too small along the motion (open).
+objects are 1.76 times too small along the motion (open). Step 7:
+`obj_report` (`src/report/`). `ades.cpp` holds an ADES file as words (the
+text of every value), writes and reads it as XML and PSV, and prints
+numbers by the ADES description's rules (2 significant figures in an
+uncertainty, decimals from the uncertainty); `ades_check.cpp` is the 2
+layers of checking, the MPC's schema through libxml2 and the MPC's rules
+beyond it; `report.cpp` chooses positions from `KNOWN` tables (at most 5
+an object a night, none of fewer than 3, none with a suspect time), builds
+the file from the observatory file's `report` section and each rig's
+`telescope`, and holds the code application's rules. `objectica report
+<known.fits>... -o <name>` writes `<name>.xml` and `<name>.psv` only when
+both layers pass (`--draft` writes them marked as drafts), and
+`report --check <file>` checks any ADES file. Nothing is ever sent. The
+schema (`submit.xsd`) is not in the repository, since its license is not
+established: `objectica data fetch ades` brings it, and its tests run
+only when `OBJ_TEST_ADES_XSD` names it; a stand-in schema written by the
+tests exercises the libxml2 path everywhere. `config/ades_values.json` is
+the MPC's lists of valid modes, catalogs, bands and notes, made from the
+saved MPC page by `evidence/m3/ades/scripts/make_ades_values.py`; make it
+again from a newly saved page, never edit it by hand. `known --measure -o`
+records what a report needs (rig, catalog, band, exposure, the solution's
+fit, the near-Earth and numbered flags, suspect timing), so a `KNOWN`
+table written before step 7 is refused by `report`.
 `objectica --threads <n>` or `OBJECTICA_THREADS` holds a process to that
 many threads (`thread_limit` in `src/core/parallel.cpp`). Measured
 (design-extraction-solving.md, section 10.1): 1 solve keeps only 20 of 80
@@ -242,11 +264,15 @@ src/orbit/    time scales, the Earth's orientation and a site's position
               REBOUND and the precise place of an object from a site;
               known objects matched to a night's sources, residuals and
               the night's summary (milestone 3, growing)
+src/report/   the report to the Minor Planet Center: ADES as XML and PSV,
+              the schema and rule checks, positions chosen and printed,
+              the code application's rules
 src/data/     the outside data files: registry, state on disk, fetching
               with checks, the leap second table from fetched files
 src/cli/      the objectica program; one row in k_commands per subcommand
-config/       data files read at run time: the dialect table, and an example
-              observatory file with invented values
+config/       data files read at run time: the dialect table, the MPC's
+              lists of valid ADES values, and an example observatory file
+              with invented values
 src/<name>/   one directory per library in the architecture's component table
 include/      public headers and the generated version header template
 tests/        one <name>_test.cpp per unit; test_util.hpp is the framework

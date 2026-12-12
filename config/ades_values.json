@@ -1,0 +1,1033 @@
+{
+ "comment": "The values the MPC accepts in ADES fields, taken from its page of valid ADES values. Made by a script from a saved copy of the page; do not edit by hand.",
+ "source": "https://docs.minorplanetcenter.net/mpc-ops-docs/observations/valid-ades-values/",
+ "source_sha256": "e988a52acf55c7d278fad6f6c67c612d1104957dc26197771c7a7f9dbe58ab1d",
+ "tables_generated": [
+  "2026-12-08"
+ ],
+ "modes": [
+  {
+   "code": "CCD",
+   "meaning": "Charge-Coupled Device"
+  },
+  {
+   "code": "CMO",
+   "meaning": "Complementary Metal Oxide Semiconductor (CMOS)"
+  },
+  {
+   "code": "VID",
+   "meaning": "Video frames"
+  },
+  {
+   "code": "TDI",
+   "meaning": "Time-delay Integration CCD"
+  },
+  {
+   "code": "OCC",
+   "meaning": "Occultation"
+  },
+  {
+   "code": "PHO",
+   "meaning": "Photographic"
+  },
+  {
+   "code": "ENC",
+   "meaning": "Encoder"
+  },
+  {
+   "code": "PMT",
+   "meaning": "Photo-Multiplier Tube"
+  },
+  {
+   "code": "MIC",
+   "meaning": "Micrometer"
+  },
+  {
+   "code": "MER",
+   "meaning": "Meridian/Transit Circle"
+  },
+  {
+   "code": "UNK",
+   "meaning": "Unknown"
+  }
+ ],
+ "catalogs": [
+  {
+   "code": "2MASS",
+   "mpc1992": "L",
+   "meaning": "2MASS",
+   "deprecated": false
+  },
+  {
+   "code": "AC",
+   "mpc1992": "A",
+   "meaning": "Astrographic Catalogue",
+   "deprecated": true
+  },
+  {
+   "code": "ACRS",
+   "mpc1992": "F",
+   "meaning": "ACRS",
+   "deprecated": true
+  },
+  {
+   "code": "ACT",
+   "mpc1992": "l",
+   "meaning": "ACT",
+   "deprecated": true
+  },
+  {
+   "code": "AG",
+   "mpc1992": "@",
+   "meaning": "Astronomische Gesellschaft 1",
+   "deprecated": false
+  },
+  {
+   "code": "AGK3",
+   "mpc1992": "D",
+   "meaning": "AGK 3",
+   "deprecated": true
+  },
+  {
+   "code": "AKARI",
+   "mpc1992": "!",
+   "meaning": "AKARI Point Source Catalogs",
+   "deprecated": false
+  },
+  {
+   "code": "APASS",
+   "mpc1992": "8",
+   "meaning": "AAVSO Photometric All-Sky Survey",
+   "deprecated": true
+  },
+  {
+   "code": "ATLAS2",
+   "mpc1992": "Z",
+   "meaning": "ATLAS-REFCAT 2",
+   "deprecated": false
+  },
+  {
+   "code": "CMC14",
+   "mpc1992": "w",
+   "meaning": "CMC 14",
+   "deprecated": true
+  },
+  {
+   "code": "CMC15",
+   "mpc1992": "Q",
+   "meaning": "CMC 15",
+   "deprecated": true
+  },
+  {
+   "code": "COSMOS",
+   "mpc1992": "J",
+   "meaning": "COSMOS/UKST Southern Sky Catalogue",
+   "deprecated": true
+  },
+  {
+   "code": "FK4",
+   "mpc1992": "E",
+   "meaning": "FK4",
+   "deprecated": true
+  },
+  {
+   "code": "Gaia1",
+   "mpc1992": "U",
+   "meaning": "Gaia DR1",
+   "deprecated": false
+  },
+  {
+   "code": "Gaia2",
+   "mpc1992": "V",
+   "meaning": "Gaia DR2",
+   "deprecated": false
+  },
+  {
+   "code": "Gaia_2016",
+   "mpc1992": "6",
+   "meaning": "Gaia_2016",
+   "deprecated": false
+  },
+  {
+   "code": "Gaia3",
+   "mpc1992": "W",
+   "meaning": "Gaia DR3",
+   "deprecated": false
+  },
+  {
+   "code": "Gaia3E",
+   "mpc1992": "X",
+   "meaning": "Gaia EDR3",
+   "deprecated": false
+  },
+  {
+   "code": "Gaia_Int",
+   "mpc1992": "3",
+   "meaning": "Gaia_Int",
+   "deprecated": false
+  },
+  {
+   "code": "GSC",
+   "mpc1992": "z",
+   "meaning": "GSC (version unspecified)",
+   "deprecated": true
+  },
+  {
+   "code": "GSC1.0",
+   "mpc1992": "h",
+   "meaning": "GSC 1.0",
+   "deprecated": true
+  },
+  {
+   "code": "GSC1.1",
+   "mpc1992": "i",
+   "meaning": "GSC-1.1",
+   "deprecated": true
+  },
+  {
+   "code": "GSC1.2",
+   "mpc1992": "j",
+   "meaning": "GSC-1.2",
+   "deprecated": true
+  },
+  {
+   "code": "GSC2.2",
+   "mpc1992": "k",
+   "meaning": "GSC-2.2",
+   "deprecated": true
+  },
+  {
+   "code": "GSC2.3",
+   "mpc1992": "M",
+   "meaning": "GSC-2.3",
+   "deprecated": true
+  },
+  {
+   "code": "GSCACT",
+   "mpc1992": "m",
+   "meaning": "GSC-ACT",
+   "deprecated": true
+  },
+  {
+   "code": "GZ",
+   "mpc1992": "4",
+   "meaning": "Giacobini-Zinner Catalogue",
+   "deprecated": true
+  },
+  {
+   "code": "Hip1",
+   "mpc1992": "y",
+   "meaning": "Hipparcos 1",
+   "deprecated": true
+  },
+  {
+   "code": "Hip2",
+   "mpc1992": "x",
+   "meaning": "Hipparcos 2",
+   "deprecated": true
+  },
+  {
+   "code": "Ida93",
+   "mpc1992": "H",
+   "meaning": "Ida93 Catalogue",
+   "deprecated": true
+  },
+  {
+   "code": "IHW",
+   "mpc1992": "0",
+   "meaning": "International Halley Watch",
+   "deprecated": true
+  },
+  {
+   "code": "IRASPSC",
+   "mpc1992": "^",
+   "meaning": "IRASPSC",
+   "deprecated": false
+  },
+  {
+   "code": "LickGas",
+   "mpc1992": "G",
+   "meaning": "Lick Gaspra Catalogue",
+   "deprecated": true
+  },
+  {
+   "code": "LSST2502",
+   "mpc1992": "$",
+   "meaning": "Rubin photometric catalog",
+   "deprecated": false
+  },
+  {
+   "code": "MPOSC3",
+   "mpc1992": "P",
+   "meaning": "MPOSC 3",
+   "deprecated": true
+  },
+  {
+   "code": "NOMAD",
+   "mpc1992": "v",
+   "meaning": "NOMAD",
+   "deprecated": false
+  },
+  {
+   "code": "Perth70",
+   "mpc1992": "I",
+   "meaning": "Perth 70",
+   "deprecated": true
+  },
+  {
+   "code": "PPM",
+   "mpc1992": "p",
+   "meaning": "PPM",
+   "deprecated": true
+  },
+  {
+   "code": "PPMXL",
+   "mpc1992": "t",
+   "meaning": "PPM-XL",
+   "deprecated": false
+  },
+  {
+   "code": "PS1_DR1",
+   "mpc1992": "1",
+   "meaning": "PanSTARRS-1 DR1",
+   "deprecated": false
+  },
+  {
+   "code": "PS1_DR2",
+   "mpc1992": "2",
+   "meaning": "PanSTARRS-1 DR2",
+   "deprecated": false
+  },
+  {
+   "code": "SAO",
+   "mpc1992": "C",
+   "meaning": "SAO",
+   "deprecated": true
+  },
+  {
+   "code": "SAO1984",
+   "mpc1992": "B",
+   "meaning": "SAO 1984",
+   "deprecated": true
+  },
+  {
+   "code": "SDSS16",
+   "mpc1992": "*",
+   "meaning": "SDSS DR16",
+   "deprecated": false
+  },
+  {
+   "code": "SDSS7",
+   "mpc1992": "N",
+   "meaning": "SDSS DR7",
+   "deprecated": true
+  },
+  {
+   "code": "SDSS8",
+   "mpc1992": "n",
+   "meaning": "SDSS DR8",
+   "deprecated": true
+  },
+  {
+   "code": "SDSS9",
+   "mpc1992": "&",
+   "meaning": "SDSS DR9",
+   "deprecated": false
+  },
+  {
+   "code": "SSTRC1",
+   "mpc1992": "O",
+   "meaning": "SST-RC1",
+   "deprecated": true
+  },
+  {
+   "code": "SSTRC4",
+   "mpc1992": "R",
+   "meaning": "SST-RC4",
+   "deprecated": true
+  },
+  {
+   "code": "Tyc1",
+   "mpc1992": "f",
+   "meaning": "Tycho-1",
+   "deprecated": true
+  },
+  {
+   "code": "Tyc2",
+   "mpc1992": "g",
+   "meaning": "Tycho-2",
+   "deprecated": true
+  },
+  {
+   "code": "UBAD",
+   "mpc1992": "5",
+   "meaning": "USNO-UBAD",
+   "deprecated": false
+  },
+  {
+   "code": "UBSC",
+   "mpc1992": "9",
+   "meaning": "USNO Bright Star Catalog",
+   "deprecated": false
+  },
+  {
+   "code": "UCAC1",
+   "mpc1992": "e",
+   "meaning": "UCAC 1",
+   "deprecated": true
+  },
+  {
+   "code": "UCAC2",
+   "mpc1992": "r",
+   "meaning": "UCAC 2",
+   "deprecated": true
+  },
+  {
+   "code": "UCAC3",
+   "mpc1992": "u",
+   "meaning": "UCAC 3",
+   "deprecated": true
+  },
+  {
+   "code": "UCAC4",
+   "mpc1992": "q",
+   "meaning": "UCAC 4",
+   "deprecated": false
+  },
+  {
+   "code": "UCAC5",
+   "mpc1992": "Y",
+   "meaning": "UCAC 5",
+   "deprecated": false
+  },
+  {
+   "code": "UNK",
+   "mpc1992": "",
+   "meaning": "Unknown",
+   "deprecated": false
+  },
+  {
+   "code": "URAT1",
+   "mpc1992": "S",
+   "meaning": "URAT 1",
+   "deprecated": false
+  },
+  {
+   "code": "URAT2",
+   "mpc1992": "T",
+   "meaning": "URAT 2",
+   "deprecated": false
+  },
+  {
+   "code": "USNOA1",
+   "mpc1992": "a",
+   "meaning": "USNO-A1.0",
+   "deprecated": true
+  },
+  {
+   "code": "USNOA2",
+   "mpc1992": "c",
+   "meaning": "USNO-A2.0",
+   "deprecated": true
+  },
+  {
+   "code": "USNOB1",
+   "mpc1992": "o",
+   "meaning": "USNO B1.0",
+   "deprecated": true
+  },
+  {
+   "code": "USNOB2",
+   "mpc1992": "s",
+   "meaning": "USNO B2.0",
+   "deprecated": true
+  },
+  {
+   "code": "USNOSA1",
+   "mpc1992": "b",
+   "meaning": "USNO-SA1.0",
+   "deprecated": true
+  },
+  {
+   "code": "USNOSA2",
+   "mpc1992": "d",
+   "meaning": "USNO-SA2.0",
+   "deprecated": true
+  },
+  {
+   "code": "WISE",
+   "mpc1992": "#",
+   "meaning": "WISE",
+   "deprecated": false
+  },
+  {
+   "code": "Yale",
+   "mpc1992": "K",
+   "meaning": "Yale",
+   "deprecated": true
+  },
+  {
+   "code": "ZZCAT",
+   "mpc1992": "7",
+   "meaning": "USNO Zodiacal Zone Catalog",
+   "deprecated": false
+  }
+ ],
+ "bands": [
+  {
+   "code": "Ac",
+   "meaning": "ATLAS c",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Ao",
+   "meaning": "ATLAS o",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "B",
+   "meaning": "Blue",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "Bj",
+   "meaning": "Johnson-Cousins B",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "c",
+   "meaning": "ATLAS c, deprecated",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "C",
+   "meaning": "Clear",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "g",
+   "meaning": "Green ~475 nm",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "G",
+   "meaning": "Gaia G",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Gb",
+   "meaning": "Gaia G_BP",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Gr",
+   "meaning": "Gaia G_RP",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "H",
+   "meaning": "Infrared 1.6 microns",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "i",
+   "meaning": "Near-Infrared",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "I",
+   "meaning": "Near Infrared",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "Ic",
+   "meaning": "Johnson-Cousins I",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "IR",
+   "meaning": "None",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "J",
+   "meaning": "Infrared 1.3 microns",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "K",
+   "meaning": "Infrared 2.1 microns",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "L",
+   "meaning": "None",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "Lg",
+   "meaning": "LSST g",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Li",
+   "meaning": "LSST i",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Lr",
+   "meaning": "LSST r",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Lu",
+   "meaning": "LSST u",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Lx",
+   "meaning": "LSST x",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Ly",
+   "meaning": "LSST y",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Lz",
+   "meaning": "LSST z",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "N",
+   "meaning": "Comet nuclear magnitude",
+   "allowed": false,
+   "deprecated": false
+  },
+  {
+   "code": "o",
+   "meaning": "ATLAS o, deprecated",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "Pg",
+   "meaning": "Pan-STARRS g",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Pi",
+   "meaning": "Pan-STARRS i",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Pr",
+   "meaning": "Pan-STARRS r",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Pw",
+   "meaning": "Pan-STARRS w",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Py",
+   "meaning": "Pan-STARRS y",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Pz",
+   "meaning": "Pan-STARRS z",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "r",
+   "meaning": "Red",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "R",
+   "meaning": "Red",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "Rc",
+   "meaning": "Johnson-Cousins R",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Sg",
+   "meaning": "Sloan g",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Si",
+   "meaning": "Sloan i",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Sr",
+   "meaning": "Sloan r",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Su",
+   "meaning": "Sloan u",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "Sz",
+   "meaning": "Sloan z",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "T",
+   "meaning": "Comet total magnitude",
+   "allowed": false,
+   "deprecated": false
+  },
+  {
+   "code": "u",
+   "meaning": "Ultraviolet",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "U",
+   "meaning": "Ultraviolet",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "Uj",
+   "meaning": "Johnson-Cousins U",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "UNK",
+   "meaning": "Unknown",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "v",
+   "meaning": "Visual",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "V",
+   "meaning": "Visual",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "Vj",
+   "meaning": "Johnson-Cousins V",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "VR",
+   "meaning": "DECam wide",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "w",
+   "meaning": "Wide",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "W",
+   "meaning": "Wide",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "W2",
+   "meaning": "None",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "W3",
+   "meaning": "None",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "W4",
+   "meaning": "None",
+   "allowed": true,
+   "deprecated": false
+  },
+  {
+   "code": "y",
+   "meaning": "Near Infrared",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "Y",
+   "meaning": "Near-Infrared 1.0 microns",
+   "allowed": true,
+   "deprecated": true
+  },
+  {
+   "code": "z",
+   "meaning": "Near Infrared",
+   "allowed": true,
+   "deprecated": true
+  }
+ ],
+ "notes": [
+  {
+   "code": "A",
+   "meaning": "Earlier approximate position inferior",
+   "deprecated": true
+  },
+  {
+   "code": "a",
+   "meaning": "Sense of motion ambiguous",
+   "deprecated": false
+  },
+  {
+   "code": "B",
+   "meaning": "Bright sky/black or dark plate",
+   "deprecated": false
+  },
+  {
+   "code": "b",
+   "meaning": "Bad seeing",
+   "deprecated": false
+  },
+  {
+   "code": "c",
+   "meaning": "Crowded star field",
+   "deprecated": false
+  },
+  {
+   "code": "D",
+   "meaning": "Declination uncertain",
+   "deprecated": false
+  },
+  {
+   "code": "d",
+   "meaning": "Diffuse image",
+   "deprecated": false
+  },
+  {
+   "code": "E",
+   "meaning": "At or near edge of plate/frame",
+   "deprecated": false
+  },
+  {
+   "code": "e",
+   "meaning": "Extrapolation to zero aperture technique used",
+   "deprecated": false
+  },
+  {
+   "code": "F",
+   "meaning": "Faint image",
+   "deprecated": false
+  },
+  {
+   "code": "f",
+   "meaning": "Involved with emulsion, plate or CCD flaw",
+   "deprecated": false
+  },
+  {
+   "code": "G",
+   "meaning": "Poor guiding",
+   "deprecated": false
+  },
+  {
+   "code": "g",
+   "meaning": "No guiding",
+   "deprecated": false
+  },
+  {
+   "code": "H",
+   "meaning": "Hand measurement of CCD image",
+   "deprecated": false
+  },
+  {
+   "code": "h",
+   "meaning": "Observed through cloud/haze",
+   "deprecated": false
+  },
+  {
+   "code": "I",
+   "meaning": "Involved with star",
+   "deprecated": false
+  },
+  {
+   "code": "i",
+   "meaning": "Inkdot measured",
+   "deprecated": true
+  },
+  {
+   "code": "J",
+   "meaning": "J2000.0 rereduction of previously-reported position",
+   "deprecated": false
+  },
+  {
+   "code": "K",
+   "meaning": "Stacked image",
+   "deprecated": false
+  },
+  {
+   "code": "k",
+   "meaning": "Stare-mode observation by scanning system",
+   "deprecated": false
+  },
+  {
+   "code": "L",
+   "meaning": "Color corrected observations",
+   "deprecated": false
+  },
+  {
+   "code": "M",
+   "meaning": "Measurement difficult",
+   "deprecated": false
+  },
+  {
+   "code": "m",
+   "meaning": "Image tracked on object motion",
+   "deprecated": false
+  },
+  {
+   "code": "N",
+   "meaning": "Near edge of plate, measurement uncertain",
+   "deprecated": false
+  },
+  {
+   "code": "n",
+   "meaning": "Normal place",
+   "deprecated": false
+  },
+  {
+   "code": "O",
+   "meaning": "Image out of focus",
+   "deprecated": false
+  },
+  {
+   "code": "o",
+   "meaning": "Plate measured in one direction only",
+   "deprecated": true
+  },
+  {
+   "code": "P",
+   "meaning": "Position uncertain",
+   "deprecated": false
+  },
+  {
+   "code": "p",
+   "meaning": "Poor image",
+   "deprecated": false
+  },
+  {
+   "code": "R",
+   "meaning": "Right ascension uncertain",
+   "deprecated": false
+  },
+  {
+   "code": "r",
+   "meaning": "Poor distribution of reference stars",
+   "deprecated": false
+  },
+  {
+   "code": "S",
+   "meaning": "Poor sky",
+   "deprecated": false
+  },
+  {
+   "code": "s",
+   "meaning": "Streaked image",
+   "deprecated": false
+  },
+  {
+   "code": "T",
+   "meaning": "Time uncertain",
+   "deprecated": false
+  },
+  {
+   "code": "t",
+   "meaning": "Trailed image",
+   "deprecated": false
+  },
+  {
+   "code": "U",
+   "meaning": "Uncertain image",
+   "deprecated": false
+  },
+  {
+   "code": "u",
+   "meaning": "Unconfirmed image",
+   "deprecated": false
+  },
+  {
+   "code": "V",
+   "meaning": "Very faint image",
+   "deprecated": false
+  },
+  {
+   "code": "W",
+   "meaning": "Weak image",
+   "deprecated": false
+  },
+  {
+   "code": "w",
+   "meaning": "Weak solution",
+   "deprecated": false
+  },
+  {
+   "code": "Z",
+   "meaning": "Astrometry from large surveys without program codes reported by a non-survey measurerer/pipeline",
+   "deprecated": false
+  }
+ ]
+}

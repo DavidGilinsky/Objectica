@@ -10,8 +10,8 @@
 //                here runs unasked. Addresses and sizes were observed on
 //                2026-12-11 and are saved under evidence/m3/data/.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
-// Version:       0.1.0
+// Last Modified: 2026-12-12
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ struct Data_file {
 };
 
 struct Data_set {
-    std::string id;         // what a person types: orbits, jpl, earth, leap
+    std::string id;         // what a person types: orbits, jpl, earth, leap, ades
     std::string title;
     std::string source;     // who publishes it
     std::string refresh;    // how often a new copy is worth fetching

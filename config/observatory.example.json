@@ -1,5 +1,5 @@
 {
-  "_about": "Example observatory file for Objectica. Author: David Gilinsky. License: GPL-3.0-or-later. Created 2026-12-10, version 0.1.0. Copy it to ~/.config/objectica/observatory.json or /etc/objectica/observatory.json and replace every value with your own; the place and equipment below are invented. Longitude is east positive, so sites in the Americas are negative. Elevation is meters above mean sea level, not the height above the ellipsoid that some GPS receivers report.",
+  "_about": "Example observatory file for Objectica. Author: David Gilinsky. License: GPL-3.0-or-later. Created 2026-12-10, last modified 2026-12-12, version 0.2.0. Copy it to ~/.config/objectica/observatory.json or /etc/objectica/observatory.json and replace every value with your own; the place and equipment below are invented. Longitude is east positive, so sites in the Americas are negative. Elevation is meters above mean sea level, not the height above the ellipsoid that some GPS receivers report.",
   "archive_about": "Optional. If a filing tool such as nightwatcher-ingest already sorts your frames into folders named for the rig, say how here and Objectica takes the rig name from the folder, so each rig is defined in one place. levels lists the folder levels below a root: {rig}, {object}, {night} and {filter} capture a level's name, {} skips one. The rig name captured must equal the name of a rig below, which holds the settings only Objectica needs.",
   "archive": {
     "roots": ["/data/astro/lights"],
@@ -23,6 +23,16 @@
     "dir": "",
     "jpl_contact": "",
     "sources": {}
+  },
+  "report_about": "Optional until you write a report for the Minor Planet Center. mpc_code is your observatory code; leave it empty until one is assigned and reports carry the placeholder XXX. Names are initials then surname with a space between each part, which is the form the MPC asks for. position_source says in a few words where the site's position came from; it goes in the comment line a code application needs. Give no address or telephone number here: the MPC asks that none appear inside a report.",
+  "report": {
+    "mpc_code": "",
+    "observatory_name": "",
+    "submitter": "E. X. Ample",
+    "institution": "",
+    "observers": ["E. X. Ample"],
+    "measurers": ["E. X. Ample"],
+    "position_source": "GPS"
   },
   "sites": [
     {
@@ -52,6 +62,14 @@
         "systematic_uncertainty_s": 0.5,
         "usual_midpoint_gap_s": 0.55,
         "midpoint_gap_tolerance_s": 0.2
+      },
+      "telescope": {
+        "_about": "What a report says of this telescope. design and detector are free words (at most 35 and 25 characters); aperture_m is in meters; mode is the MPC's code for the kind of detector, CMO for a CMOS camera or CCD for a CCD.",
+        "design": "Refractor",
+        "aperture_m": 0.15,
+        "f_ratio": 8.5,
+        "detector": "CMOS",
+        "mode": "CMO"
       }
     },
     {

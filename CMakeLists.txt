@@ -248,10 +248,24 @@ target_include_directories(obj_data PUBLIC
 target_link_libraries(obj_data PUBLIC obj_core obj_orbit
     PRIVATE obj_catalog obj_json)
 
+# ---- Report library ----
+# ADES for the Minor Planet Center: the file as XML and PSV, the schema
+# through libxml2, the MPC's rules beyond the schema, and the building of a
+# report from measured positions.
+add_library(obj_report STATIC
+    src/report/ades.cpp
+    src/report/ades_check.cpp
+    src/report/report.cpp)
+target_include_directories(obj_report PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/report)
+target_link_libraries(obj_report PUBLIC obj_core obj_frame obj_orbit
+    PRIVATE obj_json PkgConfig::LIBXML2)
+
 # ---- Command-line program ----
 add_executable(objectica src/cli/objectica.cpp)
 target_link_libraries(objectica PRIVATE obj_core obj_frame obj_calib
-    obj_extract obj_catalog obj_solve obj_phot obj_orbit obj_data)
+    obj_extract obj_catalog obj_solve obj_phot obj_orbit obj_data
+    obj_report)
 # Where the program looks for its data files: the installed copy first, then
 # the source tree, so a build run in place works without installing.
 target_compile_definitions(objectica PRIVATE
@@ -259,7 +273,8 @@ target_compile_definitions(objectica PRIVATE
     OBJ_SOURCE_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
 
 install(TARGETS objectica RUNTIME DESTINATION bin)
-install(FILES config/dialects.json config/observatory.example.json
+install(FILES config/dialects.json config/ades_values.json
+    config/observatory.example.json
     DESTINATION share/objectica)
 
 # ---- Tests ----
@@ -302,6 +317,17 @@ if(OBJ_BUILD_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
         target_link_libraries(${name}_test PRIVATE obj_orbit ZLIB::ZLIB)
         add_test(NAME ${name}_test COMMAND ${name}_test)
+    endforeach()
+    # The report library. The tests of the MPC's schema run only when
+    # OBJ_TEST_ADES_XSD names submit.xsd, which is not in the repository.
+    foreach(name ades ades_check report)
+        add_executable(${name}_test tests/${name}_test.cpp)
+        target_include_directories(${name}_test PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+        target_link_libraries(${name}_test PRIVATE obj_report)
+        add_test(NAME ${name}_test COMMAND ${name}_test
+            ${CMAKE_CURRENT_SOURCE_DIR}/config/ades_values.json
+            ${CMAKE_CURRENT_BINARY_DIR})
     endforeach()
     # The downloader against a web server inside the test, on loopback.
     add_executable(download_test tests/download_test.cpp)

@@ -58,9 +58,21 @@ frames where they were predicted at V 17 to 18 and in 30% at V 18 to 19.
 The 6 objects brighter than V 17.5 came out a median 0.06 arcsecond from
 their orbits. Positions of faint moving objects scatter 1.8 times their
 claimed uncertainty along the direction of motion, which is not yet
-corrected. Nothing is reported yet; the ADES writer is the next step. `objectica data` lists, fetches and checks
+corrected. `objectica report` writes those positions as a report for the
+Minor Planet Center in its ADES format, as XML and as PSV (the same content
+with bars between fields), and checks it twice before calling it valid:
+against the MPC's own schema, and against the MPC's rules that the schema
+cannot express (codes from the MPC's lists, no object with a single
+position on a night, no more than 2 significant figures in an uncertainty,
+and so on). From 3 real nights of the archive it wrote a valid report of
+110 positions of 22 numbered objects. `--application` adds the rules of
+an observatory code application. Nothing is sent: submission comes with
+milestone 4. The names in a report, the observatory code and the
+telescope's description come from your observatory file, and nothing
+personal is compiled in. `objectica data` lists, fetches and checks
 the outside files this needs (the MPC's orbit file, JPL's planetary files,
-the IERS files of the Earth's rotation and of leap seconds). Nothing is
+the IERS files of the Earth's rotation and of leap seconds, and the MPC's
+report schema). Nothing is
 fetched unless you name it, the size is shown first, and a download is
 installed only after it reads as what it should be. What exists:
 

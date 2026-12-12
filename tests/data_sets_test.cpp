@@ -9,8 +9,8 @@
 //                record and the digest check, who is sent a contact
 //                address, and the leap second table from fetched files.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
-// Version:       0.1.0
+// Last Modified: 2026-12-12
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -104,7 +104,7 @@ const char *k_orbits =
 void
 test_registry()
 {
-    test::check_eq(data_sets().size(), std::size_t(4), "4 data sets");
+    test::check_eq(data_sets().size(), std::size_t(5), "5 data sets");
     const Data_set *jpl = find_data_set("jpl");
     test::check(jpl != nullptr && jpl->files.size() == 2 && !jpl->changes,
         "JPL's 2 files, which never change");
@@ -113,6 +113,10 @@ test_registry()
     test::check(find_data_set("earth") != nullptr &&
         find_data_set("leap") != nullptr && find_data_set("leap")->
         files.size() == 2, "the Earth and leap sets");
+    test::check(find_data_set("ades") != nullptr &&
+        find_data_set("ades")->files.size() == 1 &&
+        find_data_set("ades")->files[0].name == "submit.xsd",
+        "the report schema's set");
     test::check(find_data_set("weather") == nullptr, "no such set");
     // Every address is https, and no 2 files share a name.
     for (const Data_set &a : data_sets()) {
@@ -256,10 +260,36 @@ test_content(const std::string &dir)
     test::check_eq(describe_content("bulletinC.txt", path),
         std::string("no leap second at the end of December 2026; leap "
         "seconds known until 2027-07-01"), "the bulletin");
+    // The report schema: a schema that names the ades element and the
+    // version it takes. A stand-in with both, then 2 with 1 missing.
+    const std::string version_type = "<xsd:simpleType name=\"VersionType\">"
+        "<xsd:restriction base=\"xsd:string\"><xsd:enumeration "
+        "value=\"2022\"/></xsd:restriction></xsd:simpleType>";
+    const std::string root_element =
+        "<xsd:element name=\"ades\" type=\"ADESType\"/>";
+    const std::string open_schema =
+        "<xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">";
+    write_file(path, open_schema + version_type + root_element +
+        "</xsd:schema>\n");
+    test::check_eq(describe_content("submit.xsd", path),
+        std::string("the ADES submission schema, version 2022"),
+        "the report schema and its version");
+    for (const std::string &lacking : {open_schema + root_element +
+        "</xsd:schema>\n", open_schema + version_type + "</xsd:schema>\n"}) {
+        write_file(path, lacking);
+        bool threw = false;
+        try {
+            describe_content("submit.xsd", path);
+        } catch (const std::runtime_error &) {
+            threw = true;
+        }
+        test::check(threw, "a schema lacking the version or the ades "
+            "element is refused");
+    }
     // Each kind refuses a file that is not of its kind: here a web page.
     write_file(path, "<html><body>Sorry: Page not Found</body></html>\n");
     for (const char *name : {"de440.bsp", "sb441-n16.bsp", "MPCORB.DAT.gz",
-        "finals2000A.daily", "tai-utc.dat", "bulletinC.txt",
+        "finals2000A.daily", "tai-utc.dat", "bulletinC.txt", "submit.xsd",
         "something.else"}) {
         bool threw = false;
         try {
