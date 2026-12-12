@@ -6,7 +6,7 @@
 //                interface, so tests run with no network at all.
 // Created:       2026-12-10
 // Last Modified: 2026-12-11
-// Version:       0.2.0
+// Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -43,8 +43,13 @@ public:
         const Form_fields &fields, double timeout_s) override;
 };
 
-// A file fetched to disk, for the large data sets a person asks for by
-// name. What is sent is the same User-Agent and nothing else.
+// A file fetched to disk, for the data sets a person asks for by name.
+// What is sent is the same User-Agent and nothing else, unless the caller
+// gives an `agent_note`: that text is added to the User-Agent in
+// parentheses. It exists for services that ask automated clients for a
+// contact address, and holds only what the person installing Objectica
+// entered for that service. A URL beginning file:// is read from this
+// machine, which is how the tests run with no network.
 struct Download_result {
     bool ok = false;
     std::string error;          // when not ok, why
@@ -55,13 +60,15 @@ struct Download_result {
 
 // The size the server states for a file, without fetching it; -1 if it
 // states none or cannot be asked, with the reason in `error`.
-long long remote_size(const std::string &url, std::string &error);
+long long remote_size(const std::string &url, std::string &error,
+    const std::string &agent_note = std::string());
 
 // Fetches `url` to `path`. A file already at `path` is taken as an earlier
 // part of the same download and continued. `progress`, if given, is
 // called now and then with the bytes on disk and the bytes expected.
 Download_result download_file(const std::string &url,
     const std::string &path,
-    const std::function<void(long long, long long)> &progress);
+    const std::function<void(long long, long long)> &progress,
+    const std::string &agent_note = std::string());
 
 }  // namespace objectica

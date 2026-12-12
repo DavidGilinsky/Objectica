@@ -63,7 +63,8 @@ target_include_directories(obj_json SYSTEM INTERFACE
 # logging arrive with the first library that uses them.
 add_library(obj_core STATIC
     src/core/build_info.cpp
-    src/core/error_model.cpp)
+    src/core/error_model.cpp
+    src/core/sha256.cpp)
 target_include_directories(obj_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -163,6 +164,7 @@ add_library(obj_orbit STATIC
     src/orbit/designation.cpp
     src/orbit/earth_approx.cpp
     src/orbit/earth_orientation.cpp
+    src/orbit/eop_file.cpp
     src/orbit/orbit_file.cpp
     src/orbit/screening.cpp
     src/orbit/site_position.cpp
@@ -173,10 +175,19 @@ target_include_directories(obj_orbit PUBLIC
 target_link_libraries(obj_orbit PUBLIC obj_core obj_frame
     PRIVATE ZLIB::ZLIB Threads::Threads)
 
+# ---- Data set library ----
+# The outside data files: what is installed, fetching and checking.
+add_library(obj_data STATIC
+    src/data/data_sets.cpp)
+target_include_directories(obj_data PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/data)
+target_link_libraries(obj_data PUBLIC obj_core obj_orbit
+    PRIVATE obj_catalog obj_json)
+
 # ---- Command-line program ----
 add_executable(objectica src/cli/objectica.cpp)
 target_link_libraries(objectica PRIVATE obj_core obj_frame obj_calib
-    obj_extract obj_catalog obj_solve obj_phot obj_orbit)
+    obj_extract obj_catalog obj_solve obj_phot obj_orbit obj_data)
 # Where the program looks for its data files: the installed copy first, then
 # the source tree, so a build run in place works without installing.
 target_compile_definitions(objectica PRIVATE
@@ -210,7 +221,7 @@ if(OBJ_BUILD_TESTS)
         bad_pixels detection background find small_solve profile fit
         psf_field measure reference_catalog catalog_rows catalog_cache
         gaia_catalog projection match solve wcs_cards zero_point
-        error_model frame_quality sky_sources grappa_catalog)
+        error_model frame_quality sky_sources grappa_catalog sha256)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -220,13 +231,27 @@ if(OBJ_BUILD_TESTS)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()
     foreach(name time_scales earth_orientation site_position designation
-        orbit_file two_body screening)
+        orbit_file two_body screening eop_file)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
         target_link_libraries(${name}_test PRIVATE obj_orbit ZLIB::ZLIB)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()
+    # The downloader against a web server inside the test, on loopback.
+    add_executable(download_test tests/download_test.cpp)
+    target_include_directories(download_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(download_test PRIVATE obj_catalog obj_httplib
+        Threads::Threads)
+    add_test(NAME download_test COMMAND download_test
+        ${CMAKE_CURRENT_BINARY_DIR})
+    add_executable(data_sets_test tests/data_sets_test.cpp)
+    target_include_directories(data_sets_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(data_sets_test PRIVATE obj_data ZLIB::ZLIB)
+    add_test(NAME data_sets_test COMMAND data_sets_test
+        ${CMAKE_CURRENT_BINARY_DIR})
     # The shipped dialect table must load, and the frame command must work on
     # a file made for the purpose.
     set_tests_properties(dialect_test PROPERTIES ENVIRONMENT

@@ -9,7 +9,7 @@
 //                are stated at each declaration.
 // Created:       2026-12-11
 // Last Modified: 2026-12-11
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -86,6 +86,13 @@ public:
     std::optional<Tai_utc> lookup(Utc_time utc) const;
 
     std::size_t size() const;
+
+    // The first instant the table does not vouch for.
+    Utc_time confirmed_until() const;
+
+    // The last entry: the instant it began and its TAI - UTC.
+    Utc_time last_change() const;
+    int last_value() const;
 
 private:
     struct Entry {

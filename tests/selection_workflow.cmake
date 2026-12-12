@@ -7,7 +7,7 @@
 #                defaults. Every step's result is checked.
 # Created:       2026-12-10
 # Last Modified: 2026-12-11
-# Version:       0.6.0
+# Version:       0.7.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
 file(REMOVE_RECURSE ${WORK})
@@ -388,6 +388,9 @@ run(fail "cannot open" ${OBJECTICA} orbits ${WORK}/no_such_orbits.dat)
 # command line finds it. With no site known the observer is the Earth's
 # center, and the command says so.
 unset(ENV{OBJECTICA_ORBITS})
+# The data folder is the test's own, never the user's.
+set(ENV{OBJECTICA_DATA} ${WORK}/data)
+unset(ENV{OBJECTICA_JPL_CONTACT})
 run(0 "1 on the frame" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
     ${WORK}/field.sources.fits)
 run(0 "(123)" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
@@ -410,7 +413,8 @@ set(ENV{OBJECTICA_ORBITS} ${WORK}/orbits.dat)
 run(0 "2 in the field" ${OBJECTICA} known --all
     --date 2026-11-03T06:00:00 --ra 148.0 --dec 14.0 --radius 6.0)
 unset(ENV{OBJECTICA_ORBITS})
-run(fail "no orbit file" ${OBJECTICA} known ${WORK}/field.sources.fits)
+run(fail "objectica data fetch orbits" ${OBJECTICA} known
+    ${WORK}/field.sources.fits)
 run(fail "go together" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
     --ra 148.1 --date 2026-11-03T06:00:00)
 run(fail "not a date" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
@@ -418,5 +422,71 @@ run(fail "not a date" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
 run(fail "Usage" ${OBJECTICA} known --orbits ${WORK}/orbits.dat)
 run(fail "cannot open" ${OBJECTICA} known
     --orbits ${WORK}/no_such_orbits.dat ${WORK}/field.sources.fits)
+
+# Outside data files. Invented files in a folder stand for the servers, and
+# an observatory file names them as the sources, so nothing leaves this
+# machine. A fetch installs a file only after reading it as what it should
+# be; known then finds the orbit file in the data folder with no option.
+file(MAKE_DIRECTORY ${WORK}/server)
+file(COPY ${WORK}/orbits.dat DESTINATION ${WORK}/server)
+file(RENAME ${WORK}/server/orbits.dat ${WORK}/server/MPCORB.DAT.gz)
+file(WRITE ${WORK}/server/de440.bsp "DAF/SPK invented bytes standing for a planetary file\n")
+file(WRITE ${WORK}/server/sb441-n16.bsp "DAF/SPK invented bytes standing for an asteroid file\n")
+file(WRITE ${WORK}/server/finals2000A.daily
+"261201 61375.00 I  0.100000 0.000030  0.300000 0.000040  I-0.1000000 0.0000100
+261202 61376.00 I  0.100000 0.000030  0.300000 0.000040  I-0.1010000 0.0000100
+261203 61377.00 P  0.100000 0.000030  0.300000 0.000040  P-0.1020000 0.0000100
+")
+file(WRITE ${WORK}/server/tai-utc.dat
+" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S
+ 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S
+")
+file(WRITE ${WORK}/server/bulletinC.txt
+" NO leap second will be introduced at the end of December 2026.
+")
+file(WRITE ${WORK}/obs_data.json "{\"data\": {\"sources\": {
+  \"MPCORB.DAT.gz\": \"file://${WORK}/server/MPCORB.DAT.gz\",
+  \"de440.bsp\": \"file://${WORK}/server/de440.bsp\",
+  \"sb441-n16.bsp\": \"file://${WORK}/server/sb441-n16.bsp\",
+  \"finals2000A.daily\": \"file://${WORK}/server/finals2000A.daily\",
+  \"tai-utc.dat\": \"file://${WORK}/server/tai-utc.dat\",
+  \"bulletinC.txt\": \"file://${WORK}/server/bulletinC.txt\"}}}")
+set(DATA ${OBJECTICA} data --observatory ${WORK}/obs_data.json)
+run(0 "MPCORB.DAT.gz        missing" ${DATA})
+run(0 "objectica data fetch jpl" ${DATA})
+run(0 "installed: 3 orbits, 0 lines not understood" ${DATA} fetch orbits)
+run(0 "MPCORB.DAT.gz        installed" ${DATA})
+run(0 "1 on the frame" ${OBJECTICA} known ${WORK}/field.sources.fits)
+if(NOT EXISTS ${WORK}/data/MPCORB.objorb)
+    message(FATAL_ERROR "known left no binary copy in the data folder")
+endif()
+run(0 "(binary copy)" ${OBJECTICA} known ${WORK}/field.sources.fits)
+run(0 "leap seconds known until 2027-07-01" ${DATA} fetch leap earth)
+run(0 "3 days, MJD 61375 to 61377, measured through MJD 61376" ${DATA}
+    fetch earth)
+run(0 "the same as the copy it replaced" ${DATA} fetch earth)
+run(0 "installed: a JPL ephemeris file" ${DATA} fetch jpl)
+run(0 "already installed and complete" ${DATA} fetch jpl)
+run(0 "ok      sb441-n16.bsp" ${DATA} check)
+run(0 "ok      bulletinC.txt" ${DATA} check leap)
+# A file changed on disk fails the check: by its digest when the size is
+# kept, and a fetch then puts it right.
+file(WRITE ${WORK}/data/de440.bsp "DAF/SPK invented bytes standing for a planetary FILE\n")
+run(fail "SHA-256" ${DATA} check jpl)
+run(0 "de440.bsp            installed" ${DATA})
+file(WRITE ${WORK}/data/de440.bsp "DAF/SPK cut short\n")
+run(0 "de440.bsp            CHANGED" ${DATA})
+run(0 "installed: a JPL ephemeris file" ${DATA} fetch jpl)
+run(0 "ok      de440.bsp" ${DATA} check jpl)
+# What the server holds is no longer the file: refused, the good copy kept.
+file(WRITE ${WORK}/server/finals2000A.daily "<html>Sorry: Page not Found</html>\n")
+run(fail "what was installed is left as it was" ${DATA} fetch earth)
+run(0 "ok      finals2000A.daily    3 days" ${DATA} check earth)
+file(REMOVE ${WORK}/server/tai-utc.dat)
+run(fail "FAILED" ${DATA} fetch leap)
+run(fail "no data set 'weather'" ${DATA} fetch weather)
+run(fail "name a set" ${DATA} fetch)
+run(fail "Usage" ${DATA} remove orbits)
+run(fail "not installed" ${OBJECTICA} data --dir ${WORK}/nothing check jpl)
 
 file(REMOVE_RECURSE ${WORK})

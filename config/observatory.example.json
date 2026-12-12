@@ -18,6 +18,12 @@
     "source": "gaia",
     "grappa3e_dir": ""
   },
+  "data_about": "Optional. Outside data files: the Minor Planet Center's orbit file, JPL's planetary files and the IERS files of the Earth's rotation. dir is where they are kept; leave it empty for ~/.local/share/objectica. Nothing is fetched unless you ask for it by name with 'objectica data fetch'. jpl_contact is a contact address for JPL, which asks automated clients to give one; it is sent to JPL's servers only and only if you enter it here. sources replaces the address a file is fetched from, by file name, for a mirror or a copy you already hold (file:///path/to/file).",
+  "data": {
+    "dir": "",
+    "jpl_contact": "",
+    "sources": {}
+  },
   "sites": [
     {
       "name": "Example Ridge",

@@ -5,7 +5,7 @@
 //                applying each rig's time rule and site check.
 // Created:       2026-12-10
 // Last Modified: 2026-12-11
-// Version:       0.2.0
+// Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include "observatory.hpp"
@@ -128,6 +128,17 @@ parse_observatory(const std::string &json_text)
             if (obs.archive.roots.empty() != obs.archive.levels.empty()) {
                 throw std::runtime_error(
                     "archive needs both roots and levels, or neither");
+            }
+        }
+        if (root.contains("data")) {
+            const Json &d = root.at("data");
+            obs.data.dir = d.value("dir", std::string());
+            obs.data.jpl_contact = d.value("jpl_contact", std::string());
+            if (d.contains("sources")) {
+                for (const auto &item : d.at("sources").items()) {
+                    obs.data.sources.emplace_back(item.key(),
+                        item.value().get<std::string>());
+                }
             }
         }
         if (root.contains("catalog")) {
