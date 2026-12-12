@@ -7,8 +7,8 @@
                  report, with the interfaces, the decisions made and the
                  order of building.
   Created:       2026-12-11
-  Last Modified: 2026-12-11
-  Version:       0.4 (draft for review; steps 1 to 4 of 10 built)
+  Last Modified: 2026-12-12
+  Version:       0.5 (draft for review; steps 1 to 5 of 10 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -338,16 +338,130 @@ report's estimate, which was 2 to 100 milliseconds an orbit.
   with several threads integrating at once is open; until it is tested,
   integrations run on 1 thread, which the timing above allows.
 
-How they enter the build is a decision still open (section 11): as git
-submodules under `third_party/`, or fetched at configure time by pinned
-hash. Either way Objectica's own CMake compiles them as 2 static C
-libraries without the project's warning flags. Both are GPL version 3 or
-later (ephemeris report, section 3.6).
+They enter the build as git submodules under `third_party/`, pinned by
+commit (decided 2026-12-12, section 11). Objectica's own CMake compiles
+them as 2 static C libraries without the project's warning flags. Both are
+GPL version 3 or later (ephemeris report, section 3.6).
 
 JPL's 2 data files (`de440.bsp` and `sb441-n16.bsp`, 765527040 bytes
 together, **observed** on download) are found through the `data` command of
 section 8. A stage that needs them and does not find them stops and says
 which file is missing (requirement R-609).
+
+#### As built (step 5)
+
+REBOUND (tag 4.6.0, commit `e3b07aa`) and ASSIST (commit `69e003e`) are
+submodules, compiled when `OBJ_WITH_ASSIST` is on, which is the default.
+`src/orbit/assist_shim.c` is the one file that includes their headers; it
+offers 5 plain C functions (open, close, the files' span, the Sun's or the
+Earth's state, and carrying a body from a state to a list of times).
+`src/orbit/precise.cpp` is stage 2 in C++, behind an `Ephemeris` interface
+that the program fills with ASSIST and the tests can fill with a stand-in:
+
+- `orbit_start`: the state on the ellipse at the elements' epoch, moved from
+  the Sun's center to the barycenter with JPL's Sun. The speed comes from
+  the semimajor axis and the Gaussian constant, since the file's mean
+  motion is the same quantity rounded to 8 decimals.
+- `precise_observer`: JPL's Earth plus the site's vector of section 4.3,
+  with UT1 - UTC from the IERS file when it reaches the date.
+- `predict_precise`: 3 light-time passes, then the astrometric place,
+  distances, phase angle and H, G magnitude.
+
+`objectica known` integrates every screening candidate and reports where
+each falls, with its motion from a second place 10 minutes later. When
+JPL's files are not installed it stops and names them (R-609); `--screen`
+lists the screening alone. A build without ASSIST lists the screening and
+says that no orbit was integrated.
+
+Against JPL Horizons (**observed**, `evidence/m3/assist/`, 2026-12-12;
+smaller is better throughout). Horizons shares no code with Objectica,
+ASSIST or REBOUND.
+
+| What | Reference | Largest difference |
+|---|---|---|
+| The Earth from the files | Horizons' Earth, 4 dates | 0.030 m |
+| Eros carried 186 to 194 days from Horizons' state | Horizons' states there | 1.97 m; run back to its start, 0.0046 m |
+| Eros's astrometric place from a survey site, starting from Horizons' state | Horizons' observer table, 5 instants over 8 days | 0.000017 arcsecond |
+| The same from the Earth's center | the same table | 3.18 arcseconds, so the site's vector is doing its work |
+| Distance from the observer | the same table | 4.3e-11 au (6 m) |
+| H, G magnitude | the same table | 0.0005 (Horizons prints 3 decimals) |
+
+3 of Horizons' columns are defined differently from Objectica's, by the
+table's own notes, and are held only loosely. Its distance from the Sun is
+to where the Sun was when its light left for the body (4.8e-9 au from
+Objectica's, and 1.1e-11 when the Sun is taken its way). Its
+Sun-target-observer angle includes stellar aberration (0.0018 degree
+apart). Its rates are of the apparent place in the equator of date, not of
+the astrometric place (0.24 arcsecond per hour apart on a motion of 89).
+Objectica's motion on the sky therefore has no reference of its own; it is
+the difference of 2 places that each have one.
+
+**From the MPC orbit file's elements** the result is limited by the file
+and not by the integration. The 40 real objects of the step 3 check were
+run again through `objectica known`, seen from the Earth's center, against
+the same saved Horizons places (**observed**,
+`stage2_vs_horizons_2026-12-12.txt`):
+
+| | Two-body (step 3) | Integrated (step 5) |
+|---|---|---|
+| 39 objects not near the Earth, 59 to 212 days from the epoch | 6.7 to 46 arcseconds off | at most 0.096 arcsecond off |
+| 2026 CC, 0.021 au from the Earth, 125 days from the epoch | 3259 arcseconds off | 0.39 arcsecond off |
+| All 40: median / 90th percentile / largest | | 0.038 / 0.084 / 0.388 arcsecond |
+| Within 0.05 / within 0.1 arcsecond | | 28 of 40 / 39 of 40 |
+
+What is left has 2 causes this check cannot separate: the file's rounding
+(a mean anomaly to 0.00001 degree is 0.02 arcsecond along the orbit seen
+from 1 au, **derived**), and the difference between the MPC's orbit and
+JPL's for the same object. Residual-grade orbits come from the MPC's orbits
+API in step 8.
+
+Time (**observed**, `known_real_frame_2026-12-12.txt`): 1 candidate
+integrated over 212 days in 0.003 second.
+Integrations run 1 at a time behind a lock; 4 threads asking at once get
+answers equal to the bit to 1 thread's.
+
+2 things the tests found:
+
+- **ASSIST crashes for a time far outside its files** (a segmentation
+  fault at 10 million days, in `assist_spk_target_pos`) where its header
+  promises an error code. The C file now checks the files' span, JD
+  2287184.5 to 2688976.5, before every call.
+- A heliocentric calculation leaves out the Sun's motion during the
+  light-time. A stand-in ephemeris whose Sun drifts (at an invented
+  speed) showed it as 0.003 arcsecond; step 3 measured the real effect as
+  0.0094 against Horizons.
+
+**On real frames** (`dysona_stage2_2026-12-12.txt`): for (1241) Dysona in
+the 4 frames of section 2, 212 days before the file's epoch, the integrated
+place from the frame's own site is 0.044 to 0.050 arcsecond from the
+Horizons table used there, where the two-body place was 11 arcseconds off.
+That table is for a survey site standing in for the real one, about 0.02
+arcsecond of parallax away.
+
+**Whether the tests can fail** (`fault_injection.txt`): 31 faults were put
+in 1 at a time. The first run caught 28, missed 2 (2 digits of the
+Gaussian constant exchanged; the direction of motion when the second place
+is the earlier one) and 1 fault did not compile. Tests were added for the
+2, the third was rewritten, and all 31 are now caught. 7 of the 31, all in
+the C file, are caught only by `assist_test` with JPL's files at hand
+(`OBJ_TEST_JPL`); CI has no such files and would not see them.
+
+Limits:
+
+- **The site's height** is taken from the observatory file as if above the
+  ellipsoid; the file holds height above sea level. The tens of meters
+  between them move an object 0.05 au away by under 0.001 arcsecond
+  (**derived**: 30 m over 7.5e9 m).
+- **UT1 - UTC is used only when the data folder's file reaches the date.**
+  The daily file covers 90 days either side of its fetch, so archive frames
+  fall outside it and take 0, which the command reports; the cost is in
+  section 4.4.
+- **Bending of light by the Sun is not applied** (0.004 arcsecond at 90
+  degrees from the Sun).
+- **No object within 0.05 au has a Horizons reference from a site.** 2026
+  CC was checked from the Earth's center only.
+- **Thread safety is by exclusion**, not by proof that ASSIST is safe.
+- **Nothing here is compared with a measured source**; that is step 6.
 
 ### 4.3 The observer
 
@@ -715,21 +829,16 @@ Carried over from the architecture: two-stage prediction with ASSIST and
 REBOUND; reports go to the MPC's test endpoint first and the live one is
 behind 2 locks; nothing is uploaded in this milestone.
 
-Still open, with a recommendation for each:
+Made by David, 2026-12-12:
 
-1. **How ASSIST and REBOUND enter the build.** Git submodules pinned by
-   commit (recommended: the build needs no network, and the pin is visible
-   in the repository), or fetched at configure time by hash.
-2. **Whether they are required.** Recommended: optional at build time
-   (`OBJ_WITH_ASSIST`, on by default). Without them Objectica still screens
-   and measures but refuses to state residuals as precise.
-3. **Whether stacking along the motion is in this milestone** or moves to
-   milestone 5 with the rest of the moving-object work. Recommended: keep it
-   as the last step and decide when step 8 is done, on whether the code
-   application's targets need it.
-4. **The first targets.** Recommended: prove the whole path on archive
-   frames first (M1, M104 and NGC 1514 have the most objects), then use the
-   planner for 2 fresh nights.
+4. ASSIST and REBOUND enter the build as git submodules pinned by commit.
+5. They are optional at build time (`OBJ_WITH_ASSIST`, on by default).
+   Without them Objectica still screens and says that precise positions
+   are not in the build.
+6. Whether stacking along the motion stays in this milestone is decided
+   when step 8 is done, on whether the code application's targets need it.
+7. The whole path is proved on archive frames first (M1, M104 and NGC 1514
+   have the most objects); the planner is then used for 2 fresh nights.
 
 ## 12. Build order within milestone 3
 
@@ -739,8 +848,8 @@ Still open, with a recommendation for each:
    lists what is predicted in a frame.
 4. **Done.** The `data` command for the orbit file, JPL's files, the
    Earth's rotation and leap seconds; the reader for UT1 - UTC.
-5. ASSIST and REBOUND in the build behind the C file; stage 2; state to sky
-   position, tested against the saved Horizons tables.
+5. **Done.** ASSIST and REBOUND in the build behind the C file; stage 2;
+   state to sky position, tested against the saved Horizons tables.
 6. Matching predictions to sources, residuals, the `KNOWN` table and the
    night's summary. The archive's 242 cases are the first run.
 7. ADES writing and both layers of validation; `objectica report`.
@@ -770,6 +879,7 @@ The ones that can change this design:
 - Which height the site record holds, and which geoid the MPC means.
 - The V to G step for predicted magnitudes.
 - Where the MPC publishes comets' non-gravitational parameters.
-- Thread safety of integrating with a signal handler being replaced.
-- A Horizons reference for an object within 0.05 au, which nothing saved so
-  far exercises.
+- Thread safety of integrating with a signal handler being replaced. Step 5
+  sidesteps it with 1 lock; whether ASSIST is safe without it is untested.
+- A Horizons reference for an object within 0.05 au seen from a site. 2026
+  CC (0.021 au) was checked from the Earth's center only.

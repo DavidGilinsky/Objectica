@@ -99,6 +99,21 @@ Nothing is fetched unasked. A contact address goes to JPL's servers only,
 and only if entered (`$OBJECTICA_JPL_CONTACT` or `data.jpl_contact`); it
 is never printed. `src/core/sha256.cpp` is the digest, and
 `src/orbit/eop_file.cpp` reads the IERS file of UT1 - UTC and the pole.
+Step 5: ASSIST and REBOUND are git submodules under `third_party/`, pinned
+by commit and compiled by our CMake (`OBJ_WITH_ASSIST`, on by default);
+`src/orbit/assist_shim.c` is the only file that includes their headers,
+which do not compile as C++. It checks the files' time span itself (ASSIST
+crashes far outside it), holds 1 lock around integrating, and puts the
+SIGINT handler back. `precise.cpp` is stage 2: the starting state from an
+orbit's elements (`heliocentric_state` in `two_body.cpp`, speed from the
+semimajor axis and the Gaussian constant, not the file's rounded mean
+motion), the observer from JPL's Earth and the site, 3 light-time passes
+and the astrometric place, behind an `Ephemeris` interface that tests fill
+with a stand-in. `objectica known` integrates every screening candidate and
+stops when JPL's files are missing (`--screen` lists the screening alone).
+`tests/assist_test.cpp` holds stage 2 to saved Horizons tables
+(`tests/precise_reference.hpp`) and runs only when `OBJ_TEST_JPL` names the
+folder of JPL's 2 files; run it before moving either pin.
 Data tests use invented files through `file://` addresses, and
 `tests/download_test.cpp` starts a web server inside the test on the
 loopback address; neither leaves the machine. The milestone's
@@ -170,6 +185,7 @@ reopened without David saying so.
 ## Build and test
 
 ```sh
+git submodule update --init
 cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
@@ -202,7 +218,9 @@ src/phot/     the brightness scale (zero point, color term, limiting
 src/orbit/    time scales, the Earth's orientation and a site's position
               in space; MPC designations and the orbit file reader;
               two-body motion, an approximate Earth and the screening of
-              the orbit file against a field (milestone 3, growing)
+              the orbit file against a field; the C doorway to ASSIST and
+              REBOUND and the precise place of an object from a site
+              (milestone 3, growing)
 src/data/     the outside data files: registry, state on disk, fetching
               with checks, the leap second table from fetched files
 src/cli/      the objectica program; one row in k_commands per subcommand
@@ -211,7 +229,8 @@ config/       data files read at run time: the dialect table, and an example
 src/<name>/   one directory per library in the architecture's component table
 include/      public headers and the generated version header template
 tests/        one <name>_test.cpp per unit; test_util.hpp is the framework
-third_party/  vendored single-header libraries; see its README
+third_party/  vendored single-header libraries, and ASSIST and REBOUND
+              as git submodules; see its README
 docs/         requirements and architecture
 evidence/     local only, git-ignored: saved sources behind the documents
 ```

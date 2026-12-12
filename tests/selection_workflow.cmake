@@ -6,8 +6,8 @@
 #                refused calibration, choose, calibrate, then set rig
 #                defaults. Every step's result is checked.
 # Created:       2026-12-10
-# Last Modified: 2026-12-11
-# Version:       0.7.0
+# Last Modified: 2026-12-12
+# Version:       0.8.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
 file(REMOVE_RECURSE ${WORK})
@@ -382,7 +382,7 @@ run(fail "not in this file" ${OBJECTICA} orbits --find 99
     ${WORK}/orbits.dat)
 run(fail "cannot open" ${OBJECTICA} orbits ${WORK}/no_such_orbits.dat)
 
-# Known objects by two-body screening. Object 123's invented orbit is a
+# Known objects by two-body screening (--screen). Object 123's invented orbit is a
 # circle that crosses the solved star field on the field's date, so it is
 # predicted on the frame; object 7 is elsewhere, where a field named on the
 # command line finds it. With no site known the observer is the Earth's
@@ -391,18 +391,18 @@ unset(ENV{OBJECTICA_ORBITS})
 # The data folder is the test's own, never the user's.
 set(ENV{OBJECTICA_DATA} ${WORK}/data)
 unset(ENV{OBJECTICA_JPL_CONTACT})
-run(0 "1 on the frame" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
+run(0 "1 on the frame" ${OBJECTICA} known --screen --orbits ${WORK}/orbits.dat
     ${WORK}/field.sources.fits)
-run(0 "(123)" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
+run(0 "(123)" ${OBJECTICA} known --screen --orbits ${WORK}/orbits.dat
     ${WORK}/field.sources.fits)
-run(0 "the frame's plate solution" ${OBJECTICA} known
+run(0 "the frame's plate solution" ${OBJECTICA} known --screen
     --orbits ${WORK}/orbits.dat --copy ${WORK}/orbits.objorb
     ${WORK}/field.sources.fits)
-run(0 "the frame's site is not known" ${OBJECTICA} known
+run(0 "the frame's site is not known" ${OBJECTICA} known --screen
     --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
-run(0 "candidates            0" ${OBJECTICA} known
+run(0 "candidates            0" ${OBJECTICA} known --screen
     --orbits ${WORK}/orbits.dat --faintest 5 ${WORK}/field.sources.fits)
-run(0 "1 in the field" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
+run(0 "1 in the field" ${OBJECTICA} known --screen --orbits ${WORK}/orbits.dat
     --date 2026-11-03T06:00:00 --ra 148.1 --dec 9.1 --radius 1.0
     -o ${WORK}/known.tsv)
 file(STRINGS ${WORK}/known.tsv known_rows REGEX "^00007")
@@ -410,11 +410,25 @@ if(NOT known_rows)
     message(FATAL_ERROR "known -o did not list object 7")
 endif()
 set(ENV{OBJECTICA_ORBITS} ${WORK}/orbits.dat)
-run(0 "2 in the field" ${OBJECTICA} known --all
+run(0 "2 in the field" ${OBJECTICA} known --screen --all
     --date 2026-11-03T06:00:00 --ra 148.0 --dec 14.0 --radius 6.0)
 unset(ENV{OBJECTICA_ORBITS})
 run(fail "objectica data fetch orbits" ${OBJECTICA} known
     ${WORK}/field.sources.fits)
+# Past the screening the orbits are integrated over JPL's files, which this
+# test does not have: a build with ASSIST stops and says how to get them,
+# and a build without it lists the screening and says so.
+if(WITH_ASSIST)
+    run(0 "REBOUND" ${OBJECTICA} info)
+    run(fail "objectica data fetch jpl" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
+    run(fail "de440.bsp" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
+else()
+    run(0 "not in this build" ${OBJECTICA} info)
+    run(0 "this build has no ASSIST" ${OBJECTICA} known
+        --orbits ${WORK}/orbits.dat ${WORK}/field.sources.fits)
+endif()
 run(fail "go together" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
     --ra 148.1 --date 2026-11-03T06:00:00)
 run(fail "not a date" ${OBJECTICA} known --orbits ${WORK}/orbits.dat
@@ -456,11 +470,13 @@ run(0 "MPCORB.DAT.gz        missing" ${DATA})
 run(0 "objectica data fetch jpl" ${DATA})
 run(0 "installed: 3 orbits, 0 lines not understood" ${DATA} fetch orbits)
 run(0 "MPCORB.DAT.gz        installed" ${DATA})
-run(0 "1 on the frame" ${OBJECTICA} known ${WORK}/field.sources.fits)
+run(0 "1 on the frame" ${OBJECTICA} known --screen
+    ${WORK}/field.sources.fits)
 if(NOT EXISTS ${WORK}/data/MPCORB.objorb)
     message(FATAL_ERROR "known left no binary copy in the data folder")
 endif()
-run(0 "(binary copy)" ${OBJECTICA} known ${WORK}/field.sources.fits)
+run(0 "(binary copy)" ${OBJECTICA} known --screen
+    ${WORK}/field.sources.fits)
 run(0 "leap seconds known until 2027-07-01" ${DATA} fetch leap earth)
 run(0 "3 days, MJD 61375 to 61377, measured through MJD 61376" ${DATA}
     fetch earth)

@@ -4,8 +4,8 @@
 # Purpose:       GitHub Actions CI: configure, build with warnings as errors,
 #                and run the tests on amd64.
 # Created:       2026-12-10
-# Last Modified: 2026-12-10
-# Version:       0.1.0
+# Last Modified: 2026-12-12
+# Version:       0.2.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
 name: CI
@@ -21,7 +21,10 @@ jobs:
     name: Build & test (amd64)
     runs-on: ubuntu-24.04
     steps:
+      # ASSIST and REBOUND are git submodules under third_party/.
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Install build dependencies
         run: |

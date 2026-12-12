@@ -4,8 +4,8 @@
 // Purpose:       The objectica command-line program. Each pipeline stage is a
 //                subcommand in the table below.
 // Created:       2026-12-10
-// Last Modified: 2026-12-11
-// Version:       0.7.0
+// Last Modified: 2026-12-12
+// Version:       0.8.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <unistd.h>
@@ -19,6 +19,7 @@
 #include <ctime>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <iostream>
@@ -26,6 +27,7 @@
 #include <memory>
 #include <chrono>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -55,6 +57,8 @@
 #include "orbit_file.hpp"
 #include "data_sets.hpp"
 #include "screening.hpp"
+#include "precise.hpp"
+#include "eop_file.hpp"
 #include "parallel.hpp"
 #include "psf_field.hpp"
 #include "selection.hpp"
@@ -82,6 +86,11 @@ cmd_info(int argc, char **argv)
         return EXIT_FAILURE;
     }
     std::cout << objectica::format_build_info(objectica::build_info());
+    // What computes the precise positions of known objects.
+    const std::string precise = objectica::assist_versions();
+    std::cout << "precise positions "
+              << (precise.empty() ? "not in this build (no ASSIST)" : precise)
+              << "\n";
     return EXIT_SUCCESS;
 }
 
@@ -3821,10 +3830,13 @@ cmd_known(int argc, char **argv)
     std::optional<double> faintest;
     bool every = false;
     bool geocenter = false;
+    bool screen_only = false;
     for (int i = 0; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has_value = i + 1 < argc;
-        if (arg == "--orbits" && has_value) {
+        if (arg == "--screen") {
+            screen_only = true;
+        } else if (arg == "--orbits" && has_value) {
             orbits_option = argv[++i];
         } else if (arg == "--copy" && has_value) {
             copy_path = argv[++i];
@@ -3872,14 +3884,18 @@ cmd_known(int argc, char **argv)
                      "[--geocenter]\n"
                      "           [--ra <deg> --dec <deg> --radius <deg>] "
                      "[-o <table.tsv>]\n"
-                     "           [--observatory <file>] [--dialects "
-                     "<table>] [<frame or sources.fits>]\n"
+                     "           [--screen] [--observatory <file>] "
+                     "[--dialects <table>]\n"
+                     "           [<frame or sources.fits>]\n"
                      "Lists the catalogued minor planets predicted in a "
                      "frame's field at its\n"
-                     "time, by two-body motion: which objects to look for, "
-                     "not where to\n"
-                     "measure them. With no frame, name the field and the "
-                     "date.\n";
+                     "time. Every orbit is screened by two-body motion, and "
+                     "each candidate is\n"
+                     "then placed by integrating its orbit with ASSIST over "
+                     "JPL's files, which\n"
+                     "'objectica data fetch jpl' installs. --screen stops "
+                     "after the screening.\n"
+                     "With no frame, name the field and the date.\n";
         return EXIT_FAILURE;
     }
     Observatory obs;
@@ -4067,14 +4083,113 @@ cmd_known(int argc, char **argv)
     const double screen_seconds = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - screen_started).count();
 
+    // Stage 2: each candidate's orbit is taken up from its epoch by ASSIST
+    // and seen from the site. A build without ASSIST says so and lists the
+    // screening; a build with it and without JPL's files stops, since a
+    // screening position passed off as a precise one would mislead.
+    struct Refined {
+        Sky_prediction at;
+        double rate = std::nan("");
+        double pa = std::nan("");
+        double shift_arcsec = std::nan("");     // from the screening place
+        bool done = false;
+    };
+    std::vector<Refined> refined(found.size());
+    bool precise = false;
+    std::string ephemeris_text;
+    std::string rotation_text;
+    double precise_seconds = 0.0;
+    long not_integrated = 0;
+    if (!screen_only && !assist_built_in()) {
+        notes.push_back("this build has no ASSIST, so no orbit is "
+            "integrated and these are screening positions");
+    } else if (!screen_only) {
+        const std::string planets = data_path(data_dir, "de440.bsp");
+        const std::string asteroids = data_path(data_dir, "sb441-n16.bsp");
+        std::string missing;
+        for (const std::string &file : {planets, asteroids}) {
+            if (!std::filesystem::exists(file)) {
+                missing += (missing.empty() ? "" : " and ") + file;
+            }
+        }
+        if (!missing.empty()) {
+            std::cerr << "objectica known: precise positions need JPL's "
+                         "planetary files (766 MB together), and "
+                      << missing << " is not installed\n"
+                         "fetch them with 'objectica data fetch jpl', or "
+                         "pass --screen for the screening list alone\n";
+            return EXIT_FAILURE;
+        }
+        const std::unique_ptr<Ephemeris> jpl =
+            open_assist_ephemeris(planets, asteroids);
+        ephemeris_text = jpl->description();
+        // The Earth's rotation, when the data folder's file reaches the
+        // date.
+        Earth_orientation rotation;
+        rotation_text = "UT1 - UTC and the pole taken as 0: the data "
+            "folder has no IERS values for this date";
+        const std::string eop_path = data_path(data_dir, "finals2000A.daily");
+        if (std::filesystem::exists(eop_path)) {
+            std::ifstream in(eop_path);
+            std::stringstream text;
+            text << in.rdbuf();
+            const Eop_table eop = Eop_table::from_finals(text.str());
+            if (const auto value = eop.lookup(*when)) {
+                rotation = value->orientation;
+                rotation_text = "UT1 - UTC " +
+                    number_text(rotation.ut1_minus_utc, 4) + " s, " +
+                    (value->predicted ? "predicted" : "measured") +
+                    ", from " + eop_path;
+            }
+        }
+        const auto precise_started = std::chrono::steady_clock::now();
+        const Precise_observer now =
+            precise_observer(*jpl, *when, site_ptr, leap, rotation);
+        const Precise_observer then =
+            precise_observer(*jpl, after, site_ptr, leap, rotation);
+        if (!now.leap_seconds_confirmed) {
+            notes.push_back("the leap second table does not reach this "
+                "date; 'objectica data fetch leap' brings it up to date");
+        }
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            const Orbit_record &record = catalog.records[found[i].index];
+            Refined &r = refined[i];
+            try {
+                const Orbit_start start =
+                    orbit_start(*jpl, elements_of(record));
+                Orbit_start arrived;
+                r.at = predict_precise(*jpl, start, now, record.h, record.g,
+                    &arrived);
+                const Sky_prediction next = predict_precise(*jpl, arrived,
+                    then, record.h, record.g);
+                sky_motion(r.at, next, 10.0, r.rate, r.pa);
+                r.shift_arcsec = 3600.0 * sky_separation_deg(r.at.ra_deg,
+                    r.at.dec_deg, found[i].at.ra_deg, found[i].at.dec_deg);
+                r.done = true;
+            } catch (const std::exception &) {
+                // An orbit the integration cannot follow, or an epoch
+                // outside JPL's files, keeps its screening place.
+                ++not_integrated;
+            }
+        }
+        precise_seconds = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - precise_started).count();
+        precise = true;
+    }
+
     // With a solution every candidate gets its pixel, and only those on
     // the frame count as in it.
     struct Row {
         const Screen_candidate *c;
+        const Refined *r;       // null when the place is the screening's
+        Sky_prediction at;
+        double rate;
+        double pa;
         bool has_pixel;
         double x;
         double y;
         bool on_frame;
+        bool in_circle;
     };
     std::vector<Row> rows;
     long on_frame = 0;
@@ -4082,21 +4197,45 @@ cmd_known(int argc, char **argv)
     long in_margin = 0;
     long in_reach = 0;
     long old_orbits = 0;
-    for (const Screen_candidate &c : found) {
-        Row row{&c, false, 0.0, 0.0, false};
+    long in_circle = 0;
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        const Screen_candidate &c = found[i];
+        const bool use = precise && refined[i].done;
+        Row row{&c, use ? &refined[i] : nullptr, use ? refined[i].at : c.at,
+            use ? refined[i].rate : c.rate_arcsec_per_min,
+            use ? refined[i].pa : c.motion_pa_deg, false, 0.0, 0.0, false,
+            false};
         if (wcs) {
-            row.has_pixel = sky_to_pixel(*wcs, c.at.ra_deg, c.at.dec_deg,
+            row.has_pixel = sky_to_pixel(*wcs, row.at.ra_deg, row.at.dec_deg,
                 row.x, row.y);
             row.on_frame = row.has_pixel && row.x >= 0.0 && row.y >= 0.0 &&
                 row.x <= frame_width - 1.0 && row.y <= frame_height - 1.0;
         }
+        row.in_circle = sky_separation_deg(row.at.ra_deg, row.at.dec_deg,
+            field.ra_deg, field.dec_deg) <= field.radius_deg;
         on_frame += row.on_frame ? 1 : 0;
+        in_circle += row.in_circle ? 1 : 0;
         in_field += c.status == Screen_status::InField ? 1 : 0;
         in_margin += c.status == Screen_status::InMargin ? 1 : 0;
         in_reach += c.status == Screen_status::NearEarthReach ? 1 : 0;
         old_orbits += c.margin_capped ? 1 : 0;
         rows.push_back(row);
     }
+    // Where a row is, in words. A precise place is on the frame or in the
+    // field or not; a screening place keeps the screening's word.
+    const auto where_of = [&](const Row &row) -> std::string {
+        if (row.on_frame) {
+            return "on the frame";
+        }
+        if (row.r == nullptr) {
+            return std::string(screen_status_name(row.c->status,
+                wcs.has_value())) + (precise ? "; not integrated" : "");
+        }
+        if (wcs) {
+            return row.in_circle ? "off the frame, near it" : "off the frame";
+        }
+        return row.in_circle ? "in the field" : "outside the field";
+    };
 
     std::printf("%-22s%zu from %s, read in %.2f s%s\n", "orbits",
         catalog.records.size(), orbit_path.c_str(), load_seconds,
@@ -4109,53 +4248,96 @@ cmd_known(int argc, char **argv)
     std::printf("%-22s%s\n", "faintest kept", faintest_text.c_str());
     std::printf("%-22s%.3f s for every orbit\n", "screened in",
         screen_seconds);
-    if (wcs) {
+    if (wcs && !precise) {
         std::printf("%-22s%zu: %ld on the frame, %ld more inside the "
             "circle about it,\n%-22s%ld in the margin beyond, %ld "
             "near-Earth objects kept for their reach\n", "candidates",
             found.size(), on_frame, in_field - on_frame, "", in_margin,
             in_reach);
+    } else if (wcs) {
+        std::printf("%-22s%zu: %ld inside the circle about the frame, %ld "
+            "in the margin beyond,\n%-22s%ld near-Earth objects kept for "
+            "their reach\n", "candidates", found.size(), in_field, in_margin,
+            "", in_reach);
     } else {
         std::printf("%-22s%zu: %ld in the field, %ld in the margin beyond, "
             "%ld near-Earth\n%-22sobjects kept for their reach\n",
             "candidates", found.size(), in_field, in_margin, in_reach, "");
     }
+    if (precise) {
+        std::printf("%-22s%s\n", "integrated by", ephemeris_text.c_str());
+        std::printf("%-22s%s\n", "Earth's rotation", rotation_text.c_str());
+        const std::size_t integrated = found.size() - not_integrated;
+        std::printf("%-22s%.3f s for %zu orbit%s\n", "integrated in",
+            precise_seconds, integrated, integrated == 1 ? "" : "s");
+        if (wcs) {
+            std::printf("%-22s%ld on the frame, %ld more inside the circle "
+                "about it, %ld outside\n", "after integration", on_frame,
+                in_circle - on_frame,
+                static_cast<long>(found.size()) - in_circle);
+        } else {
+            std::printf("%-22s%ld in the field, %ld outside\n",
+                "after integration", in_circle,
+                static_cast<long>(found.size()) - in_circle);
+        }
+        if (not_integrated > 0) {
+            std::printf("%-22s%ld could not be integrated and keep their "
+                "screening place\n", "", not_integrated);
+        }
+    }
     for (const std::string &n : notes) {
         std::printf("%-22s%s\n", "note", n.c_str());
     }
-    std::printf("%-22s%s\n", "what these are", "two-body positions from "
-        "the file's rounded elements and an approximate");
-    std::printf("%-22s%s\n", "", "Earth, good to each object's margin: "
-        "they say what to look for and are");
-    std::printf("%-22s%s\n", "", "never compared with a measurement");
+    if (precise) {
+        std::printf("%-22s%s\n", "what these are", "each orbit carried "
+            "from its epoch under the Sun, planets, Moon and 16");
+        std::printf("%-22s%s\n", "", "asteroids, and seen from the "
+            "observer with light-time allowed for. They are");
+        std::printf("%-22s%s\n", "", "as good as the orbit file's "
+            "elements, which are rounded and for some");
+        std::printf("%-22s%s\n", "", "objects poorly known; shift\" is "
+            "how far each moved from its screening place");
+    } else {
+        std::printf("%-22s%s\n", "what these are", "two-body positions "
+            "from the file's rounded elements and an approximate");
+        std::printf("%-22s%s\n", "", "Earth, good to each object's "
+            "margin: they say what to look for and are");
+        std::printf("%-22s%s\n", "", "never compared with a measurement");
+    }
 
     if (!found.empty()) {
         std::printf("\n%-13s %5s %10s %10s %8s %8s %7s %5s %6s %6s %5s %5s "
             "%7s  %s\n", "object", "V", "ra", "dec", "x", "y", "\"/min",
-            "pa", "delta", "r", "phase", "days", "margin\"", "where");
+            "pa", "delta", "r", "phase", "days",
+            precise ? "shift\"" : "margin\"", "where");
     }
     for (const Row &row : rows) {
         const Screen_candidate &c = *row.c;
         const Orbit_record &record = catalog.records[c.index];
         char mag[16] = "    -";
-        if (std::isfinite(c.at.v_mag)) {
-            std::snprintf(mag, sizeof mag, "%5.1f", c.at.v_mag);
+        if (std::isfinite(row.at.v_mag)) {
+            std::snprintf(mag, sizeof mag, "%5.1f", row.at.v_mag);
         }
         char px[32] = "       -        -";
         if (row.has_pixel && std::fabs(row.x) < 1e6 && std::fabs(row.y) < 1e6) {
             std::snprintf(px, sizeof px, "%8.1f %8.1f", row.x, row.y);
         }
+        char last[16] = "      -";
+        if (row.r != nullptr) {
+            std::snprintf(last, sizeof last, "%7.1f", row.r->shift_arcsec);
+        } else if (!precise) {
+            std::snprintf(last, sizeof last, "%7.1f", c.margin_arcsec);
+        }
         std::printf("%-13s %s %10.5f %+10.5f %s %7.3f %5.1f %6.3f %6.3f "
-            "%5.1f %5.0f %7.1f  %s%s\n",
+            "%5.1f %5.0f %s  %s%s\n",
             readable_designation(record).c_str(),
-            mag, c.at.ra_deg, c.at.dec_deg, px, c.rate_arcsec_per_min,
-            c.motion_pa_deg, c.at.delta_au, c.at.r_au, c.at.phase_deg,
-            c.span_days, c.margin_arcsec,
-            row.on_frame ? "on the frame" :
-            screen_status_name(c.status, wcs.has_value()),
-            c.margin_capped ? "; orbit too old to place" : "");
+            mag, row.at.ra_deg, row.at.dec_deg, px, row.rate, row.pa,
+            row.at.delta_au, row.at.r_au, row.at.phase_deg, c.span_days,
+            last, where_of(row).c_str(),
+            c.margin_capped && row.r == nullptr ?
+            "; orbit too old to place" : "");
     }
-    if (old_orbits > 0) {
+    if (old_orbits > 0 && !precise) {
         std::printf("\n%ld of these have an orbit so far from its epoch "
             "that two-body motion cannot\nplace it; each was tested with "
             "the largest margin allowed, %.1f degree\n", old_orbits,
@@ -4168,24 +4350,28 @@ cmd_known(int argc, char **argv)
             std::cerr << "objectica known: cannot write " << output << "\n";
             return EXIT_FAILURE;
         }
-        std::fprintf(out, "packed\tdesignation\tv_mag\tra_deg\tdec_deg\tx\t"
-            "y\tarcsec_per_min\tpa_deg\tdelta_au\tr_au\tphase_deg\t"
-            "days_from_epoch\tmargin_arcsec\tmargin_capped\tfrom_center_deg\t"
-            "where\n");
+        // The place is the integrated one where `stage` says precise;
+        // the screening's own place and margin follow for comparison.
+        std::fprintf(out, "packed\tdesignation\tstage\tv_mag\tra_deg\t"
+            "dec_deg\tx\ty\tarcsec_per_min\tpa_deg\tdelta_au\tr_au\t"
+            "phase_deg\tdays_from_epoch\tscreen_ra_deg\tscreen_dec_deg\t"
+            "shift_arcsec\tmargin_arcsec\tmargin_capped\twhere\n");
         for (const Row &row : rows) {
             const Screen_candidate &c = *row.c;
             const Orbit_record &record = catalog.records[c.index];
-            std::fprintf(out, "%s\t%s\t%.3f\t%.6f\t%.6f\t%.2f\t%.2f\t%.4f\t"
-                "%.2f\t%.6f\t%.6f\t%.3f\t%.2f\t%.2f\t%d\t%.5f\t%s\n",
+            std::fprintf(out, "%s\t%s\t%s\t%.3f\t%.7f\t%.7f\t%.2f\t%.2f\t"
+                "%.4f\t%.2f\t%.8f\t%.8f\t%.3f\t%.2f\t%.6f\t%.6f\t%.2f\t"
+                "%.2f\t%d\t%s\n",
                 record.packed, readable_designation(record).c_str(),
-                c.at.v_mag, c.at.ra_deg, c.at.dec_deg,
+                row.r != nullptr ? "precise" : "screening",
+                row.at.v_mag, row.at.ra_deg, row.at.dec_deg,
                 row.has_pixel ? row.x : std::nan(""),
                 row.has_pixel ? row.y : std::nan(""),
-                c.rate_arcsec_per_min, c.motion_pa_deg, c.at.delta_au,
-                c.at.r_au, c.at.phase_deg, c.span_days, c.margin_arcsec,
-                c.margin_capped ? 1 : 0, c.from_center_deg,
-                row.on_frame ? "on the frame" :
-                screen_status_name(c.status, wcs.has_value()));
+                row.rate, row.pa, row.at.delta_au, row.at.r_au,
+                row.at.phase_deg, c.span_days, c.at.ra_deg, c.at.dec_deg,
+                row.r != nullptr ? row.r->shift_arcsec : std::nan(""),
+                c.margin_arcsec, c.margin_capped ? 1 : 0,
+                where_of(row).c_str());
         }
         std::fclose(out);
         std::printf("\n%-22s%s\n", "table written", output.c_str());

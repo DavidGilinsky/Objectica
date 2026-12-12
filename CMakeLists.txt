@@ -3,7 +3,7 @@
 # File:          CMakeLists.txt
 # Purpose:       Top-level CMake build: targets, options, and tests.
 # Created:       2026-12-10
-# Last Modified: 2026-12-11
+# Last Modified: 2026-12-12
 # Version:       0.1.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
@@ -34,6 +34,11 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
 endif()
 
 option(OBJ_BUILD_TESTS "Build unit tests" ON)
+# ASSIST and REBOUND give the precise positions of known objects. Without
+# them Objectica still screens the orbit file, and says that precise
+# positions are not available in the build.
+option(OBJ_WITH_ASSIST
+    "Compile in ASSIST and REBOUND (git submodules under third_party/)" ON)
 
 find_package(Threads REQUIRED)
 
@@ -160,12 +165,65 @@ target_include_directories(obj_phot PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/phot)
 target_link_libraries(obj_phot PUBLIC obj_core obj_solve)
 
+# ---- ASSIST and REBOUND (see third_party/README.md) ----
+# Pinned as git submodules and compiled here as 2 static C libraries, with
+# REBOUND's display, web server and MPI code left out (no SERVER, OPENGL or
+# MPI definition) and without this project's warning flags: they are not
+# ours to clean. They need the C library and the math library only.
+if(OBJ_WITH_ASSIST)
+    set(OBJ_REBOUND_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rebound/src)
+    set(OBJ_ASSIST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/assist/src)
+    if(NOT EXISTS ${OBJ_REBOUND_DIR}/rebound.h OR
+       NOT EXISTS ${OBJ_ASSIST_DIR}/assist.h)
+        message(FATAL_ERROR
+            "ASSIST and REBOUND are not in third_party/. Fetch them with\n"
+            "    git submodule update --init\n"
+            "or configure with -DOBJ_WITH_ASSIST=OFF to build without "
+            "precise positions of known objects.")
+    endif()
+    set(OBJ_REBOUND_SOURCES
+        binarydiff.c boundary.c collision.c communication_mpi.c
+        derivatives.c display.c fmemopen.c frequency_analysis.c glad.c
+        gravity.c input.c integrator.c integrator_bs.c integrator_eos.c
+        integrator_ias15.c integrator_janus.c integrator_leapfrog.c
+        integrator_mercurius.c integrator_saba.c integrator_sei.c
+        integrator_trace.c integrator_whfast.c integrator_whfast512.c
+        output.c particle.c rebound.c rotations.c server.c
+        simulationarchive.c tools.c transformations.c tree.c)
+    list(TRANSFORM OBJ_REBOUND_SOURCES PREPEND ${OBJ_REBOUND_DIR}/)
+    add_library(obj_rebound STATIC ${OBJ_REBOUND_SOURCES})
+    set(OBJ_ASSIST_SOURCES ascii_ephem.c assist.c forces.c spk.c tools.c)
+    list(TRANSFORM OBJ_ASSIST_SOURCES PREPEND ${OBJ_ASSIST_DIR}/)
+    add_library(obj_assist STATIC ${OBJ_ASSIST_SOURCES})
+    foreach(lib obj_rebound obj_assist)
+        set_target_properties(${lib} PROPERTIES
+            C_STANDARD 99 C_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+        target_compile_definitions(${lib} PRIVATE _GNU_SOURCE)
+        target_compile_options(${lib} PRIVATE -w)
+    endforeach()
+    target_include_directories(obj_rebound SYSTEM PUBLIC ${OBJ_REBOUND_DIR})
+    target_link_libraries(obj_rebound PUBLIC m)
+    target_include_directories(obj_assist SYSTEM PUBLIC ${OBJ_ASSIST_DIR})
+    target_link_libraries(obj_assist PUBLIC obj_rebound)
+    # The one file of ours that includes their headers.
+    add_library(obj_assist_shim STATIC src/orbit/assist_shim.c)
+    set_target_properties(obj_assist_shim PROPERTIES
+        C_STANDARD 99 C_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+    target_compile_definitions(obj_assist_shim PRIVATE _GNU_SOURCE)
+    target_compile_options(obj_assist_shim PRIVATE -Wall -Wextra)
+    target_include_directories(obj_assist_shim PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/orbit)
+    target_link_libraries(obj_assist_shim PRIVATE obj_assist
+        Threads::Threads)
+endif()
+
 add_library(obj_orbit STATIC
     src/orbit/designation.cpp
     src/orbit/earth_approx.cpp
     src/orbit/earth_orientation.cpp
     src/orbit/eop_file.cpp
     src/orbit/orbit_file.cpp
+    src/orbit/precise.cpp
     src/orbit/screening.cpp
     src/orbit/site_position.cpp
     src/orbit/time_scales.cpp
@@ -174,6 +232,10 @@ target_include_directories(obj_orbit PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/orbit)
 target_link_libraries(obj_orbit PUBLIC obj_core obj_frame
     PRIVATE ZLIB::ZLIB Threads::Threads)
+if(OBJ_WITH_ASSIST)
+    target_compile_definitions(obj_orbit PRIVATE OBJ_WITH_ASSIST)
+    target_link_libraries(obj_orbit PRIVATE obj_assist_shim)
+endif()
 
 # ---- Data set library ----
 # The outside data files: what is installed, fetching and checking.
@@ -231,7 +293,7 @@ if(OBJ_BUILD_TESTS)
         add_test(NAME ${name}_test COMMAND ${name}_test)
     endforeach()
     foreach(name time_scales earth_orientation site_position designation
-        orbit_file two_body screening eop_file)
+        orbit_file two_body screening eop_file precise assist)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -289,6 +351,7 @@ if(OBJ_BUILD_TESTS)
             -DMAKE_FRAMES=$<TARGET_FILE:make_test_frames>
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/workflow_test
             -DDIALECTS=${CMAKE_CURRENT_SOURCE_DIR}/config/dialects.json
+            -DWITH_ASSIST=${OBJ_WITH_ASSIST}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selection_workflow.cmake)
     add_test(NAME cli_master_no_files
         COMMAND objectica master -o /dev/null /no/such/folder)

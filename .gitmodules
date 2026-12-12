@@ -1,0 +1,6 @@
+[submodule "third_party/rebound"]
+	path = third_party/rebound
+	url = https://github.com/hannorein/rebound.git
+[submodule "third_party/assist"]
+	path = third_party/assist
+	url = https://github.com/matthewholman/assist.git

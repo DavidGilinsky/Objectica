@@ -12,7 +12,7 @@
 //                measured against JPL Horizons is in the design document,
 //                section 4.1.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-12
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -81,6 +81,13 @@ Sky_prediction predict_two_body(const Elements &elements, double h, double g,
 // The angle between 2 directions on the sky, degrees.
 double sky_separation_deg(double ra1_deg, double dec1_deg, double ra2_deg,
     double dec2_deg);
+
+// The motion on the sky between 2 places of 1 object `minutes` apart (the
+// second earlier when negative, never 0): the rate in arcseconds per
+// minute, and the direction of travel as a position angle, degrees east of
+// north.
+void sky_motion(const Sky_prediction &first, const Sky_prediction &second,
+    double minutes, double &rate_arcsec_per_min, double &pa_deg);
 
 // How far two-body motion strays from motion with the planets, arcseconds
 // seen from the Earth, after a span of days from the orbit's epoch: the

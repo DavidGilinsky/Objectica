@@ -5,8 +5,8 @@
 //                the position on the ellipse turned to ICRF axes. See
 //                two_body.hpp for sources and measured accuracy.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
-// Version:       0.1.0
+// Last Modified: 2026-12-12
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 
@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <stdexcept>
+#include <string>
 
 namespace objectica {
 
@@ -88,20 +89,13 @@ ecliptic_to_equatorial(const Vec3 &ecliptic)
         k_sin * ecliptic[1] + k_cos * ecliptic[2]};
 }
 
+namespace {
+
+// The place and velocity in the orbit's plane (x toward perihelion) turned
+// to the ecliptic and then the equator.
 Vec3
-heliocentric_position(const Elements &el, double jd_tt)
+plane_to_equatorial(const Elements &el, double xp, double yp)
 {
-    if (!(el.semimajor_axis_au > 0.0) || !(el.eccentricity >= 0.0) ||
-        !(el.eccentricity < 1.0)) {
-        throw std::domain_error("heliocentric_position: not an ellipse");
-    }
-    const double mean = el.mean_anomaly +
-        el.mean_motion * (jd_tt - el.epoch_jd_tt);
-    const double ecc = eccentric_anomaly(mean, el.eccentricity);
-    // In the orbit's plane, x toward perihelion.
-    const double xp = el.semimajor_axis_au * (std::cos(ecc) - el.eccentricity);
-    const double yp = el.semimajor_axis_au *
-        std::sqrt(1.0 - el.eccentricity * el.eccentricity) * std::sin(ecc);
     const double cw = std::cos(el.arg_perihelion);
     const double sw = std::sin(el.arg_perihelion);
     const double cn = std::cos(el.ascending_node);
@@ -115,6 +109,53 @@ heliocentric_position(const Elements &el, double jd_tt)
         (cw * sn + sw * cn * ci) * xp + (-sw * sn + cw * cn * ci) * yp,
         sw * si * xp + cw * si * yp};
     return ecliptic_to_equatorial(ecliptic);
+}
+
+void
+require_ellipse(const Elements &el, const char *who)
+{
+    if (!(el.semimajor_axis_au > 0.0) || !(el.eccentricity >= 0.0) ||
+        !(el.eccentricity < 1.0)) {
+        throw std::domain_error(std::string(who) + ": not an ellipse");
+    }
+}
+
+}  // namespace
+
+Vec3
+heliocentric_position(const Elements &el, double jd_tt)
+{
+    require_ellipse(el, "heliocentric_position");
+    const double mean = el.mean_anomaly +
+        el.mean_motion * (jd_tt - el.epoch_jd_tt);
+    const double ecc = eccentric_anomaly(mean, el.eccentricity);
+    // In the orbit's plane, x toward perihelion.
+    const double xp = el.semimajor_axis_au * (std::cos(ecc) - el.eccentricity);
+    const double yp = el.semimajor_axis_au *
+        std::sqrt(1.0 - el.eccentricity * el.eccentricity) * std::sin(ecc);
+    return plane_to_equatorial(el, xp, yp);
+}
+
+State
+heliocentric_state(const Elements &el, double jd_tt)
+{
+    require_ellipse(el, "heliocentric_state");
+    const double a = el.semimajor_axis_au;
+    const double e = el.eccentricity;
+    const double mean = el.mean_anomaly +
+        el.mean_motion * (jd_tt - el.epoch_jd_tt);
+    const double ecc = eccentric_anomaly(mean, e);
+    const double root = std::sqrt(1.0 - e * e);
+    State out;
+    out.position = plane_to_equatorial(el, a * (std::cos(ecc) - e),
+        a * root * std::sin(ecc));
+    // Kepler's equation differentiated: dE/dt = n / (1 - e cos E), with n
+    // the mean motion the semimajor axis implies.
+    const double n = k_gauss / (a * std::sqrt(a));
+    const double ecc_rate = n / (1.0 - e * std::cos(ecc));
+    out.velocity = plane_to_equatorial(el, -a * std::sin(ecc) * ecc_rate,
+        a * root * std::cos(ecc) * ecc_rate);
+    return out;
 }
 
 }  // namespace objectica
