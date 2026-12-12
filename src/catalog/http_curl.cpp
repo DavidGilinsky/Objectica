@@ -31,6 +31,53 @@ collect(char *data, std::size_t size, std::size_t count, void *into)
 }  // namespace
 
 Http_response
+Curl_http::send_json(const std::string &method, const std::string &url,
+    const std::string &json_body, double timeout_s)
+{
+    static std::once_flag once;
+    std::call_once(once, []() {
+        curl_global_init(CURL_GLOBAL_DEFAULT);
+    });
+
+    Http_response out;
+    CURL *curl = curl_easy_init();
+    if (curl == nullptr) {
+        out.error = "libcurl would not start";
+        return out;
+    }
+    char why[CURL_ERROR_SIZE] = "";
+    curl_slist *headers =
+        curl_slist_append(nullptr, "Content-Type: application/json");
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    // The body goes with whatever method is named, GET included.
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, json_body.c_str());
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE,
+        static_cast<curl_off_t>(json_body.size()));
+    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "objectica/" OBJECTICA_VERSION);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collect);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &out.body);
+    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, why);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 20L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS,
+        static_cast<long>(timeout_s * 1000.0));
+    const CURLcode code = curl_easy_perform(curl);
+    if (code != CURLE_OK) {
+        out.error = why[0] != '\0' ? why : curl_easy_strerror(code);
+        out.body.clear();
+    } else {
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &out.status);
+    }
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    return out;
+}
+
+Http_response
 Curl_http::post_form(const std::string &url, const Form_fields &fields,
     double timeout_s)
 {

@@ -32,6 +32,17 @@ public:
     virtual ~Http() = default;
     virtual Http_response post_form(const std::string &url,
         const Form_fields &fields, double timeout_s) = 0;
+    // A request with a JSON body and the method named, as the Minor
+    // Planet Center's API wants: it takes its parameters as JSON even on
+    // a GET. A doorway that does not offer it answers with status 0.
+    virtual Http_response
+    send_json(const std::string &, const std::string &, const std::string &,
+        double)
+    {
+        Http_response none;
+        none.error = "this doorway sends no JSON requests";
+        return none;
+    }
 };
 
 // Requests made with libcurl. What is sent is the form and a User-Agent of
@@ -41,6 +52,9 @@ class Curl_http : public Http {
 public:
     Http_response post_form(const std::string &url,
         const Form_fields &fields, double timeout_s) override;
+    Http_response send_json(const std::string &method,
+        const std::string &url, const std::string &json_body,
+        double timeout_s) override;
 };
 
 // A file fetched to disk, for the data sets a person asks for by name.

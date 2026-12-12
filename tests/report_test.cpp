@@ -83,6 +83,11 @@ position(const std::string &packed, const std::string &utc, double ra)
     p.predicted_v = 17.2;
     p.near_earth = true;
     p.numbered = true;
+    // 0.5 arcsecond a minute for 300 s under stars 3.3 arcseconds wide: a
+    // trail of 0.76 star width, fitted as one.
+    p.trail_arcsec = 2.5;
+    p.seeing_arcsec = 3.3;
+    p.fitted_as_trail = true;
     return p;
 }
 
@@ -184,6 +189,9 @@ known_table()
     numbers("NEO", {1, 1, 1, 0});
     numbers("NUMBERED", {1, 1, 1, 0});
     numbers("TIMESUS", {1, 0, 0, 0});
+    numbers("RATE", {0.5, 0.5, 0.5, 0.5});
+    numbers("TRAILED", {1, 0, 0, 0});
+    numbers("SEEING", {3.3, 3.3, 3.3, 3.3});
     return table;
 }
 
@@ -209,6 +217,10 @@ test_from_table()
             p.predicted_v == 11.2, "the numbers of the row");
         test::check(p.near_earth && p.numbered && p.suspect_time,
             "the flags of the row");
+        test::check(std::fabs(p.trail_arcsec - 2.5) < 1e-12 &&
+            p.seeing_arcsec == 3.3 && p.fitted_as_trail,
+            "the trail is the rate times the exposure, with the seeing "
+            "and how it was fitted");
     }
     // A row marked found but not kept does not come out either, whatever
     // its outcome says.
@@ -286,6 +298,39 @@ test_select()
     options.most_per_night = 0;
     test::check_eq(select_positions(in, options).kept.size(),
         std::size_t(12 + 5 + 3), "no limit, suspect times in");
+
+    // Trailed images fitted as stars are left out unless asked for. What
+    // counts as trailed: half a star width, or 1 arcsecond where the
+    // stars' width is unknown.
+    Report_position p = position("00433", clock_time(2, 4), 10.0);
+    test::check(is_trailed_image(p), "0.76 star width is a trailed image");
+    p.trail_arcsec = 1.6;
+    test::check(!is_trailed_image(p), "0.48 star width is not");
+    p.seeing_arcsec = std::nan("");
+    test::check(is_trailed_image(p),
+        "1.6 arcseconds with the seeing unknown is");
+    p.trail_arcsec = 0.9;
+    test::check(!is_trailed_image(p), "0.9 arcsecond is not");
+    p.trail_arcsec = std::nan("");
+    test::check(!is_trailed_image(p), "an unknown trail is not");
+    std::vector<Report_position> mixed;
+    for (int k = 0; k < 4; ++k) {
+        mixed.push_back(position("00433", clock_time(2, 4 + 10 * k), 10.0));
+    }
+    mixed[1].fitted_as_trail = false;           // trailed, fitted as a star
+    mixed[2].fitted_as_trail = false;           // not trailed: a star fit
+    mixed[2].trail_arcsec = 0.4;                // is the right one
+    Report_options plain;
+    Report_selection got_mixed = select_positions(mixed, plain);
+    test::check(got_mixed.kept.size() == 3 &&
+        got_mixed.star_fits_dropped == 1 && got_mixed.star_fits_kept == 0,
+        "1 trailed image fitted as a star is left out; an untrailed star "
+        "fit stays");
+    plain.star_fits = true;
+    got_mixed = select_positions(mixed, plain);
+    test::check(got_mixed.kept.size() == 4 &&
+        got_mixed.star_fits_dropped == 0 && got_mixed.star_fits_kept == 1,
+        "asked for, it is reported and counted");
 }
 
 void
@@ -362,11 +407,11 @@ test_build(const Ades_values &values)
         {"ra", "10.000000"}, {"dec", "20.000000"}, {"rmsRA", "0.14"},
         {"rmsDec", "0.21"}, {"astCat", "Gaia3E"}, {"mag", "17.457"},
         {"rmsMag", "0.083"}, {"band", "G"}, {"photCat", "Gaia3E"},
-        {"exp", "300"}, {"rmsFit", "0.04"}, {"nStars", "2345"},
-        {"uncTime", "0.50"}};
-    test::check_eq(first.fields.size(), std::size_t(19),
-        "19 fields in a full observation");
-    for (std::size_t i = 0; i < first.fields.size() && i < 19; ++i) {
+        {"seeing", "3.3"}, {"exp", "300"}, {"rmsFit", "0.04"},
+        {"nStars", "2345"}, {"uncTime", "0.50"}, {"notes", "t"}};
+    test::check_eq(first.fields.size(), std::size_t(21),
+        "21 fields in a full observation");
+    for (std::size_t i = 0; i < first.fields.size() && i < 21; ++i) {
         test::check(first.fields[i].first == k_want[i][0] &&
             first.fields[i].second == k_want[i][1], std::string("field ") +
             k_want[i][0] + " is " + k_want[i][1] + " (got " +
@@ -463,6 +508,17 @@ test_build(const Ades_values &values)
         polar.get("dec") == "80.000000" && polar.get("rmsRA") == "0.14",
         "right ascension's digits allow for the cosine of declination "
         "(got " + polar.get("ra") + " " + polar.get("dec") + ")");
+
+    // An image that did not trail carries no note, and an unknown seeing
+    // no seeing.
+    std::vector<Report_position> round = fine;
+    round[0].trail_arcsec = 0.3;
+    round[0].seeing_arcsec = std::nan("");
+    const Ades_record still =
+        build_ades(round, obs, options, false, "").blocks[0].records[0];
+    test::check(still.find("notes") == nullptr &&
+        still.find("seeing") == nullptr,
+        "no trail, no note; no seeing known, none reported");
 
     // The band is the MPC's code for the scale, and no other scale is
     // guessed at.

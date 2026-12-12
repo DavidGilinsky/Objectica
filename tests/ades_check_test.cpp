@@ -442,6 +442,69 @@ test_schema(const std::string &schema)
         "pass");
 }
 
+// The lists as the MPC's API answers them take the place of the shipped
+// ones, and bring the observatory codes.
+void
+test_mpc_lists(const Ades_values &shipped)
+{
+    Ades_values values = shipped;
+    take_mpc_lists(values,
+        "{\"response\": [{\"allowed\": true, \"band\": \"G\", "
+        "\"deprecated\": true}, {\"allowed\": true, \"band\": \"Q9\", "
+        "\"deprecated\": false}]}",
+        "{\"response\": [{\"ades_code\": \"Gaia9\", \"deprecated\": "
+        "false}]}",
+        "{\"Z99\": {\"obscode\": \"Z99\"}, \"000\": {\"obscode\": "
+        "\"000\"}}");
+    test::check(values.bands.size() == 2 && find_code(values.bands, "G")
+        ->deprecated && find_code(values.bands, "Q9") != nullptr,
+        "the fetched bands replace the shipped ones");
+    test::check(values.catalogs.size() == 1 &&
+        find_code(values.catalogs, "Gaia9") != nullptr,
+        "the fetched catalogs replace the shipped ones");
+    test::check(values.stations.size() == 2 && values.modes.size() ==
+        shipped.modes.size() && values.notes.size() == shipped.notes.size(),
+        "the codes are taken; modes and notes stay");
+    // Under those lists the good file's band and catalog are faults.
+    const std::vector<Ades_finding> found =
+        check_ades_rules(good_file(), values);
+    test::check(count(found, true, "band 'G' is deprecated") == 6 &&
+        count(found, true, "astCat 'Gaia3' is not in the MPC's list") == 6,
+        "the rules judge by the lists taken");
+
+    // Station codes: XXX always passes; another must be on the list.
+    Ades_values coded = shipped;
+    take_mpc_lists(coded, "", "", "{\"Z99\": {\"obscode\": \"Z99\"}}");
+    test::check(coded.bands.size() == shipped.bands.size(),
+        "an empty text leaves its list as it was");
+    test::check_eq(check_ades_rules(good_file(), coded).size(),
+        std::size_t(0), "XXX needs no place on the list");
+    Ades_file file = good_file();
+    file.blocks[0].context[0].children[0].second = "Z99";
+    for (Ades_record &r : file.blocks[0].records) {
+        set_field(r, "stn", "Z99");
+    }
+    test::check_eq(check_ades_rules(file, coded).size(), std::size_t(0),
+        "a listed code passes");
+    file.blocks[0].context[0].children[0].second = "Q00";
+    for (Ades_record &r : file.blocks[0].records) {
+        set_field(r, "stn", "Q00");
+    }
+    test::check(count(check_ades_rules(file, coded), true,
+        "'Q00' is not an observatory code the MPC lists") == 1,
+        "an unlisted code is an error");
+    test::check(count(check_ades_rules(file, shipped), true,
+        "not an observatory code") == 0,
+        "with no list at hand the code is not judged");
+    bool threw = false;
+    try {
+        take_mpc_lists(coded, "<html>", "", "");
+    } catch (const std::runtime_error &) {
+        threw = true;
+    }
+    test::check(threw, "a text that is no list is refused");
+}
+
 // The path from a schema file to a verdict, with a stand-in schema written
 // here: it knows the root element and the version and nothing else. This
 // runs everywhere; the MPC's own schema is tested above when present.
@@ -511,6 +574,7 @@ main(int argc, char **argv)
     test_names();
     test_tracklets();
     test_rules(values);
+    test_mpc_lists(values);
     test_schema_plumbing(argc > 2 ? argv[2] : ".");
     const char *schema = std::getenv("OBJ_TEST_ADES_XSD");
     if (schema != nullptr && *schema != '\0') {

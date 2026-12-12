@@ -173,29 +173,41 @@ data_sets()
         {"orbits", "orbits of the minor planets", "Minor Planet Center",
             "daily at most; the MPC replaces it daily", true,
             {{"MPCORB.DAT.gz",
-            "https://minorplanetcenter.net/iau/MPCORB/MPCORB.DAT.gz"}}},
+            "https://minorplanetcenter.net/iau/MPCORB/MPCORB.DAT.gz", "", ""}}},
         {"jpl", "positions of the planets and 16 massive asteroids", "JPL",
             "never; the files are dated 2020 and 2021", false,
             {{"de440.bsp",
-            "https://ssd.jpl.nasa.gov/ftp/eph/planets/bsp/de440.bsp"},
+            "https://ssd.jpl.nasa.gov/ftp/eph/planets/bsp/de440.bsp", "", ""},
             {"sb441-n16.bsp", "https://ssd.jpl.nasa.gov/ftp/eph/"
-            "small_bodies/asteroids_de441/sb441-n16.bsp"}}},
+            "small_bodies/asteroids_de441/sb441-n16.bsp", "", ""}}},
         {"earth", "the Earth's measured rotation: UT1 - UTC and the pole",
             "IERS, through the U.S. Naval Observatory",
             "weekly, when wanted; it holds 90 days back and 90 ahead", true,
             {{"finals2000A.daily",
-            "https://maia.usno.navy.mil/ser7/finals2000A.daily"}}},
+            "https://maia.usno.navy.mil/ser7/finals2000A.daily", "", ""}}},
         {"leap", "leap seconds, and the bulletin that vouches for them",
             "U.S. Naval Observatory and IERS",
             "twice a year; the bulletin comes each January and July", true,
-            {{"tai-utc.dat", "https://maia.usno.navy.mil/ser7/tai-utc.dat"},
+            {{"tai-utc.dat", "https://maia.usno.navy.mil/ser7/tai-utc.dat", "", ""},
             {"bulletinC.txt",
-            "https://datacenter.iers.org/data/latestVersion/bulletinC.txt"}}},
+            "https://datacenter.iers.org/data/latestVersion/bulletinC.txt", "", ""}}},
         {"ades", "the schema the MPC checks every report against",
             "IAU ADES working group, on GitHub",
             "when the MPC changes the format; rarely", true,
             {{"submit.xsd", "https://raw.githubusercontent.com/IAU-ADES/"
-            "ADES-Master/master/xsd/submit.xsd"}}},
+            "ADES-Master/master/xsd/submit.xsd", "", ""}}},
+        {"lists", "the MPC's lists of bands, star catalogs and observatory "
+            "codes", "Minor Planet Center, through its API",
+            "before a report, if they are months old", true,
+            {{"mag-band.json",
+            "https://data.minorplanetcenter.net/api/mag-band", "GET",
+            "{\"band\": \"all\"}"},
+            {"catalog-codes.json",
+            "https://data.minorplanetcenter.net/api/catalog-codes", "POST",
+            "{}"},
+            {"obscodes.json",
+            "https://data.minorplanetcenter.net/api/obscodes", "GET",
+            "{}"}}},
     };
     return k_sets;
 }
@@ -341,6 +353,45 @@ describe_content(const std::string &name, const std::string &path)
             "%s %d; leap seconds known until %s",
             b.leap_second ? "a" : "no", b.month == 6 ? "June" : "December",
             b.year, format_utc(b.covers_until, 0).substr(0, 10).c_str());
+        return text;
+    }
+    if (name == "mag-band.json" || name == "catalog-codes.json") {
+        // {"request": ..., "response": [ {...}, ... ]} with the code under
+        // "band" or "ades_code".
+        const char *key = name == "mag-band.json" ? "band" : "ades_code";
+        const Json root = Json::parse(read_text(path), nullptr, false);
+        if (!root.is_object() || !root.contains("response") ||
+            !root.at("response").is_array() || root.at("response").empty()) {
+            throw std::runtime_error(path + ": not a list from the MPC's "
+                "API");
+        }
+        for (const Json &item : root.at("response")) {
+            if (!item.is_object() || !item.contains(key) ||
+                !item.at(key).is_string() || !item.contains("deprecated")) {
+                throw std::runtime_error(path + ": an entry without its "
+                    "code");
+            }
+        }
+        std::snprintf(text, sizeof text, "%zu %s", root.at("response").size(),
+            name == "mag-band.json" ? "bands" : "catalogs");
+        return text;
+    }
+    if (name == "obscodes.json") {
+        // An object keyed by code, each entry repeating its code.
+        const Json root = Json::parse(read_text(path), nullptr, false);
+        if (!root.is_object() || root.size() < 100) {
+            throw std::runtime_error(path + ": not the MPC's list of "
+                "observatory codes");
+        }
+        for (const auto &item : root.items()) {
+            if (!item.value().is_object() ||
+                item.value().value("obscode", std::string()) != item.key()) {
+                throw std::runtime_error(path + ": an entry that is not an "
+                    "observatory");
+            }
+        }
+        std::snprintf(text, sizeof text, "%zu observatory codes",
+            root.size());
         return text;
     }
     if (name == "submit.xsd") {
@@ -493,6 +544,11 @@ server_size(const Data_file &file, const Fetch_options &options,
     std::string &error)
 {
     const std::string url = url_of(file, options);
+    // An answer of the API has no size until it is asked for.
+    if (!file.method.empty() && url.compare(0, 7, "file://") != 0) {
+        error = "an answer of the MPC's API, sized only when it comes";
+        return -1;
+    }
     return remote_size(url, error, contact_note_for(url, options));
 }
 
@@ -507,6 +563,47 @@ fetch_file(const std::string &dir, const Data_set &set,
     const std::string part_note = part + ".size";
     const std::string url = url_of(file, options);
     const std::string note = contact_note_for(url, options);
+
+    if (!file.method.empty() && url.compare(0, 7, "file://") != 0) {
+        // Asked of the API in 1 request. The answer is installed only if
+        // it reads as the list it should be.
+        const File_status before = file_status(dir, file);
+        Curl_http http;
+        const Http_response answer =
+            http.send_json(file.method, url, file.body, 120.0);
+        if (answer.status != 200) {
+            out.detail = answer.status == 0 ? "the MPC's API did not "
+                "answer: " + answer.error : "the MPC's API answered with "
+                "status " + std::to_string(answer.status);
+            out.detail += "; what was installed is left as it was";
+            return out;
+        }
+        {
+            std::ofstream part_out(part, std::ios::binary | std::ios::trunc);
+            part_out << answer.body;
+        }
+        std::string digest;
+        try {
+            out.detail = describe_content(file.name, part);
+            digest = sha256_of_file(part);
+        } catch (const std::exception &e) {
+            out.detail = std::string(e.what()) + "; the answer is "
+                "discarded and what was installed is left as it was";
+            std::filesystem::remove(part);
+            return out;
+        }
+        out.bytes = static_cast<long long>(answer.body.size());
+        out.same_content = !before.sha256.empty() &&
+            before.sha256 == digest &&
+            before.state == File_state::Installed;
+        std::filesystem::rename(part, path);
+        Json manifest = load_manifest(dir);
+        manifest["files"][file.name] = {{"url", url}, {"size", out.bytes},
+            {"sha256", digest}, {"fetched", utc_text(std::time(nullptr))}};
+        save_manifest(dir, manifest);
+        out.ok = true;
+        return out;
+    }
 
     std::string error;
     const long long stated = remote_size(url, error, note);

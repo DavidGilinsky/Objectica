@@ -41,9 +41,12 @@
 //   - Positions with more decimals than their uncertainty supports
 //     (warning; "DP = CEILING(1 - LOG10(SIGMA))").
 //
+//   - With the MPC's list of observatory codes at hand, the code is 1
+//     of them or XXX, the placeholder of a site without one.
+//
 // Not checked, because it cannot be from the file alone: that a number
-// names a real object, that a station code is one the MPC has assigned,
-// and near-duplicates of positions sent in earlier reports.
+// names a real object, and near-duplicates of positions sent in earlier
+// reports.
 #pragma once
 
 #include <string>
@@ -67,7 +70,18 @@ struct Ades_values {
     std::vector<Ades_code> catalogs;
     std::vector<Ades_code> bands;
     std::vector<Ades_code> notes;
+    // The observatory codes the MPC has assigned. Empty when that list is
+    // not at hand, and codes are then not checked.
+    std::vector<std::string> stations;
 };
+
+// Takes the lists the MPC's API answered ('objectica data fetch lists'):
+// its bands and catalogs replace the ones in `values`, and its
+// observatory codes are taken. Each text may be empty, and its list is
+// then left as it was. Throws std::runtime_error for a text that is not
+// such a list.
+void take_mpc_lists(Ades_values &values, const std::string &bands_json,
+    const std::string &catalogs_json, const std::string &obscodes_json);
 
 const Ades_code *find_code(const std::vector<Ades_code> &list,
     const std::string &code);

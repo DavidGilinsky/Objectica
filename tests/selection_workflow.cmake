@@ -605,6 +605,41 @@ if(WITH_ASSIST AND DEFINED ENV{OBJ_TEST_JPL})
         --orbits ${WORK}/orbits.dat ${night})
     run(0 "dRA +0.300\"  dDec -0.200\"" ${OBJECTICA} known
         --frames ${WORK}/dark --orbits ${WORK}/orbits.dat ${night})
+    # Orbits from the MPC's API. It is not turned on here, so nothing is
+    # asked; with no answer kept, the orbit file's orbit serves and the
+    # command says why. An answer kept from before is used: here 1 written
+    # by hand with the orbit file's own elements for object 123, so the
+    # residuals stay what was planted.
+    run(0 "0 of 1 from the MPC's API (0 asked for now" ${OBJECTICA} known
+        --mpc-orbits --orbits ${WORK}/orbits.dat ${night})
+    run(0 "the MPC's API is not turned on" ${OBJECTICA} known
+        --mpc-orbits --orbits ${WORK}/orbits.dat ${night})
+    file(MAKE_DIRECTORY ${WORK}/jpl_data/mpc_orb)
+    file(WRITE ${WORK}/jpl_data/mpc_orb/00123.json "[{\"mpc_orb\": [{
+      \"KEP\": {\"coefficient_names\": [\"a\", \"e\", \"i\", \"node\",
+        \"argperi\", \"mean_anomaly\"], \"coefficient_values\":
+        [2.0192118, 0.0, 6.0, 95.60346, 0.0, 48.30178]},
+      \"designation_data\": {\"packed_permid\": \"00123\"},
+      \"epoch_data\": {\"epoch\": 61200.0, \"timeform\": \"MJD\",
+        \"timesystem\": \"TDT\"},
+      \"system_data\": {\"refsys\": \"Ecliptic\"}}]}, 200]")
+    run(0 "1 of 1 from the MPC's API (0 asked for now" ${OBJECTICA} known
+        --mpc-orbits --orbits ${WORK}/orbits.dat ${night})
+    run(0 "dRA +0.300\"  dDec -0.200\"" ${OBJECTICA} known
+        --mpc-orbits --orbits ${WORK}/orbits.dat ${night})
+    # A kept answer with another orbit moves the prediction: the object is
+    # then not where the table has it.
+    file(WRITE ${WORK}/jpl_data/mpc_orb/00123.json "[{\"mpc_orb\": [{
+      \"KEP\": {\"coefficient_names\": [\"a\", \"e\", \"i\", \"node\",
+        \"argperi\", \"mean_anomaly\"], \"coefficient_values\":
+        [2.0192118, 0.0, 6.0, 95.60346, 0.0, 48.40178]},
+      \"designation_data\": {\"packed_permid\": \"00123\"},
+      \"epoch_data\": {\"epoch\": 61200.0, \"timeform\": \"MJD\",
+        \"timesystem\": \"TDT\"},
+      \"system_data\": {\"refsys\": \"Ecliptic\"}}]}, 200]")
+    run(0 "0 objects, 0 positions kept" ${OBJECTICA} known
+        --mpc-orbits --orbits ${WORK}/orbits.dat ${night})
+    file(REMOVE_RECURSE ${WORK}/jpl_data/mpc_orb)
     # The night as a report for the Minor Planet Center. The table above
     # was measured with no rig known. Its times are suspect for that, so
     # nothing of it is reported; and when they are let in, the report is
@@ -643,7 +678,7 @@ if(WITH_ASSIST AND DEFINED ENV{OBJ_TEST_JPL})
             "object 123, not 3")
     endif()
     file(STRINGS ${WORK}/report.draft.psv report_head
-        REGEX "^permID\\|mode\\|stn\\|obsTime.*\\|astCat\\|mag *\\|rmsMag\\|band\\|photCat\\|exp *\\|rmsFit\\|nStars")
+        REGEX "^permID\\|mode\\|stn\\|obsTime.*\\|astCat\\|mag *\\|rmsMag\\|band\\|photCat\\|seeing\\|exp *\\|rmsFit\\|nStars")
     if(NOT report_head)
         message(FATAL_ERROR "the report's column names are not as expected")
     endif()
@@ -855,7 +890,7 @@ if(NOT EXISTS ${WORK}/made.xml OR NOT EXISTS ${WORK}/made.psv)
     message(FATAL_ERROR "a valid report was not written")
 endif()
 file(STRINGS ${WORK}/made.psv made_lines
-    REGEX "^1000 *\\|CMO *\\|XXX\\|2026-01-02T03:[0-9][0-9]:05\\.67Z\\|10\\.00[0-3]000 *\\|20\\.00[0-9]+ *\\|0\\.14 *\\|0\\.21 *\\|Gaia3E\\|17\\.457\\|0\\.083 *\\|G +\\|Gaia3E *\\|300\\|0\\.04 *\\|2345")
+    REGEX "^1000 *\\|CMO *\\|XXX\\|2026-01-02T03:[0-9][0-9]:05\\.67Z\\|10\\.00[0-3]000 *\\|20\\.00[0-9]+ *\\|0\\.14 *\\|0\\.21 *\\|Gaia3E\\|17\\.457\\|0\\.083 *\\|G +\\|Gaia3E *\\|3\\.3 *\\|300\\|0\\.04 *\\|2345 *\\|t")
 list(LENGTH made_lines made_count)
 if(NOT made_count EQUAL 4)
     message(FATAL_ERROR "the report's 4 lines are not as expected")
@@ -869,6 +904,15 @@ run(0 "made_ns.draft.xml and ${WORK}/made_ns.draft.psv (drafts; the schema was n
 if(EXISTS ${WORK}/made_ns.xml OR NOT EXISTS ${WORK}/made_ns.draft.xml)
     message(FATAL_ERROR "a report with no schema check was not kept a draft")
 endif()
+# The same positions fitted as stars, though the object trailed: left out,
+# with the way to measure them properly, unless asked for.
+run(0 "" ${PLANT_KNOWN} known ${WORK}/made_stars.fits 1 1 4 0 1000 stars)
+run(fail "4 positions left out: the object trailed during the exposure and was fitted as a star"
+    ${MADE} -o ${WORK}/made_stars ${WORK}/made_stars.fits)
+run(fail "known --measure --frames" ${MADE} -o ${WORK}/made_stars
+    ${WORK}/made_stars.fits)
+run(0 "4 positions of trailed images fitted as stars are reported as asked"
+    ${MADE} --star-fits -o ${WORK}/made_stars ${WORK}/made_stars.fits)
 # At most 5 an object a night unless told otherwise.
 run(0 "1000: 5 of 12 positions on night 1 reported" ${MADE}
     -o ${WORK}/made_five ${WORK}/made12.fits)
@@ -934,6 +978,80 @@ run(fail "carries the code XXX, not 'Z99'" ${OBJECTICA} report
     -o ${WORK}/coded_app ${WORK}/made10.fits)
 # A table from before the report's columns existed is refused.
 run(fail "no table named 'KNOWN'" ${MADE} -o ${WORK}/from_sources ${WORK}/field.sources.fits)
+# The MPC's lists, fetched the same way from invented files, take the place
+# of the shipped ones: under a list of catalogs without Gaia3, the file
+# that was valid is not, and a code the list of observatories lacks is
+# refused. The lists are then taken away again.
+set(CODES "")
+foreach(k RANGE 10 99)
+    string(APPEND CODES "\"Z${k}\": {\"obscode\": \"Z${k}\"}, ")
+endforeach()
+foreach(k RANGE 10 49)
+    string(APPEND CODES "\"Y${k}\": {\"obscode\": \"Y${k}\"}, ")
+endforeach()
+file(WRITE ${WORK}/server/obscodes.json "{${CODES}\"000\": {\"obscode\": \"000\"}}")
+file(WRITE ${WORK}/server/mag-band.json "{\"response\": [
+  {\"allowed\": true, \"band\": \"G\", \"deprecated\": false}]}")
+file(WRITE ${WORK}/server/catalog-codes.json "{\"response\": [
+  {\"ades_code\": \"Gaia9\", \"deprecated\": false}]}")
+file(WRITE ${WORK}/obs_lists.json "{\"data\": {\"sources\": {
+  \"mag-band.json\": \"file://${WORK}/server/mag-band.json\",
+  \"catalog-codes.json\": \"file://${WORK}/server/catalog-codes.json\",
+  \"obscodes.json\": \"file://${WORK}/server/obscodes.json\"}}}")
+run(0 "installed: 131 observatory codes" ${OBJECTICA} data
+    --observatory ${WORK}/obs_lists.json fetch lists)
+run(0 "ok      catalog-codes.json   1 catalogs" ${OBJECTICA} data
+    --observatory ${WORK}/obs_lists.json check lists)
+run(fail "astCat 'Gaia3' is not in the MPC's list" ${REPORT}
+    --check ${WORK}/hand.psv)
+run(fail "(fetched from its API)" ${REPORT} --check ${WORK}/hand.psv)
+string(REPLACE "XXX" "Q00" HAND_CODED "${HAND}")
+file(WRITE ${WORK}/hand_coded.psv "# version=2022\n${HAND_CODED}")
+run(fail "the header's code 'Q00' is not an observatory code the MPC lists"
+    ${REPORT} --check ${WORK}/hand_coded.psv)
+file(REMOVE ${WORK}/data/mag-band.json ${WORK}/data/catalog-codes.json
+    ${WORK}/data/obscodes.json)
+run(0 "result                valid" ${REPORT} --check ${WORK}/hand.psv)
+# What a site can observe on a night, from the invented orbit file and the
+# invented site (latitude +31.5, longitude -111.25). Object 7 is in the
+# morning sky of that night at V 10, 58 degrees up; it is no near-Earth
+# asteroid, so it is listed only when other orbits are asked for.
+set(TARGETS ${OBJECTICA} targets --observatory ${WORK}/obs_made.json
+    --orbits ${WORK}/orbits.dat --screen)
+run(0 "night of              2026-11-03, at site Example Ridge" ${TARGETS}
+    --date 2026-11-03)
+run(0 "dark hours            2026-11-04T01:" ${TARGETS} --date 2026-11-03)
+run(0 "0 numbered near-Earth asteroids in the orbit file; 0 of V 16.0 to 18.0"
+    ${TARGETS} --date 2026-11-03)
+run(0 "2 numbered minor planets in the orbit file" ${TARGETS}
+    --date 2026-11-03 --all-orbits --brightest 5 --faintest 12)
+run(0 "(7)         10.1  2026-11-04T12:49:23   58" ${TARGETS}
+    --date 2026-11-03 --all-orbits --brightest 5
+    --faintest 12 -o ${WORK}/targets.tsv)
+run(0 "screening places (two-body motion)" ${TARGETS} --date 2026-11-03
+    --all-orbits --brightest 5 --faintest 12)
+file(STRINGS ${WORK}/targets.tsv target_rows REGEX "^00007\t\\(7\\)\t10\\.")
+if(NOT target_rows)
+    message(FATAL_ERROR "targets -o did not list object 7")
+endif()
+# Nothing reaches 89 degrees, and at latitude 80 in June there is no night.
+run(0 "0 of V 5.0 to 12.0 stand 89 degrees up" ${TARGETS} --date 2026-11-03
+    --all-orbits --brightest 5 --faintest 12 --altitude 89)
+file(READ ${WORK}/obs_made.json obs_north)
+string(REPLACE "\"latitude_deg\": 31.5" "\"latitude_deg\": 80.0"
+    obs_north "${obs_north}")
+file(WRITE ${WORK}/obs_north.json "${obs_north}")
+run(0 "none: the Sun does not get 12 degrees below the horizon"
+    ${OBJECTICA} targets --observatory ${WORK}/obs_north.json
+    --orbits ${WORK}/orbits.dat --screen --date 2026-06-21)
+run(fail "give the night as --date" ${TARGETS})
+run(fail "give the night as --date" ${TARGETS} --date tonight)
+run(fail "the observatory file has 0 sites" ${OBJECTICA} targets
+    --orbits ${WORK}/orbits.dat --date 2026-11-03)
+run(fail "no site 'Elsewhere'" ${TARGETS} --date 2026-11-03 --site Elsewhere)
+run(fail "the faintest magnitude must be above the brightest" ${TARGETS}
+    --date 2026-11-03 --faintest 10)
+run(fail "unknown argument" ${TARGETS} --date 2026-11-03 --moon)
 run(fail "give KNOWN tables" ${OBJECTICA} report)
 run(fail "give KNOWN tables" ${OBJECTICA} report ${WORK}/hand.psv)
 run(fail "cannot be read" ${REPORT} --check ${WORK}/no_such_report.psv)

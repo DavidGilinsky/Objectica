@@ -30,10 +30,15 @@ namespace objectica {
 struct Data_file {
     std::string name;       // its name in the data folder
     std::string url;        // where it comes from
+    // For an answer of the MPC's API, which is asked with a JSON body and
+    // states no size beforehand: the method and the body. Empty for a
+    // file that is downloaded.
+    std::string method;
+    std::string body;
 };
 
 struct Data_set {
-    std::string id;         // what a person types: orbits, jpl, earth, leap, ades
+    std::string id;         // what a person types: orbits, jpl, earth, leap, ades, lists
     std::string title;
     std::string source;     // who publishes it
     std::string refresh;    // how often a new copy is worth fetching

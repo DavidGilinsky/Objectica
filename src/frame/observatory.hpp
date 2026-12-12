@@ -129,6 +129,16 @@ struct Data_config {
     std::vector<std::pair<std::string, std::string>> sources;
 };
 
+// The Minor Planet Center's API. Off unless the observer turns it on:
+// Objectica contacts no outside service unasked. A request carries an
+// object's designation and nothing about the observer or the site.
+struct Mpc_config {
+    bool online = false;
+    std::string url;                    // the API's root; empty for the MPC's
+    std::optional<double> orbit_max_age_days;   // a cached orbit older than
+                                        // this is fetched again; 30
+};
+
 // Who and what a report names. All of it comes from the observer's own
 // file; nothing is compiled in.
 struct Report_config {
@@ -150,6 +160,7 @@ struct Report_config {
 struct Observatory {
     Archive_layout archive;
     Report_config report;
+    Mpc_config mpc;
     Catalog_config catalog;
     Data_config data;
     std::vector<Site> sites;

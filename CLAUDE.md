@@ -135,7 +135,10 @@ fitted, the fit's uncertainty exchanged for the star fit's in the table's
 total). Without `--frames` the tables' star fits stand and the command
 says so. `tests/known_trail_test.cpp` holds it to synthetic trails of
 known place; the command's part runs in the workflow test only with
-`OBJ_TEST_JPL`. About 1.2 remains unexplained (open). Step 7:
+`OBJ_TEST_JPL`. About 1.2 remains unexplained (open). `report` leaves
+out a trailed image that was fitted as a star (`is_trailed_image`: moved
+half a star width or more) unless `--star-fits`, and marks trailed images
+with the MPC's note `t`. Step 7:
 `obj_report` (`src/report/`). `ades.cpp` holds an ADES file as words (the
 text of every value), writes and reads it as XML and PSV, and prints
 numbers by the ADES description's rules (2 significant figures in an
@@ -157,7 +160,24 @@ saved MPC page by `evidence/m3/ades/scripts/make_ades_values.py`; make it
 again from a newly saved page, never edit it by hand. `known --measure -o`
 records what a report needs (rig, catalog, band, exposure, the solution's
 fit, the near-Earth and numbered flags, suspect timing), so a `KNOWN`
-table written before step 7 is refused by `report`.
+table written before step 7 is refused by `report`. Step 8:
+`src/data/mpc_api.cpp` reads an answer of the MPC's orbits API (its
+Keplerian set, which is the orbit file's record with every digit), asks
+for 1 object by GET with a JSON body (`Http::send_json`), and keeps
+answers under the data folder's `mpc_orb/`; `known --measure
+--mpc-orbits` uses them. The API is asked only when the observatory
+file's `mpc.online` is true, and tests use a stand-in doorway. Measured:
+API orbits change the residuals of the 2 M1 nights by a few thousandths
+of an arcsecond, so the orbit file's rounding is not what limits them.
+`data fetch lists` brings the MPC's bands, catalogs and observatory
+codes through the API (`Data_file::method` and `body`), and `report`
+then uses them and checks the station code. `src/orbit/planner.cpp`
+(zenith from the site's place at 2 heights, the dark hours, objects by
+two-body motion every 10 minutes) and `objectica targets --date` list
+the numbered near-Earth asteroids of V 16 to 18 a site can observe on a
+night; `tests/planner_test.cpp` holds altitudes and twilight to astropy
+values made by `evidence/m3/planner/scripts/reference.py`. The Moon is
+not considered.
 `objectica --threads <n>` or `OBJECTICA_THREADS` holds a process to that
 many threads (`thread_limit` in `src/core/parallel.cpp`). Measured
 (design-extraction-solving.md, section 10.1): 1 solve keeps only 20 of 80
