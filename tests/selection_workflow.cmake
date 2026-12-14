@@ -605,6 +605,47 @@ if(WITH_ASSIST AND DEFINED ENV{OBJ_TEST_JPL})
         --orbits ${WORK}/orbits.dat ${night})
     run(0 "dRA +0.300\"  dDec -0.200\"" ${OBJECTICA} known
         --frames ${WORK}/dark --orbits ${WORK}/orbits.dat ${night})
+    # The planner with JPL's files: places from integrated orbits, and the
+    # Moon. Object 7 is 58 degrees up before dawn on that night, and the
+    # Moon, a waning crescent 24% lit, is up within 30 degrees of it: it
+    # is left out, and listed when no angle is asked.
+    file(WRITE ${WORK}/obs_plan.json "{\"sites\": [{\"name\": \"Example Ridge\",
+      \"latitude_deg\": 31.5, \"longitude_deg\": -111.25,
+      \"elevation_m\": 700.0}]}")
+    set(PLAN ${OBJECTICA} targets --observatory ${WORK}/obs_plan.json
+        --orbits ${WORK}/orbits.dat --date 2026-11-03 --all-orbits
+        --brightest 5 --faintest 12)
+    run(0 "1 of 1 places from integrated orbits" ${PLAN})
+    run(0 "Moon                  24% lit, above the horizon for 3.5 of the 11.4 dark hours"
+        ${PLAN})
+    run(0 "1 of the 1 left out: within 30 degrees of the Moon while it is up"
+        ${PLAN})
+    execute_process(COMMAND ${PLAN} OUTPUT_VARIABLE plan_out)
+    string(FIND "${plan_out}" "(7) " plan_at)
+    if(NOT plan_at EQUAL -1)
+        message(FATAL_ERROR "an object by the Moon was listed:\n${plan_out}")
+    endif()
+    run(0 "(7)         10.1  2026-11-04T12:49:23   58" ${PLAN} --moon 0)
+    run(0 "117   195    19 " ${PLAN} --moon 0)
+    run(fail "the Moon's angle from 0 to under 180" ${PLAN} --moon 200)
+    # With the horizon as the limit object 123 is listed too, 38 degrees
+    # from the Moon: it stays, and object 7 at 19 degrees does not.
+    execute_process(COMMAND ${PLAN} --faintest 14 --altitude 0 --hours 0
+        OUTPUT_VARIABLE plan_out)
+    string(FIND "${plan_out}" "(7) " plan_seven)
+    string(FIND "${plan_out}" "(123)       13.5" plan_other)
+    string(FIND "${plan_out}" "1 of the 2 left out" plan_count)
+    if(NOT plan_seven EQUAL -1 OR plan_other EQUAL -1 OR plan_count EQUAL -1)
+        message(FATAL_ERROR "of 2 objects the 1 by the Moon alone should "
+            "be left out:\n${plan_out}")
+    endif()
+    # 2 weeks on, the Moon has set before object 7 stands highest: however
+    # wide the angle asked, a Moon that is down keeps nothing out.
+    set(PLAN_LATER ${OBJECTICA} targets --observatory ${WORK}/obs_plan.json
+        --orbits ${WORK}/orbits.dat --date 2026-11-17 --all-orbits
+        --brightest 5 --faintest 12 --moon 179)
+    run(0 "232  down" ${PLAN_LATER})
+    run(0 "Moon                  57% lit" ${PLAN_LATER})
     # Orbits from the MPC's API. It is not turned on here, so nothing is
     # asked; with no answer kept, the orbit file's orbit serves and the
     # command says why. An answer kept from before is used: here 1 written
@@ -978,6 +1019,61 @@ run(fail "carries the code XXX, not 'Z99'" ${OBJECTICA} report
     -o ${WORK}/coded_app ${WORK}/made10.fits)
 # A table from before the report's columns existed is refused.
 run(fail "no table named 'KNOWN'" ${MADE} -o ${WORK}/from_sources ${WORK}/field.sources.fits)
+# Posting a report. Without --send it is a rehearsal and nothing leaves.
+# With it, the report goes to the test endpoint's name under a root the
+# observatory file sets, here a port nothing listens on: the failure is
+# said and recorded, and the contact address is in neither.
+file(WRITE ${WORK}/obs_submit.json "{\"mpc\": {
+  \"submit_test_root\": \"http://127.0.0.1:1\"},
+  \"data\": {\"sources\": {
+  \"submit.xsd\": \"file://${WORK}/server/submit.xsd\"}}}")
+set(SUBMIT ${OBJECTICA} submit --observatory ${WORK}/obs_submit.json)
+unset(ENV{OBJECTICA_MPC_CONTACT})
+run(0 "sent                  nothing: a rehearsal. --send posts it"
+    ${SUBMIT} ${WORK}/hand.psv)
+run(0 "to                    http://127.0.0.1:1/submit_psv_test" ${SUBMIT}
+    ${WORK}/hand.psv)
+run(0 "acknowledged to       no address is set" ${SUBMIT} ${WORK}/hand.psv)
+run(0 "3 observations" ${SUBMIT} ${WORK}/hand.psv)
+run(fail "requires an address to acknowledge to" ${SUBMIT} --send
+    ${WORK}/hand.psv)
+run(fail "sent                  nothing: the report is not valid" ${SUBMIT}
+    --send ${WORK}/hand_2017.psv)
+run(fail "'planet' is not an object type" ${SUBMIT} --object-type planet
+    ${WORK}/hand.psv)
+run(fail "name a report" ${SUBMIT})
+run(fail "1 report at a time" ${SUBMIT} ${WORK}/hand.psv ${WORK}/hand.psv)
+run(0 "nothing has been posted" ${SUBMIT} --list)
+set(ENV{OBJECTICA_MPC_CONTACT} "someone@example.org")
+run(0 "the address set; it goes to the MPC with the report and is not shown"
+    ${SUBMIT} ${WORK}/hand.psv)
+run(0 "nothing has been posted" ${SUBMIT} --list)
+execute_process(COMMAND ${SUBMIT} --send --message "a workflow test"
+    ${WORK}/hand.psv RESULT_VARIABLE submit_code
+    OUTPUT_VARIABLE submit_out ERROR_VARIABLE submit_err)
+string(FIND "${submit_out}${submit_err}" "nothing arrived: the MPC did not answer"
+    submit_said)
+string(FIND "${submit_out}${submit_err}" "example.org" submit_leak)
+if(submit_code EQUAL 0 OR submit_said EQUAL -1 OR NOT submit_leak EQUAL -1)
+    message(FATAL_ERROR "a post to a port nothing listens on should fail, "
+        "say so, and not show the address:\n${submit_out}${submit_err}")
+endif()
+run(0 "the MPC did not answer" ${SUBMIT} --list)
+run(0 "hand.psv, " ${SUBMIT} --list)
+file(GLOB_RECURSE submit_files ${WORK}/data/submissions/*)
+list(LENGTH submit_files submit_count)
+if(NOT submit_count EQUAL 2)
+    message(FATAL_ERROR "the record should hold 2 files, the list and the "
+        "text sent, and holds ${submit_count}")
+endif()
+foreach(f ${submit_files})
+    file(READ ${f} submit_text)
+    string(FIND "${submit_text}" "example.org" submit_leak)
+    if(NOT submit_leak EQUAL -1)
+        message(FATAL_ERROR "the contact address is in the record: ${f}")
+    endif()
+endforeach()
+unset(ENV{OBJECTICA_MPC_CONTACT})
 # The MPC's lists, fetched the same way from invented files, take the place
 # of the shipped ones: under a list of catalogs without Gaia3, the file
 # that was valid is not, and a code the list of observatories lacks is
@@ -1030,6 +1126,19 @@ run(0 "(7)         10.1  2026-11-04T12:49:23   58" ${TARGETS}
     --faintest 12 -o ${WORK}/targets.tsv)
 run(0 "screening places (two-body motion)" ${TARGETS} --date 2026-11-03
     --all-orbits --brightest 5 --faintest 12)
+# With no integration there is no Moon, and the list says so. The longest
+# exposure that trails object 7 by 1 star width of 3 arcseconds at its
+# 0.918 arcsecond a minute is 196 seconds; with stars 6 wide, twice that.
+run(0 "Moon                  not considered: its place comes from JPL's files"
+    ${TARGETS} --date 2026-11-03 --all-orbits --brightest 5 --faintest 12)
+run(0 "0.92  117   196 " ${TARGETS} --date 2026-11-03 --all-orbits
+    --brightest 5 --faintest 12)
+run(0 "0.92  117   392 " ${TARGETS} --date 2026-11-03 --all-orbits
+    --brightest 5 --faintest 12 --seeing 6)
+run(0 "0.92  117    98 " ${TARGETS} --date 2026-11-03 --all-orbits
+    --brightest 5 --faintest 12 --trail 0.5)
+run(fail "the seeing and the trail above 0" ${TARGETS} --date 2026-11-03
+    --seeing 0)
 file(STRINGS ${WORK}/targets.tsv target_rows REGEX "^00007\t\\(7\\)\t10\\.")
 if(NOT target_rows)
     message(FATAL_ERROR "targets -o did not list object 7")

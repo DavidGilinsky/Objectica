@@ -5,7 +5,7 @@
 //                objects a site can observe in them. See planner.hpp.
 // Created:       2026-12-12
 // Last Modified: 2026-12-12
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include "planner.hpp"
@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 
@@ -90,6 +91,50 @@ sun_altitude_deg(const Geodetic &site, Utc_time utc,
 {
     return altitude_of(zenith_of(site, utc, leap_seconds),
         sun_direction(site, utc, leap_seconds));
+}
+
+Moon_at
+moon_from(const Ephemeris &ephemeris, const Geodetic &site, Utc_time utc,
+    const Leap_table &leap_seconds)
+{
+    const Earth_orientation none;
+    const Precise_observer here =
+        precise_observer(ephemeris, utc, &site, leap_seconds, none);
+    const Vec3 moon = ephemeris.moon(here.t).position;
+    const Vec3 sun = ephemeris.sun(here.t).position;
+    const Vec3 to_moon = {moon[0] - here.barycentric_au[0],
+        moon[1] - here.barycentric_au[1], moon[2] - here.barycentric_au[2]};
+    Moon_at out;
+    out.distance_au = std::sqrt(dot(to_moon, to_moon));
+    const Vec3 toward = unit(to_moon);
+    out.dec_deg = std::asin(toward[2]) / k_deg;
+    out.ra_deg = std::atan2(toward[1], toward[0]) / k_deg;
+    if (out.ra_deg < 0.0) {
+        out.ra_deg += 360.0;
+    }
+    out.altitude_deg =
+        altitude_of(zenith_of(site, utc, leap_seconds), toward);
+    // The angle at the Moon between the Sun and the observer.
+    const Vec3 moon_to_sun = unit({sun[0] - moon[0], sun[1] - moon[1],
+        sun[2] - moon[2]});
+    const Vec3 moon_to_here = {-toward[0], -toward[1], -toward[2]};
+    out.lit = 0.5 * (1.0 + dot(moon_to_sun, moon_to_here));
+    return out;
+}
+
+double
+exposure_for_trail(double rate_arcsec_per_min, double seeing_arcsec,
+    double widths)
+{
+    if (!(seeing_arcsec > 0.0) || !(widths > 0.0) ||
+        !(rate_arcsec_per_min >= 0.0)) {
+        throw std::invalid_argument("exposure_for_trail: the seeing and "
+            "the widths must be above 0 and the rate not negative");
+    }
+    if (rate_arcsec_per_min == 0.0) {
+        return std::numeric_limits<double>::infinity();
+    }
+    return 60.0 * widths * seeing_arcsec / rate_arcsec_per_min;
 }
 
 Utc_time

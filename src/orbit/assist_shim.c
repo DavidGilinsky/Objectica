@@ -148,6 +148,8 @@ obj_ephem_body(const struct obj_ephem *ephem, int body, double t,
         assist_body = ASSIST_BODY_SUN;
     } else if (body == OBJ_EPHEM_EARTH) {
         assist_body = ASSIST_BODY_EARTH;
+    } else if (body == OBJ_EPHEM_MOON) {
+        assist_body = ASSIST_BODY_MOON;
     } else {
         return 1;
     }

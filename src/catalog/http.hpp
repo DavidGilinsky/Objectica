@@ -43,6 +43,17 @@ public:
         none.error = "this doorway sends no JSON requests";
         return none;
     }
+    // A POST of form fields as multipart/form-data, each field's value
+    // sent as it is, which is how the Minor Planet Center takes a report
+    // ('curl -F "source=<file"'). A doorway that does not offer it
+    // answers with status 0.
+    virtual Http_response
+    post_multipart(const std::string &, const Form_fields &, double)
+    {
+        Http_response none;
+        none.error = "this doorway sends no multipart forms";
+        return none;
+    }
 };
 
 // Requests made with libcurl. What is sent is the form and a User-Agent of
@@ -55,6 +66,8 @@ public:
     Http_response send_json(const std::string &method,
         const std::string &url, const std::string &json_body,
         double timeout_s) override;
+    Http_response post_multipart(const std::string &url,
+        const Form_fields &fields, double timeout_s) override;
 };
 
 // A file fetched to disk, for the data sets a person asks for by name.

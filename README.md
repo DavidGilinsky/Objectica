@@ -4,8 +4,8 @@
   Purpose:       Project overview: goals, planned features, architecture
                  summary, requirements summary, and current status.
   Created:       2026-12-10
-  Last Modified: 2026-12-12
-  Version:       0.2.0
+  Last Modified: 2026-12-13
+  Version:       0.3.0
   License:       GPL-3.0-or-later
 -->
 
@@ -19,75 +19,141 @@ worldwide and computes orbits from them.
 
 ## Status
 
-**Milestones 1 and 2 of 10 are complete: frames and calibration, then
-finding sources, plate solving and photometry.** Objectica now takes a
-calibrated frame from its pixels to a plate solution with lens distortion,
-a brightness scale, and a position and magnitude for every source with
-uncertainties checked against the frame's own reference stars. It has done
-that on 18 real frames from 4 telescope and camera combinations, in 14
-fields. It does not yet find or report moving objects; that begins with
-milestone 3, whose first piece is built: where the telescope was in space
-at the moment of an exposure (time scales, the Earth's orientation and
-the site's position), written here from the IAU's published formulas and
-tested against ERFA, the IAU reference library's open copy. It places a
-site within 0.11 m of ERFA's answer over 1990 to 2060; 363 m would be
-needed to shift a very close asteroid by 0.01 arcsecond. It also reads the
-Minor Planet Center's orbit file (1.6 million orbits in 2.7 seconds, or
-0.15 second from its own binary copy; `objectica orbits`), and lists which
-catalogued minor planets should be in a frame's field at its time
-(`objectica known`): all 1.6 million orbits are tested in 0.07 second.
-Those are screening positions, from two-body motion and an approximate
-Earth. Checked against JPL Horizons on 39 real objects in the archive's
-fields they were 7 to 46 arcseconds off, each inside its stated margin.
-A 40th, a near-Earth object passing 0.02 au from the Earth, was 0.9 degree
-off, so near-Earth objects within 2 degrees of a field are kept whatever
-their margin. Each candidate's orbit is then integrated from its epoch
-under the Sun, planets, Moon and 16 massive asteroids (ASSIST and REBOUND
-over JPL's planetary files) and seen from the site with light-time allowed
-for. Started from JPL Horizons' own state for (433) Eros, that places Eros
-within 0.00002 arcsecond of Horizons from a survey site. Started from the
-MPC orbit file's rounded elements, 40 real objects came out a median 0.04
-arcsecond from Horizons, 39 of them within 0.1, and the near-Earth object
-above within 0.4 where two-body motion had it 0.9 degree off.
-`objectica known --measure` then looks for each predicted object among the
-sources of a night's solved frames, holds a night's candidates to each
-other, and reports the residuals (measured less predicted), what they
-imply about the clock, and whether the claimed uncertainties hold up. A
-first run on 450 raw frames of the archive found objects in 63% of the
-frames where they were predicted at V 17 to 18 and in 30% at V 18 to 19.
-The 6 objects brighter than V 17.5 came out a median 0.06 arcsecond from
-their orbits. Positions of faint moving objects scattered 1.8 times their
-claimed uncertainty along the direction of motion. The cause is that they
-trail during the exposure and were fitted as round stars. Given the
-frames (`known --measure --frames`), each object is measured again as a
-trail whose length and direction come from its orbit; on 2 real nights
-that took the ratio of scatter to claimed uncertainty from 1.52 to 1.22
-and from 2.30 to 0.95, where 1 means the claims are right. `objectica report` writes those positions as a report for the
-Minor Planet Center in its ADES format, as XML and as PSV (the same content
-with bars between fields), and checks it twice before calling it valid:
-against the MPC's own schema, and against the MPC's rules that the schema
-cannot express (codes from the MPC's lists, no object with a single
-position on a night, no more than 2 significant figures in an uncertainty,
-and so on). From 3 real nights of the archive it wrote a valid report of
-110 positions of 22 numbered objects. `--application` adds the rules of
-an observatory code application. Nothing is sent: submission comes with
-milestone 4. The names in a report, the observatory code and the
-telescope's description come from your observatory file, and nothing
-personal is compiled in. A trailed image that was fitted as a star is
-left out of a report unless you ask for it, and trailed images carry the
-MPC's note for them. `objectica targets --date <night>` lists the numbered
-near-Earth asteroids your site can observe that night: bright enough,
-high enough and for long enough in the dark hours (31 of V 16 to 18 on
-the night it was first run, where a code application needs 10). The
-Moon is not yet considered. With the MPC's API turned on in your
-observatory file (it is off by default), `known --measure --mpc-orbits`
-takes orbits from it and `data fetch lists` brings the MPC's current
-lists of bands, catalogs and observatory codes. `objectica data` lists, fetches and checks
-the outside files this needs (the MPC's orbit file, JPL's planetary files,
-the IERS files of the Earth's rotation and of leap seconds, and the MPC's
-report schema). Nothing is
-fetched unless you name it, the size is shown first, and a download is
-installed only after it reads as what it should be. What exists:
+As of 2026-12-13. Objectica is a set of command-line tools, tested on real
+frames from 1 observatory. It takes a night of frames of known asteroids
+from raw pixels to a report the MPC's schema accepts, and has posted 1 such
+report to the MPC's test endpoint. It does not yet find objects nobody has
+catalogued, has no database, web interface or daemon, and cannot send to
+the MPC's live endpoints.
+
+| Milestone | What it covers | State |
+|---|---|---|
+| 0 | Repository, build, tests, design documents | Done |
+| 1 | Reading frames, rigs and sites, sequences, master frames, calibration | Done |
+| 2 | Source extraction, star catalog, plate solving, photometry, checked uncertainties | Done |
+| 3 | Known objects: predict, measure, report, plan targets | Steps 1 to 8 of 10 built; stacking and comets are not |
+| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint is built; the rest is not |
+| 5 | Finding unknown moving objects, single-night orbits | Not started |
+| 6 | Stacking and GPU synthetic tracking; reprocessing the archive | Not started |
+| 7 | Daemon, NightWatcher2 tab, ingest hook, Debian package | Not started |
+| 8 | Orbit fits with Find_Orb, cross-night linking, follow-up planner | Not started |
+| 9 | Streaks, comets, satellite trails | Not started |
+| 10 | Coverage map and search-field scoring | Not started |
+
+The first goal, an MPC observatory code for the author's site, is not yet
+reached. What stands between here and the application: 2 clear nights on 10
+or more qualifying near-Earth asteroids, a test of the camera's timing
+against an outside clock, and the live submission step with its safeguards.
+
+### From a night of frames to a report
+
+The commands, in the order a night goes through them:
+
+```sh
+objectica targets --date 2026-12-12          # what to observe that night
+objectica solve -o night/f1.sky.fits f1.fits # per frame: sources, plate solution, magnitudes
+objectica known --measure --frames frames/ -o night.known.fits night/*.sky.fits
+objectica report -o night night.known.fits   # night.xml and night.psv, checked twice
+objectica submit night.psv                   # a rehearsal; --send posts to the MPC's test endpoint
+```
+
+`objectica data` fetches the outside files these need, each when you name
+it and not otherwise: the MPC's orbit file, JPL's planetary files, the IERS
+files of the Earth's rotation and of leap seconds, the MPC's report schema,
+and the MPC's lists of valid codes.
+
+### What has been measured
+
+Every figure here was measured on real frames or against an independent
+reference, and the design documents give the detail and the limits. Nearly
+all the real data is 1 field from 1 telescope, a 185 mm refractor with a
+61-megapixel color camera.
+
+**Where the telescope was.** Time scales, the Earth's orientation and the
+site's position are written here from the IAU's published formulas and
+tested against ERFA, the open copy of the IAU's reference library. A site is
+placed within 0.11 m of ERFA's answer over 1990 to 2060; 363 m would be
+needed to shift a very close asteroid by 0.01 arcsecond.
+
+**Where a known object should be.** The MPC's orbit file (1.6 million
+orbits) is read in 2.7 seconds, or 0.15 second from Objectica's own binary
+copy, and every orbit is tested against a frame's field in 0.07 second by
+two-body motion. Those are screening positions: on 39 real objects they
+were 7 to 46 arcseconds from JPL Horizons, each inside its stated margin.
+Each candidate's orbit is then integrated under the Sun, planets, Moon and
+16 massive asteroids (ASSIST and REBOUND over JPL's planetary files) and
+seen from the site with light-time allowed for. From the orbit file's
+elements, 40 real objects came out a median 0.04 arcsecond from Horizons,
+and a near-Earth object passing 0.02 au from the Earth within 0.4 arcsecond
+where two-body motion had it 0.9 degree off.
+
+**Whether it is there, and how well it is measured.** `known --measure`
+looks for each predicted object among a night's sources, holds the night's
+candidates to each other, and reports the residuals (measured less
+predicted), what they imply about the clock, and whether the claimed
+uncertainties hold up. On 450 raw frames of the archive, objects were found
+in 63% of the frames where they were predicted at V 17 to 18 and in 30% at
+V 18 to 19. The 6 objects brighter than V 17.5 came out a median 0.06
+arcsecond from their orbits.
+
+**Moving objects are measured as trails.** Positions of faint moving
+objects at first scattered 1.8 times their claimed uncertainty along the
+direction of motion, because they trail during the exposure and were fitted
+as round stars. Given the frames (`--frames`), each object is measured
+again as a trail whose length and direction come from its orbit. On 2 real
+nights that took the ratio of scatter to claimed uncertainty from 1.52 to
+1.22 and from 2.30 to 0.95, where 1 means the claims are right. About 1.2
+remains unexplained on the first of those nights.
+
+**The report.** `report` writes the positions in the MPC's ADES format, as
+XML and as PSV (the same content with bars between fields), and checks it
+twice before calling it valid: against the MPC's own schema, and against
+the MPC's rules that the schema cannot express (codes from the MPC's lists,
+no object with a single position on a night, no more than 2 significant
+figures in an uncertainty, and so on). `--application` adds the rules of an
+observatory code application. A trailed image that was fitted as a star is
+left out unless you ask for it. From 2 real nights it wrote a valid report
+of 111 positions of 22 numbered asteroids, which the IAU's own validator
+(the `iau-ades` package) also passes. The names in a report, the
+observatory code and the telescope's description come from your
+observatory file; nothing personal is compiled in.
+
+**Posting it.** `submit` posts a report to the MPC's test endpoint, which
+the MPC provides for trying a submission out. Without `--send` it only
+rehearses. The contact address the MPC's form requires comes from your own
+settings and is never printed or recorded. That 111-position report was
+posted there once, on 2026-12-14 UTC, and was received with a submission
+ID. That is a receipt and not a verdict: the MPC gives an ID even to text
+that is no report. The live endpoints are not in the program.
+
+**Choosing targets.** `targets --date <night>` lists the numbered
+near-Earth asteroids a site can observe that night: bright enough, high
+enough, and for long enough in the dark hours. Its altitudes agree with
+astropy's within 0.005 degree and its twilight times within 41 seconds. On
+the first night it was run, 31 objects of V 16 to 18 were within reach,
+where a code application needs 10. With JPL's files installed it keeps
+targets 30 degrees from the Moon while the Moon is up, and gives for each
+the longest exposure that trails the object no more than 1 star width. The
+horizon's obstructions and how crowded a field is are not considered.
+
+**The MPC's API** is off unless you turn it on in the observatory file.
+With it on, `known --measure --mpc-orbits` takes each orbit from the API
+with every digit, where the orbit file rounds. On the 2 real nights that
+changed the residuals by a few thousandths of an arcsecond, so the orbit
+file's rounding is not what limits them.
+
+### Open questions
+
+- Which header time is the true middle of an exposure, to better than a few
+  seconds. The clock offsets measured from asteroid residuals (-0.6 second,
+  give or take 2.7, on the best night) do not contradict the header times
+  and cannot confirm them to a second.
+- The remaining 20% of scatter beyond the claimed uncertainties.
+- What the MPC's own checks make of a report. The test endpoint has
+  returned a receipt and nothing more so far.
+- Everything on the known-object path beyond 1 field and 1 telescope.
+
+### What each command does
 
 The `objectica frame` command
 reads a FITS frame and reports what its header says in one vocabulary,
@@ -253,8 +319,9 @@ disagree about positions by 0.03 to 0.04 pixel (0.05 to 0.06 arcsecond,
 derived), more than the fits claim for bright stars; the design document,
 section 4.4, has the table.
 
-Everything under "Planned features" describes what is planned, as of
-2026-12-10. The documents behind this page are drafts and have not had an
+Everything under "Planned features" describes the whole plan as it stood
+on 2026-12-10, built or not; the table at the top of this page says which
+parts exist. The documents behind this page are drafts and have not had an
 independent review:
 
 - [docs/requirements.md](docs/requirements.md): what the MPC asks of a

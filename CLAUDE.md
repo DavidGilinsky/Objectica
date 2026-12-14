@@ -176,8 +176,21 @@ then uses them and checks the station code. `src/orbit/planner.cpp`
 two-body motion every 10 minutes) and `objectica targets --date` list
 the numbered near-Earth asteroids of V 16 to 18 a site can observe on a
 night; `tests/planner_test.cpp` holds altitudes and twilight to astropy
-values made by `evidence/m3/planner/scripts/reference.py`. The Moon is
-not considered.
+values made by `evidence/m3/planner/scripts/reference.py`. The Moon
+comes from JPL's files (`Ephemeris::moon`, `moon_from`): a target within
+30 degrees of it while it is up is left out (`--moon`), and without the
+files the list says the Moon is not considered. `exp` is the longest
+exposure that trails an object 1 star width (`exposure_for_trail`,
+`--seeing`, `--trail`). `objectica submit <report>` posts a report to the
+MPC's TEST endpoint (`src/report/submit.cpp`, `Http::post_multipart`);
+the live endpoints are not in the program. It is a rehearsal without
+`--send`, sends only a report that passes both layers of checking, takes
+the contact address from `OBJECTICA_MPC_CONTACT` or `mpc.contact` and
+never prints or records it, and records every post under the data
+folder's `submissions/`. Tests post to a stand-in doorway or a loopback
+port, never to the MPC; when injecting faults into this code, never
+remove the `submit_test_root` the workflow test sets, or the test would
+post to the MPC.
 `objectica --threads <n>` or `OBJECTICA_THREADS` holds a process to that
 many threads (`thread_limit` in `src/core/parallel.cpp`). Measured
 (design-extraction-solving.md, section 10.1): 1 solve keeps only 20 of 80
@@ -296,7 +309,8 @@ src/orbit/    time scales, the Earth's orientation and a site's position
               the night's summary (milestone 3, growing)
 src/report/   the report to the Minor Planet Center: ADES as XML and PSV,
               the schema and rule checks, positions chosen and printed,
-              the code application's rules
+              the code application's rules, posting to the MPC's test
+              endpoint and the record of what was posted
 src/data/     the outside data files: registry, state on disk, fetching
               with checks, the leap second table from fetched files
 src/cli/      the objectica program; one row in k_commands per subcommand

@@ -87,6 +87,18 @@ public:
         return s;
     }
 
+    // A Moon on a circle about the Earth in the plane z = 0 of these
+    // axes: 0.00257 au out, once round in 27.3 days, toward +x at t = 0.
+    State
+    moon(double t) const override
+    {
+        State s = earth(t);
+        const double turn = 2.0 * 3.14159265358979323846 * t / 27.3;
+        s.position[0] += 0.00257 * std::cos(turn);
+        s.position[1] += 0.00257 * std::sin(turn);
+        return s;
+    }
+
     std::vector<State>
     propagate(const State &start, double t0,
         const std::vector<double> &times) const override

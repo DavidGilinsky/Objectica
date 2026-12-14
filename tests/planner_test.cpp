@@ -16,9 +16,16 @@
 // apparent places; Objectica's leave out aberration (up to 0.006 degree)
 // and take UT1 - UTC as 0 (under 0.004 degree), and its Sun comes from an
 // approximate Earth (0.009 degree). Measured here: stars within 0.0052
-// degree, the Sun within 0.0098, twilight within 41 seconds.
+// degree, the Sun within 0.0098, twilight within 41 seconds. The Moon is
+// tested twice: its geometry on the tests' stand-in ephemeris, and, where
+// OBJ_TEST_JPL names the folder of JPL's files, against astropy's Moon
+// (its built-in series, good to a few arcseconds). Measured: altitude
+// within 0.0018 degree, lit fraction within 0.0001, angle from a place
+// within 0.0067 degree.
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <memory>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -26,6 +33,9 @@
 #include "earth_approx.hpp"
 #include "orbit_file.hpp"
 #include "planner.hpp"
+#include "precise.hpp"
+#include "screening.hpp"
+#include "stand_in_ephemeris.hpp"
 #include "test_util.hpp"
 #include "two_body.hpp"
 
@@ -272,6 +282,122 @@ test_targets()
         .size(), std::size_t(0), "no dark hours, no targets");
 }
 
+void
+test_moon_geometry()
+{
+    const Geodetic site = invented_site();
+    const Leap_table leap = Leap_table::built_in();
+    const test::Stand_in ephemeris;
+    // The stand-in's Moon goes round the Earth in the plane z = 0, 0.00257
+    // au out, once in 27.3 days. That plane is the equator's, and the
+    // December Sun is 23 degrees south of it, so this Moon never comes
+    // nearer the Sun or its opposite point than 23 degrees: its lit
+    // fraction runs from 0.04 to 0.96. At each moment it must equal what
+    // the angle between
+    // Moon and Sun on the sky gives for a Sun far away:
+    // (1 - cos elongation) / 2, to the Moon's distance over the Sun's.
+    const Utc_time start = *parse_utc("2026-12-01T00:00:00");
+    double least = 1.0;
+    double most = 0.0;
+    double worst = 0.0;
+    double worst_dec = 0.0;
+    double worst_distance = 0.0;
+    bool ra_in_range = true;
+    for (int hour = 0; hour < 28 * 24; hour += 3) {
+        const Utc_time when = add_seconds(start, 3600.0 * hour);
+        const Moon_at moon = moon_from(ephemeris, site, when, leap);
+        least = std::min(least, moon.lit);
+        most = std::max(most, moon.lit);
+        ra_in_range = ra_in_range && moon.ra_deg >= 0.0 &&
+            moon.ra_deg < 360.0;
+        const Observer here = approximate_observer(when, &site, leap);
+        const double sun_ra = std::atan2(-here.heliocentric_au[1],
+            -here.heliocentric_au[0]) / k_deg;
+        const double sun_dec = std::asin(-here.heliocentric_au[2] /
+            std::sqrt(here.heliocentric_au[0] * here.heliocentric_au[0] +
+            here.heliocentric_au[1] * here.heliocentric_au[1] +
+            here.heliocentric_au[2] * here.heliocentric_au[2])) / k_deg;
+        const double elongation = sky_separation_deg(moon.ra_deg,
+            moon.dec_deg, sun_ra, sun_dec);
+        worst = std::max(worst, std::fabs(moon.lit -
+            0.5 * (1.0 - std::cos(elongation * k_deg))));
+        // From the site the Moon is within its parallax, 1 degree, of
+        // the plane it moves in, and within an Earth radius of its
+        // distance.
+        worst_dec = std::max(worst_dec, std::fabs(moon.dec_deg));
+        worst_distance = std::max(worst_distance,
+            std::fabs(moon.distance_au - 0.00257));
+        if (hour == 0) {
+            test::check(std::fabs(moon.altitude_deg - altitude_deg(site,
+                when, moon.ra_deg, moon.dec_deg, leap)) < 1e-9,
+                "the Moon's altitude is its place's altitude");
+        }
+    }
+    std::printf("stand-in Moon: lit %.4f to %.4f, off the elongation's "
+        "value by at most %.4f\n", least, most, worst);
+    test::check(least > 0.03 && least < 0.05 && most > 0.95 &&
+        most < 0.97, "over a month the stand-in's Moon runs from 0.04 to "
+        "0.96 lit");
+    test::check(worst < 0.004,
+        "the lit fraction is the one the elongation gives");
+    test::check(ra_in_range, "its right ascension stays in 0 to 360");
+    test::check(worst_dec < 1.1 && worst_distance < 5.0e-5,
+        "from the site it is within its parallax of where the Earth's "
+        "center has it");
+
+    // An exposure that trails 1 star width: 3 arcseconds at 6 a minute is
+    // half a minute.
+    test::check_eq(exposure_for_trail(6.0, 3.0, 1.0), 30.0,
+        "30 seconds to trail 1 width");
+    test::check_eq(exposure_for_trail(0.5, 3.0, 2.0), 720.0,
+        "720 seconds for 2 widths at 0.5 arcsecond a minute");
+    test::check(std::isinf(exposure_for_trail(0.0, 3.0, 1.0)),
+        "no motion, no limit");
+    bool threw = false;
+    try {
+        exposure_for_trail(1.0, 0.0, 1.0);
+    } catch (const std::invalid_argument &) {
+        threw = true;
+    }
+    test::check(threw, "a seeing of 0 is refused");
+}
+
+// JPL's Moon against astropy's, from the invented site.
+void
+test_moon_jpl(const std::string &folder)
+{
+    const std::unique_ptr<Ephemeris> jpl = open_assist_ephemeris(
+        folder + "/de440.bsp", folder + "/sb441-n16.bsp");
+    const Geodetic site = invented_site();
+    const Leap_table leap = Leap_table::built_in();
+    const struct {
+        const char *when;
+        double altitude;
+        double lit;
+        double separation;      // from RA 83.6, Dec 22.0
+    } rows[] = {{"2026-03-20T05:00:00", -27.8828, 0.0161, 70.661},
+        {"2026-06-21T09:30:00", -31.4465, 0.4441, 88.983},
+        {"2026-12-12T03:15:00", -6.9975, 0.0804, 151.310},
+        {"2026-12-24T06:00:00", 68.0882, 0.9983, 12.084}};
+    double d_alt = 0.0;
+    double d_lit = 0.0;
+    double d_sep = 0.0;
+    for (const auto &row : rows) {
+        const Moon_at moon =
+            moon_from(*jpl, site, *parse_utc(row.when), leap);
+        d_alt = std::max(d_alt, std::fabs(moon.altitude_deg - row.altitude));
+        d_lit = std::max(d_lit, std::fabs(moon.lit - row.lit));
+        d_sep = std::max(d_sep, std::fabs(sky_separation_deg(moon.ra_deg,
+            moon.dec_deg, 83.6, 22.0) - row.separation));
+    }
+    std::printf("JPL's Moon against astropy's: altitude within %.4f "
+        "degree, lit fraction within %.4f, separation within %.4f degree\n",
+        d_alt, d_lit, d_sep);
+    test::check(d_alt < 0.02, "the Moon's altitude within 0.02 degree");
+    test::check(d_lit < 0.001, "its lit fraction within 0.001");
+    test::check(d_sep < 0.02, "its angle from a place within 0.02 degree");
+}
+
 }  // namespace
 
 int
@@ -280,5 +406,13 @@ main()
     test_altitude();
     test_dark();
     test_targets();
+    test_moon_geometry();
+    const char *folder = std::getenv("OBJ_TEST_JPL");
+    if (folder != nullptr && *folder != '\0' && assist_built_in()) {
+        test_moon_jpl(folder);
+    } else {
+        std::printf("JPL Moon test skipped: OBJ_TEST_JPL is not set, or "
+            "this build has no ASSIST\n");
+    }
     return test::test_result();
 }

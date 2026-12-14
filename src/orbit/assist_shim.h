@@ -39,6 +39,7 @@ extern "C" {
 /* The bodies obj_ephem_body() knows, numbered as ASSIST numbers them. */
 #define OBJ_EPHEM_SUN 0
 #define OBJ_EPHEM_EARTH 3
+#define OBJ_EPHEM_MOON 4
 
 struct obj_ephem;
 

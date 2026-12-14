@@ -1144,12 +1144,97 @@ JPL's files. The third miss is an equivalent: a check that an unknown
 trail length is not a trailed image, which the comparison after it
 already answers.
 
-**Limits.** The Moon is not considered, nor the horizon's obstructions,
-nor how crowded the field is (the M1 field's crowding cost many
-positions in step 6). 1 night was run. The list was not compared with
+**The Moon and the exposure** (added after step 8).
+
+- The Moon's place comes from JPL's files through the same doorway as the
+  Sun and the Earth, so it is there only when they are installed. The
+  list's header says how much of it is lit (geometry: half of 1 plus the
+  cosine of the angle at the Moon between the Sun and the site) and for
+  how many of the dark hours it is up. A target within 30 degrees of it
+  while it is above the horizon, at the target's best time, is left out
+  and counted (`--moon`); each target listed shows its angle from the
+  Moon, or that the Moon is down. How much the Moon brightens the sky is
+  not modeled: 30 degrees is a rule of thumb chosen here, not a source's.
+- `exp` is the longest exposure, in seconds, in which the object trails
+  no more than 1 star width: 60 times the stars' width over the rate
+  (`--seeing`, 3 arcseconds unless given, and `--trail`). Past that a
+  longer exposure spreads the object's light along the trail and gains
+  it nothing against the sky. It is an upper bound, not a
+  recommendation: whether the object is detected in that time is not
+  computed.
+
+Measured against astropy 6.0.0 at 4 instants: JPL's Moon from the
+invented site within 0.0018 degree in altitude and 0.0067 degree in its
+angle from a fixed place, and its lit fraction within 0.0001.
+
+Fault injection (`evidence/m3/planner/`): of 16 faults, the 7 real ones
+in the library are caught as CI runs the tests and an eighth is an
+equivalent; the 1 in the doorway to JPL's files is caught only with
+those files. Of the 7 in the command, 3 are caught as CI runs the tests
+and 4 only with JPL's files, since the Moon needs them; 2 of those 4
+were missed until tests were added for them. My first run of the
+command's faults began from a failing test and was discarded.
+
+For the home site: on 2026-12-12 the Moon is 15% lit and up for 2.0 of
+the 12.0 dark hours, and 1 of the 31 targets is left out for it. On
+2026-12-23 it is full and up all night, and 7 of 30 are left out. For
+the 30 listed on the first night the longest exposure runs from 9 to 521
+seconds, with 1 object slow enough for a quarter hour or more; 10 of the
+30 allow under 100 seconds.
+
+**Limits.** The horizon's obstructions are not considered, nor how
+crowded the field is (the M1 field's crowding cost many positions in
+step 6). 2 nights were run. The list was not compared with
 another planner or with JPL Horizons; the precise places rest on step
 5's comparison with Horizons. Without JPL's files the places are
 screening places, which the command says.
+
+### 7.5 Posting to the MPC's test endpoint (as built)
+
+This belongs to milestone 4 and was brought forward, because nothing
+built so far had been judged by the MPC itself. `objectica submit
+<report>` posts a report to the MPC's test endpoint
+(`src/report/submit.cpp`). The live endpoints are not in the program at
+all; requirement R-508's 2 locks do not exist yet, and until they do
+there is nothing for them to guard.
+
+The MPC's page on command-line submissions gives the request: a POST of
+form fields `ack` (a message), `ac2` (the address acknowledgments go
+to), `obj_type` (optional) and `source` (the file's text), to
+`.../submit_xml_test` or `.../submit_psv_test`. It asks that testing use
+those: "Please do not use the commands listed above for testing
+purposes", and says "The test script runs the same basic checks as the
+functional script."
+
+- **A rehearsal unless told.** Without `--send` the report is checked,
+  what would be sent is shown, and nothing leaves.
+- **Only a valid report is sent.** Both layers of section 7.2 run first.
+- **The contact address** comes from `OBJECTICA_MPC_CONTACT` or the
+  observatory file's `mpc.contact`. It goes into the request and
+  nowhere else: it is not printed, and it is not in the record.
+- **Every post is recorded** in the data folder (`submissions/`): when,
+  where, the file's name, size, SHA-256 and count of observations, and
+  the MPC's answer, with the text sent kept beside it. `submit --list`
+  shows the record. A post that got no answer is recorded too.
+
+What an answer means is limited. The MPC's tutorial shows a submission
+ID returned for text that is no report, and says "the assignment of a
+submission-id does not mean that the ADES file passes validation". The
+saved pages do not say what the test endpoint does with a file after
+its checks, nor whether it sends the acknowledgment email.
+
+Tests never reach the MPC: the library's use a stand-in doorway, the
+network doorway's multipart and JSON requests go to a web server inside
+the test on the loopback address, and the end-to-end test posts under a
+root on a port nothing listens on. Fault injection
+(`evidence/m4/submit/`): of 22 faults, 19 were caught as CI runs the
+tests and 3 did not compile; rewritten, those 3 are caught too. None of
+the faults could have made a test post to the MPC.
+
+Not built: the live endpoints and their locks; reading the outcome
+afterward (the submission status API); refusing to send a changed
+measurement of an exposure already sent, which the record is the
+ground for.
 
 ## 8. Data sets
 
