@@ -311,7 +311,9 @@ measure_sources(const Frame_view &frame, const std::vector<Candidate> &found,
     out.sources.resize(found.size());
     std::vector<Fit_failure> failures(found.size(), Fit_failure::None);
     std::vector<char> checked(found.size(), 0);
-    parallel_ranges(static_cast<long>(found.size()), options.threads,
+    // Sources cost unequal work (a bright one is fitted 2 or 3 times), so
+    // they are handed out in small pieces as threads come free.
+    parallel_chunks(static_cast<long>(found.size()), options.threads, 0,
         [&](long begin, long end) {
             for (long i = begin; i < end; ++i) {
                 const std::size_t k = static_cast<std::size_t>(i);

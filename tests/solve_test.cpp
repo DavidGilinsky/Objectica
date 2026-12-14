@@ -283,6 +283,8 @@ test_distortion()
         got.reason.find("scatter") != std::string::npos &&
         got.reason.find("no distortion was fitted") != std::string::npos,
         "distorted, linear: refused for its scatter: " + got.reason);
+    test::check_eq(got.candidates_tried, 1,
+        "distorted, linear: the search stops at the refused solution");
     linear.max_unexplained_pixels = 10.0;
     got = solve_plate(f.sources, f.stars, k_width, k_height, hint, linear);
     test::check(got.solved && got.unexplained_arcsec > 0.3 &&
@@ -513,6 +515,11 @@ test_unexplained()
     test::check(!refused.solved &&
         refused.reason.find("scatter") != std::string::npos,
         "a quarter pixel of unowned error is refused: " + refused.reason);
+    // A solution confirmed as the frame's and refused ends the search: no
+    // other transformation is tried after it.
+    test::check_eq(refused.candidates_tried, 1,
+        "after a confirmed solution is refused, no other candidate is "
+        "tried");
     Solve_options lenient;
     lenient.max_unexplained_pixels = 0.5;
     const Plate_solution got = solve_plate(f.sources, f.stars, k_width,
