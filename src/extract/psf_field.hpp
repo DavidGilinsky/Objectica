@@ -81,7 +81,19 @@ struct Psf_field {
     double fwhm_scatter = 0.0;
     std::vector<Psf_star> stars;
 
+    // The share of the frame, sampled on a 9 by 9 grid, where the
+    // polynomials do not describe a shape at all (their matrix is not
+    // positive definite). Stars only a pixel or 2 wide can leave the
+    // description that poorly held. 0 for a description that holds
+    // everywhere.
+    double unusable_share = 0.0;
+
+    // The frame's star shape at a place. Where the polynomials give no
+    // shape, the answer is a round star of the frame's median width, so a
+    // caller always has a shape to fit with.
     Shape shape_at(double x, double y) const;
+    // True when the polynomials themselves give a shape there.
+    bool described_at(double x, double y) const;
 };
 
 // Throws std::runtime_error when fewer than 10 stars can be fitted.

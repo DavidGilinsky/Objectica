@@ -122,12 +122,29 @@ Psf_field::shape_at(double x, double y) const
     const double xy = evaluate(wxy, terms);
     const double yy = evaluate(wyy, terms);
     const double det = xx * yy - xy * xy;
+    if (!(xx > 0.0) || !(yy > 0.0) || !(det > 0.0)) {
+        // No shape here: the polynomials have run past what the stars
+        // held them to. A round star of the frame's width stands in.
+        const double width_px = median_fwhm > 0.0 ? median_fwhm : fwhm_start;
+        return make_shape(family, width_px, 1.0, 0.0, beta);
+    }
     Shape s;
     s.a = yy / det;
     s.b = -xy / det;
     s.c = xx / det;
     s.beta = beta;
     return s;
+}
+
+bool
+Psf_field::described_at(double x, double y) const
+{
+    std::vector<double> terms;
+    terms_at(order, width, height, x, y, terms);
+    const double xx = evaluate(wxx, terms);
+    const double xy = evaluate(wxy, terms);
+    const double yy = evaluate(wyy, terms);
+    return xx > 0.0 && yy > 0.0 && xx * yy - xy * xy > 0.0;
 }
 
 Psf_field
@@ -359,6 +376,15 @@ measure_psf(const Frame_view &frame, const std::vector<Candidate> &sources,
     field.median_reduced_chi2 = median_of(chi2s);
     field.fwhm_scatter =
         field.used > 0 ? std::sqrt(scatter / field.used) : 0.0;
+    int without = 0;
+    for (int j = 0; j < 9; ++j) {
+        for (int i = 0; i < 9; ++i) {
+            without += field.described_at(
+                (i + 0.5) / 9.0 * static_cast<double>(field.width),
+                (j + 0.5) / 9.0 * static_cast<double>(field.height)) ? 0 : 1;
+        }
+    }
+    field.unusable_share = without / 81.0;
     return field;
 }
 

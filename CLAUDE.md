@@ -25,7 +25,9 @@ starting points for fits, not measurements. `calibrate` records the
 saturation level after calibration as the `SATURATE` card. Step 3:
 `profile.cpp` is the Moffat and Gaussian model with its slopes, `fit.cpp`
 the weighted least squares fit of it to a source's green pixels in place,
-and `psf_field.cpp` the frame's star shape as polynomials in position;
+and `psf_field.cpp` the frame's star shape as polynomials in position
+(where they give no shape, `shape_at` answers with a round star of the
+median width and `unusable_share` says how much of the frame that is);
 `objectica psf <frame>` shows it. `src/core/small_solve.hpp` is the only
 linear algebra (Cholesky, a dozen unknowns at most); Eigen is not linked.
 Step 4: `measure.cpp` fits every source with the frame's shape held, checks
