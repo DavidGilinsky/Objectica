@@ -1199,4 +1199,25 @@ run(fail "name a set" ${DATA} fetch)
 run(fail "Usage" ${DATA} remove orbits)
 run(fail "not installed" ${OBJECTICA} data --dir ${WORK}/nothing check jpl)
 
+# The database command. Nothing here reaches a server: every case stops
+# before a connection is tried. The server tests are in store_test.
+run(0 "objectica db init" ${OBJECTICA} db --help)
+run(fail "say 'status' or 'init'" ${OBJECTICA} db)
+run(fail "say 'status' or 'init'" ${OBJECTICA} db drop)
+run(fail "unknown option" ${OBJECTICA} db status --force)
+if(WITH_DB)
+    run(fail "has no 'database' section" ${OBJECTICA} db status)
+    file(WRITE ${WORK}/db_password "invented\n")
+    file(CHMOD ${WORK}/db_password PERMISSIONS OWNER_READ OWNER_WRITE
+        GROUP_READ)
+    file(WRITE ${WORK}/observatory.json
+        "{\"database\": {\"socket\": \"${WORK}/no.sock\", \"user\": \"u\", \"password_file\": \"${WORK}/db_password\"}}")
+    run(fail "can be reached by others" ${OBJECTICA} db status)
+    file(WRITE ${WORK}/observatory.json "{\"database\": {\"port\": 70000}}")
+    run(fail "port must be from 0 to 65535" ${OBJECTICA} db status)
+    file(WRITE ${WORK}/observatory.json "{}")
+else()
+    run(fail "no database layer" ${OBJECTICA} db status)
+endif()
+
 file(REMOVE_RECURSE ${WORK})

@@ -8,9 +8,12 @@ of David Gilinsky, GPL-3.0-or-later. Read [README.md](README.md) first, then
 
 ## State
 
-Milestones 0 (scaffold), 1 (frames and calibration) and 2 (source
-extraction, the Gaia reference catalog, plate solving, photometry) are done;
-milestone 3 (known objects) is next. Milestone 2's design, decisions and
+Milestones 0 (scaffold), 1 (frames and calibration), 2 (source
+extraction, the Gaia reference catalog, plate solving, photometry) and 3
+(known objects, the report, the planner) are done; milestone 4 (the
+database, review and submission) is begun. David moved milestone 3's
+stacking along the motion to milestone 6 and its comets to milestone 9
+(2026-12-14), so milestone 3 ended at its step 8. Milestone 2's design, decisions and
 build steps are in
 [docs/design-extraction-solving.md](docs/design-extraction-solving.md),
 with what each step measured. Step 1: `obj_extract` builds the detection image
@@ -196,6 +199,24 @@ folder's `submissions/`. Tests post to a stand-in doorway or a loopback
 port, never to the MPC; when injecting faults into this code, never
 remove the `submit_test_root` the workflow test sets, or the test would
 post to the MPC.
+Milestone 4's design and build order are in
+[docs/design-review-submission.md](docs/design-review-submission.md);
+keep its "As built" records current. Step 1: `obj_store` (`src/store/`,
+built when `OBJ_WITH_DB` is on, the default). `database.cpp` is the only
+file that includes the MariaDB Connector/C headers; statements take a `?`
+for each value and values are escaped by the client library, never pasted
+into the text. `migrations.cpp` holds the numbered steps that make the
+tables: never edit a released step, add a new one, and write every
+statement so it can run again (`IF NOT EXISTS`). `db_settings.cpp` finds
+the password outside the observatory file (`OBJECTICA_DB_PASSWORD` or a
+file only its owner can reach). `objectica db status` and `db init`.
+`tests/store_test.cpp` runs its server tests only when `OBJ_TEST_DB`
+names a database ending in `_test`, which it empties; never point it at a
+database in use. On this machine use a throwaway MariaDB instance in a
+scratch folder, not the server the other tools use. No test or
+fault may make a command connect without an explicit socket or host: the
+example observatory file's `database` section would reach the local
+server.
 `objectica --threads <n>` or `OBJECTICA_THREADS` holds a process to that
 many threads (`thread_limit` in `src/core/parallel.cpp`). Measured
 (design-extraction-solving.md, section 10.1): 1 solve kept only 20 of 80
@@ -322,6 +343,9 @@ src/report/   the report to the Minor Planet Center: ADES as XML and PSV,
               the schema and rule checks, positions chosen and printed,
               the code application's rules, posting to the MPC's test
               endpoint and the record of what was posted
+src/store/    the MariaDB database: the connection, the numbered steps
+              that make its tables, and where the password comes from
+              (milestone 4, growing)
 src/data/     the outside data files: registry, state on disk, fetching
               with checks, the leap second table from fetched files
 src/cli/      the objectica program; one row in k_commands per subcommand

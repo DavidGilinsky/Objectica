@@ -8,7 +8,7 @@
                  the order of building.
   Created:       2026-12-14
   Last Modified: 2026-12-14
-  Version:       0.2 (draft; decisions made, nothing built)
+  Version:       0.3 (draft; decisions made, step 1 of 9 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -407,6 +407,55 @@ Each step ends with something that runs and is tested.
 
 The live endpoint is first used only when qualifying nights exist and David
 says so.
+
+### As built (step 1, 2026-12-14)
+
+`obj_store` (`src/store/`), `objectica db status` and `db init`, the
+`database` section of the observatory file, and a MariaDB service in CI.
+
+- **The connection** (`database.cpp`) is the only code that includes the
+  client library's headers. A statement is written with a `?` for each
+  value; values are escaped by the client library for utf8mb4, which is
+  asked for before connecting, and quoted, or written as NULL. Rows come
+  back as text.
+- **The tables** are made by numbered steps (`migrations.cpp`). Step 1
+  makes `setting` and `audit`. A step's statements can be run again
+  without harm, because the server ends a transaction at every statement
+  that makes or alters a table, so an interrupted step is run again and
+  not undone. Steps are applied under a lock the server keeps by name, so
+  2 programs starting together cannot both apply one.
+- **Refused and left untouched**: a database whose newest step the program
+  does not know (made by a newer Objectica), and one whose record has a
+  step missing.
+- **The password** (`db_settings.cpp`) is never in the observatory file.
+  It comes from `OBJECTICA_DB_PASSWORD`, or from a file the section names,
+  which is refused when group or others have any permission on it.
+- **`OBJ_WITH_DB`** is on by default. With it off the program builds
+  without the client library and `db` says the build has no database
+  layer.
+
+Tests. `tests/store_test.cpp` runs its server tests only when
+`OBJ_TEST_DB` names a database, and refuses one whose name does not end
+in `_test`, since it empties it. CI gives it a `mariadb:11` service
+container. On this machine it ran against a MariaDB 10.11 instance
+started for the purpose in a scratch folder, with its own data folder and
+socket and no network port. 75 of 75 tests pass with a database and
+without one named, and 74 of 74 in a build with neither the database
+layer nor ASSIST.
+
+Fault injection, 28 faults, each alone from a passing baseline
+(`evidence/m4/store/`): the first pass caught 25, missed 2 and 1 did not
+compile. The 2 misses were gaps in the tests, now closed: a connection
+that did not ask for utf8mb4 still returned what it stored (the test now
+counts characters in the table), and a gap in the program's own step
+numbers was hidden behind another refusal. The second pass caught 27 of
+28. The 1 it missed is the request for utf8mb4 removed, which changes
+nothing here: with Connector/C 3.3.17 the connection is utf8mb4 without
+being asked (**derived:** the test of the connection's character set
+passes with the request removed). The request stays, for a client library
+whose default is narrower.
+
+Not built in this step: every table but `setting` and `audit`.
 
 ## 13. Open questions
 

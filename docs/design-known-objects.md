@@ -7,8 +7,9 @@
                  report, with the interfaces, the decisions made and the
                  order of building.
   Created:       2026-12-11
-  Last Modified: 2026-12-12
-  Version:       0.9 (draft for review; steps 1 to 8 of 10 built)
+  Last Modified: 2026-12-14
+  Version:       1.0 (milestone complete at step 8; steps 9 and 10 moved
+                 to milestones 6 and 9)
   License:       GPL-3.0-or-later
 -->
 
@@ -783,7 +784,8 @@ cannot be used in more than one stack."
 
 This is the largest piece of new image handling in the milestone, and the
 code application does not need it if the targets are chosen bright enough.
-It is built last (section 12, step 9).
+It was to be built last (section 12, step 9) and has moved to milestone
+6.
 
 ## 6. Residuals and what they say
 
@@ -1576,6 +1578,18 @@ Made by David, 2026-12-12:
 7. The whole path is proved on archive frames first (M1, M104 and NGC 1514
    have the most objects); the planner is then used for 2 fresh nights.
 
+Made by David, 2026-12-14:
+
+8. Stacking along the motion (step 9) moves to milestone 6, where the
+   architecture already has track and stack. The planner found 31
+   qualifying targets of V 16 to 18 on 1 night, and objects of V 17 to 18
+   were found in 63% to 80% of single frames, so the code application does
+   not need it.
+9. Comets against an orbit (step 10) move to milestone 9, where the
+   architecture already has comets. A code application may not include
+   them.
+10. With those 2 moved, milestone 3 is complete at step 8.
+
 ## 12. Build order within milestone 3
 
 1. **Done.** Time scales, Earth orientation, site position.
@@ -1599,8 +1613,10 @@ Made by David, 2026-12-12:
    (`known --measure --mpc-orbits`); the MPC's lists from its API (`data
    fetch lists`); the target planner (`objectica targets`). Before it,
    `report` was made to leave out trailed images fitted as stars.
-9. Stacking along the motion.
-10. Comets against an orbit, if their force parameters can be found.
+9. Moved to milestone 6 (decision 8 of section 11): stacking along the
+   motion. Section 5.2 stays as its design.
+10. Moved to milestone 9 (decision 9): comets against an orbit, if their
+    force parameters can be found.
 
 Steps 2 to 4 need nothing from outside but the orbit file. Step 5 is the
 first to compile third-party code into the program.

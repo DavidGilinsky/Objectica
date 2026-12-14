@@ -5,7 +5,7 @@
                  parallel and GPU execution, technology choices, how the
                  project sits beside NightWatcher2, and the build order.
   Created:       2026-12-10
-  Last Modified: 2026-12-10
+  Last Modified: 2026-12-14
   Version:       0.0.1 (draft)
   License:       GPL-3.0-or-later
 -->
@@ -500,10 +500,10 @@ Each milestone ends with something usable from the command line.
 | M3 | `orbit`, `data` (command line), path A, `report`, the target planner: measure known objects and write a validated ADES file | The first complete path from frames to a report |
 | M4 | `store`, `api`, review interface, the settings and data pages, `mpc` submission, the progress ledger and residual check of section 8 | The approval gate has to exist before anything can be sent. The observatory code application goes out at the end of this milestone |
 | M5 | Path B (tracklets), `vet`, `orbfit` level 1 (single-night orbit ranges) | Parity with Astrometrica's moving object detection |
-| M6 | Path C: track and stack on CPU, then synthetic tracking on GPU; reprocessing of the archive; own coverage map and the rig depth model | Goes beyond Astrometrica; needs M5's vetting. The archive supplies the first deep data sets |
+| M6 | Path C: track and stack on CPU (including along a known object's predicted motion, moved here from M3 on 2026-12-14), then synthetic tracking on GPU; reprocessing of the archive; own coverage map and the rig depth model | Goes beyond Astrometrica; needs M5's vetting. The archive supplies the first deep data sets |
 | M7 | `objecticad`, NightWatcher2 tab, ingest hook, `.deb` | Unattended operation |
 | M8 | `orbfit` level 2 (Find_Orb), cross-night linking, the general follow-up planner and plan export | Needs measurements from several nights to exist |
-| M9 | Path D (streaks), comets, satellite check, `digest2`, confirmation page follow-up | |
+| M9 | Path D (streaks), comets (including measurement against their orbits, moved here from M3 on 2026-12-14), satellite check, `digest2`, confirmation page follow-up | |
 | M10 | Public coverage map, field scoring, pointing and non-detection reports | Last, because its value is the least certain |
 
 Accuracy is tested from M2 onward against a fixed set of real frames: plate

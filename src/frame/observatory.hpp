@@ -147,6 +147,22 @@ struct Mpc_config {
     std::string submit_test_root;
 };
 
+// Where Objectica's database is. Everything here is the installation's
+// own; nothing is compiled in. The password is not in this file: it comes
+// from the environment variable OBJECTICA_DB_PASSWORD, or from the file
+// named here, which only its owner may be able to read.
+struct Database_config {
+    std::string host;           // empty with a socket, or for the default
+    int port = 0;               // 0 for the server's usual port
+    std::string socket;         // a Unix socket path; used when not empty
+    std::string name;           // the database; empty means "objectica"
+    std::string user;
+    std::string password_file;
+    // True when the section was present, so that a command needing the
+    // database can say it is not configured.
+    bool present = false;
+};
+
 // Who and what a report names. All of it comes from the observer's own
 // file; nothing is compiled in.
 struct Report_config {
@@ -169,6 +185,7 @@ struct Observatory {
     Archive_layout archive;
     Report_config report;
     Mpc_config mpc;
+    Database_config database;
     Catalog_config catalog;
     Data_config data;
     std::vector<Site> sites;

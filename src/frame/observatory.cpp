@@ -166,6 +166,21 @@ parse_observatory(const std::string &json_text)
                     "mpc: orbit_max_age_days must not be negative");
             }
         }
+        if (root.contains("database")) {
+            const Json &d = root.at("database");
+            obs.database.present = true;
+            obs.database.host = d.value("host", std::string());
+            obs.database.port = d.value("port", 0);
+            obs.database.socket = d.value("socket", std::string());
+            obs.database.name = d.value("name", std::string());
+            obs.database.user = d.value("user", std::string());
+            obs.database.password_file =
+                d.value("password_file", std::string());
+            if (obs.database.port < 0 || obs.database.port > 65535) {
+                throw std::runtime_error(
+                    "database: port must be from 0 to 65535");
+            }
+        }
         if (root.contains("report")) {
             const Json &r = root.at("report");
             obs.report.mpc_code = r.value("mpc_code", std::string());

@@ -32,6 +32,15 @@
     "contact": "",
     "submit_test_root": ""
   },
+  "database_about": "Optional until you use the review interface (milestone 4). Where Objectica's own MariaDB database is: a socket path, or a host and port, the database's name (objectica when empty) and the user. No password goes in this file: set the environment variable OBJECTICA_DB_PASSWORD, or name in password_file a file that holds it and that only you can read. 'objectica db init' makes the tables.",
+  "database": {
+    "host": "",
+    "port": 0,
+    "socket": "",
+    "name": "objectica",
+    "user": "objectica",
+    "password_file": ""
+  },
   "report_about": "Optional until you write a report for the Minor Planet Center. mpc_code is your observatory code; leave it empty until one is assigned and reports carry the placeholder XXX. Names are initials then surname with a space between each part, which is the form the MPC asks for. position_source says in a few words where the site's position came from; it goes in the comment line a code application needs. Give no address or telephone number here: the MPC asks that none appear inside a report.",
   "report": {
     "mpc_code": "",
