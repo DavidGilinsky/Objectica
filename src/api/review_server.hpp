@@ -1,0 +1,79 @@
+// ---------------------------------------------------------------------------
+// Author:        David Gilinsky
+// File:          src/api/review_server.hpp
+// Purpose:       The server the review pages talk to: JSON answers about
+//                the nights on record, on the loopback address.
+// Created:       2026-12-14
+// Last Modified: 2026-12-14
+// Version:       0.1.0
+// License:       GPL-3.0-or-later
+// ---------------------------------------------------------------------------
+//
+// Read-only in this step: every path is a GET, and nothing here changes
+// the database. Paths, all answering JSON:
+//
+//   /api/health        {"ok": true, "program": "objectica x.y.z"}
+//   /api/nights        the nights on record
+//   /api/nights/<id>   1 night: frames, solutions, objects
+//   /api/tracks/<id>   1 object's night: its row in every frame
+//
+// A path not listed, or an id that is on no record, answers 404 with
+// {"error": "..."}; a database that cannot be used answers 503.
+//
+// Who can reach it. The server binds only a loopback address (127.0.0.0/8,
+// ::1 or "localhost"), so only programs on the same machine can connect;
+// bind() refuses any other address. A page in a browser on this machine
+// could still be made to ask on behalf of another site by pointing a name
+// it controls at 127.0.0.1, so a request whose Host header is not this
+// machine's own loopback name is refused with 403. No header that would
+// let another site read an answer is ever sent.
+//
+// The MariaDB connection is not shared between threads: each request opens
+// its own through the function given at construction.
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <string>
+
+#include "database.hpp"
+
+namespace objectica {
+
+// True for an address that only this machine can reach: "localhost",
+// "::1", or a dotted address beginning 127.
+bool is_loopback_address(const std::string &address);
+
+// True when a request's Host header names this machine's loopback: one of
+// "localhost", "127.0.0.1" or "[::1]", alone or followed by ":" and the
+// port the server listens on.
+bool host_allowed(const std::string &host_header, int port);
+
+// The review server.
+class Review_server {
+public:
+    // `open` gives a new database connection for each request and may
+    // throw Db_error; `program` is what /api/health reports.
+    Review_server(std::function<std::unique_ptr<Database>()> open,
+        const std::string &program);
+    // Stops the server if it runs.
+    ~Review_server();
+    Review_server(const Review_server &) = delete;
+    Review_server &operator=(const Review_server &) = delete;
+
+    // Binds the address and port; a port of 0 takes any free one. Returns
+    // the port bound. Throws std::runtime_error for an address that is not
+    // a loopback one or a port that cannot be bound.
+    int bind(const std::string &address, int port);
+    // Answers requests until stop() is called. Call bind() first.
+    void serve();
+    // Makes serve() return. Safe to call from another thread or from a
+    // signal handler.
+    void stop();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace objectica

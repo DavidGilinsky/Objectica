@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -80,6 +81,7 @@
 #include "db_settings.hpp"
 #include "migrations.hpp"
 #include "night_store.hpp"
+#include "review_server.hpp"
 #endif
 
 namespace {
@@ -7174,6 +7176,128 @@ cmd_night(int argc, char **argv)
 #endif
 }
 
+// True for an address only this machine can reach: "localhost", "::1", or
+// a dotted address beginning 127. The server's own test of the same thing
+// is not in a build without the database.
+bool
+is_loopback_ok(const std::string &address)
+{
+    return address == "localhost" || address == "::1" ||
+        (address.rfind("127.", 0) == 0 &&
+        address.find_first_not_of("0123456789.") == std::string::npos);
+}
+
+#ifdef OBJ_WITH_DB
+// The server a signal is to stop; set while 'serve' runs.
+objectica::Review_server *g_serving = nullptr;
+
+// On SIGINT or SIGTERM: makes the server's serve() return.
+void
+stop_serving(int)
+{
+    if (g_serving != nullptr) {
+        g_serving->stop();
+    }
+}
+#endif
+
+// 'objectica serve' runs the review server in the foreground until it is
+// interrupted: JSON answers about the nights on record, to this machine
+// only. Read-only in this step.
+int
+cmd_serve(int argc, char **argv)
+{
+    using namespace objectica;
+    std::string observatory_option;
+    std::string address = "127.0.0.1";
+    long port = 8765;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "-h" || arg == "--help") {
+            std::cout <<
+                "Usage: objectica serve [--port <n>] [--bind <address>] "
+                "[--observatory <file>]\n\n"
+                "Runs the review server until interrupted (Ctrl-C). It "
+                "answers, as JSON, what\nis on record in Objectica's "
+                "database:\n\n"
+                "  /api/health        that it runs, and its version\n"
+                "  /api/nights        the nights on record\n"
+                "  /api/nights/<id>   1 night: frames, plate solutions, "
+                "objects\n"
+                "  /api/tracks/<id>   1 object's night: its place in "
+                "every frame\n\n"
+                "It changes nothing, and only this machine can reach it: "
+                "it binds a loopback\naddress and refuses any other. The "
+                "review pages are not built yet.\n\n"
+                "  --port <n>       the port [8765]; 0 takes any free "
+                "one\n"
+                "  --bind <address> 127.0.0.1, ::1 or localhost "
+                "[127.0.0.1]\n";
+            return EXIT_SUCCESS;
+        }
+        if (arg == "--observatory" && has_value) {
+            observatory_option = argv[++i];
+        } else if (arg == "--bind" && has_value) {
+            address = argv[++i];
+        } else if (arg == "--port" && has_value) {
+            char *rest = nullptr;
+            port = std::strtol(argv[++i], &rest, 10);
+            if (*rest != '\0' || port < 0 || port > 65535) {
+                std::cerr << "objectica serve: --port takes a number from "
+                    "0 to 65535\n";
+                return EXIT_FAILURE;
+            }
+        } else {
+            std::cerr << "objectica serve: unknown argument '" << arg
+                << "'\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (!is_loopback_ok(address)) {
+        std::cerr << "objectica serve: --bind takes 127.0.0.1, ::1 or "
+            "localhost; serving to other machines is not built\n";
+        return EXIT_FAILURE;
+    }
+#ifndef OBJ_WITH_DB
+    std::cerr << "objectica serve: this build has no database layer; it "
+        "was configured with -DOBJ_WITH_DB=OFF\n";
+    return EXIT_FAILURE;
+#else
+    try {
+        const std::string obs_path = find_observatory(observatory_option);
+        const Observatory obs =
+            obs_path.empty() ? Observatory() : load_observatory(obs_path);
+        // Once now, so that a database that cannot be used is said at
+        // the start and not at the first request.
+        open_store(obs, obs_path);
+        const Db_config config = db_config_from(obs.database,
+            std::getenv("OBJECTICA_DB_PASSWORD"));
+        Review_server server([config] {
+            return std::make_unique<Database>(config);
+        }, std::string("objectica ") + build_info().version);
+        const int bound = server.bind(address, static_cast<int>(port));
+        g_serving = &server;
+        std::signal(SIGINT, stop_serving);
+        std::signal(SIGTERM, stop_serving);
+        std::printf("%-22shttp://%s:%d/api/nights\n", "serving",
+            address == "::1" ? "[::1]" : address.c_str(), bound);
+        std::printf("%-22sthis machine only; nothing is changed; Ctrl-C "
+            "stops\n", "");
+        std::fflush(stdout);
+        server.serve();
+        g_serving = nullptr;
+        std::signal(SIGINT, SIG_DFL);
+        std::signal(SIGTERM, SIG_DFL);
+        std::printf("stopped\n");
+        return EXIT_SUCCESS;
+    } catch (const std::exception &e) {
+        std::cerr << "objectica serve: " << e.what() << "\n";
+        return EXIT_FAILURE;
+    }
+#endif
+}
+
 // 'objectica db status' says whether the database can be reached and which
 // step its tables are at; 'objectica db init' makes or updates the tables.
 // The database is named in the observatory file's database section, and
@@ -7317,6 +7441,8 @@ const Command k_commands[] = {
         cmd_db},
     {"night", "record a night's results in the database, after solving "
         "and measuring it if asked", cmd_night},
+    {"serve", "run the review server: what is on record, as JSON, to this "
+        "machine only", cmd_serve},
     {"solve", "match a frame's sources to reference stars and fit the "
         "plate solution", cmd_solve},
     {"calibrate", "apply the chosen master dark and flat to a light frame",

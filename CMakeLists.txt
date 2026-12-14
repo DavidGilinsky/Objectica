@@ -286,6 +286,17 @@ if(OBJ_WITH_DB)
         ${CMAKE_CURRENT_SOURCE_DIR}/src/store)
     target_link_libraries(obj_store PUBLIC obj_core obj_frame
         PRIVATE PkgConfig::MARIADB)
+
+    # ---- API library ----
+    # The review server: JSON answers about the nights on record, on the
+    # loopback address.
+    add_library(obj_api STATIC
+        src/api/api_queries.cpp
+        src/api/review_server.cpp)
+    target_include_directories(obj_api PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/api)
+    target_link_libraries(obj_api PUBLIC obj_store
+        PRIVATE obj_json obj_httplib)
 endif()
 
 # ---- Command-line program ----
@@ -300,7 +311,7 @@ target_compile_definitions(objectica PRIVATE
     OBJ_SOURCE_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
 
 if(OBJ_WITH_DB)
-    target_link_libraries(objectica PRIVATE obj_store)
+    target_link_libraries(objectica PRIVATE obj_store obj_api)
     target_compile_definitions(objectica PRIVATE OBJ_WITH_DB)
 endif()
 
@@ -383,8 +394,14 @@ if(OBJ_BUILD_TESTS)
         target_link_libraries(night_store_test PRIVATE obj_store)
         add_test(NAME night_store_test COMMAND night_store_test
             ${CMAKE_CURRENT_BINARY_DIR})
+        add_executable(api_test tests/api_test.cpp)
+        target_include_directories(api_test PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+        target_link_libraries(api_test PRIVATE obj_api obj_json obj_httplib
+            Threads::Threads)
+        add_test(NAME api_test COMMAND api_test)
         # These empty the same database, so they must not run together.
-        set_tests_properties(store_test night_store_test PROPERTIES
+        set_tests_properties(store_test night_store_test api_test PROPERTIES
             RESOURCE_LOCK test_database)
     endif()
     # The downloader against a web server inside the test, on loopback.
@@ -478,7 +495,7 @@ if(OBJ_BUILD_TESTS)
         # After the store's tests, which leave the test database empty, so
         # that the workflow meets tables not yet made.
         set_tests_properties(cli_selection_workflow PROPERTIES
-            DEPENDS "store_test;night_store_test")
+            DEPENDS "store_test;night_store_test;api_test")
     endif()
     # Every function has a comment directly before it. Needs only a
     # Python 3 interpreter; without one the check is left out.
