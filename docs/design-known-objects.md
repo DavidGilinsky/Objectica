@@ -711,6 +711,59 @@ not measured alike in every row. What the new fields show:
 - The 2 brightest cases, (2869) at V 15.5 on 2 nights, have mean
   residuals of 0.064 and 0.067 arcsecond.
 
+**The remainder, studied (2026-12-14).** Derived from the 850 kept
+positions of 50 object-nights (M1, M104, NGC 4438) and from synthetic
+frames; outputs and scripts under `evidence/m3/faint/`. A ratio is scatter
+over claimed uncertainty, and 1 means the claims are right.
+
+- *The fit itself is not the cause.* On synthetic stars and synthetic
+  trails of known place, each frame with its own noise and every source
+  fitted whether or not it would be detected, the ratio is 0.98 to 1.02
+  at a signal to noise of 8 or more. It rises below that: 1.05 to 1.08
+  near 6, 1.18 near 4.5, 1.35 to 1.4 near 3.3, with 4% to 8% of fits
+  beyond 3 claimed sigmas. The 1.12 to 1.16 this section reported for
+  synthetic trails came from sources that faint.
+- *Real objects do not follow that curve.* Their ratio along the motion
+  grows with brightness (1.22 below a signal to noise of 7, 1.4 to 1.55
+  above), as an error of fixed size would make it: 0.27 arcsecond added
+  in quadrature along the motion, 0.16 across.
+- *Ruled out:* an error shared by a frame's objects (correlation 0.035),
+  a drift through the night (a line taken out of each track changes
+  nothing), and the plate solution erring locally frame by frame (the
+  mean residual of reference stars within 3 arcminutes of an object
+  scatters by 0.04 arcsecond, all of it the stars' own noise). The excess
+  does not grow with trail length either.
+- *Across the motion the bulk is right.* The robust ratio is 0.97, and
+  1.04 with the 1.6% of positions beyond 3 claimed sigmas left out; those
+  few make the 1.19.
+- *Along the motion a real excess stands:* robust ratio 1.16, 1.11 with
+  the far 3.8% left out, in most object-nights (median 1.29 over the 31
+  of 8 or more positions; 11 are under 1.1). Its cause is not found.
+  Not yet tested: uneven light along the trail during an exposure.
+- *Calibration is not the cause.* The M1 night of 2025-12-15 measured
+  again from frames with the master dark taken off (72 frames, 113,823
+  hot pixels repaired in each), and 4 M104 nights with dark and flat (16
+  frames a night), give the same ratios as the raw frames: along the
+  motion 1.31 against 1.33 and 1.34 against 1.34; across it 1.13
+  against 1.14 and 1.19 against 1.29 (`evidence/m3/calibrated/`). No
+  WBPP log names these nights; the masters were the only ones in the
+  archive of each night's settings, used for this test alone.
+- *Decision (David, 2026-12-14): `report` stays as it is.* Whether to
+  widen a moving object's uncertainty along its motion by a measured
+  allowance waits for the first night taken for this purpose, with
+  exposures chosen by `targets` so that trails stay under 1 star width.
+  The archive's frames are deep-sky exposures of 300 and 600 s, a
+  different regime. To read from that night's `known --measure`: the
+  ratio along and across the motion, by brightness, and whether it
+  falls with shorter trails. A wrong clock or site height is not
+  expected to change it: a constant offset drops out of scatter about a
+  track's mean, and a line taken out of each track changed nothing.
+- *Reference stars cannot show such far values.* A source is matched to
+  its star only within about 3 claimed sigmas, so the per-frame error
+  model is tuned on a sample with its far values already removed. For
+  faint stars the robust ratio is 1.03 to 1.08; their far values are not
+  measured (open).
+
 The other 3 sequences gave nothing to measure. The 2 nights of NGC 4438
 with the 73 mm refractor reach a limiting magnitude of 16.2 to 16.3, and
 no catalogued object that bright was in the field; IC 434's 1 screened
