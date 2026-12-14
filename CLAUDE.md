@@ -362,7 +362,9 @@ David's global `~/.claude/CLAUDE.md` applies in full. What is specific here:
   a header, tests included. It says what the function does and, where the
   signature does not, the units, what comes back and what happens on bad
   input. The full description belongs at the declaration; the definition's
-  can be 1 or 2 lines.
+  can be 1 or 2 lines. `tests/check_function_comments.py` runs
+  as the `function_comments` test and fails on a definition without one;
+  it does not see members defined inside a class body or declarations.
 - **Tests** use `tests/test_util.hpp` and nothing else. FITS files for tests
   are written by `tests/fits_fixture.hpp` with invented values; a test that
   needs real frames skips itself when they are absent, so CI stays

@@ -416,6 +416,15 @@ if(OBJ_BUILD_TESTS)
             -DDIALECTS=${CMAKE_CURRENT_SOURCE_DIR}/config/dialects.json
             -DWITH_ASSIST=${OBJ_WITH_ASSIST}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selection_workflow.cmake)
+    # Every function has a comment directly before it. Needs only a
+    # Python 3 interpreter; without one the check is left out.
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME function_comments
+            COMMAND ${Python3_EXECUTABLE} -I
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_function_comments.py
+                ${CMAKE_CURRENT_SOURCE_DIR})
+    endif()
     add_test(NAME cli_master_no_files
         COMMAND objectica master -o /dev/null /no/such/folder)
     set_tests_properties(cli_master_no_files PROPERTIES WILL_FAIL TRUE)
