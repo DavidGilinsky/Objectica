@@ -8,7 +8,7 @@
                  the order of building.
   Created:       2026-12-14
   Last Modified: 2026-12-14
-  Version:       0.5 (draft; decisions made, steps 1 to 3 of 9 built)
+  Version:       0.6 (draft; decisions made, steps 1 to 4 of 9 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -575,6 +575,65 @@ caught, an id of any length accepted, changes nothing: an id too long to
 hold becomes the largest whole number, which is on no record, and the
 answer is 404 either way.
 
+### As built (step 4, 2026-12-14)
+
+The PNG writer (`src/frame/png_file.cpp`), the cutout
+(`src/api/cutout.cpp`), and 2 paths of the server
+(`src/api/frame_pictures.cpp`):
+
+- `/api/frames/<id>/cutout?ra=&dec=&size=&stretch=` gives a picture of
+  the frame around a place on the sky, as PNG.
+- `/api/frames/<id>/overlay?ra=&dec=&size=` gives what is in that
+  picture, each with its position in picture pixels: a known object's
+  predicted place and its measured one, the sources on a reference star
+  with their G, and the frame's other sources.
+
+A request names a frame by its id and never a file; the frame's file and
+its solved table are found through the database.
+
+- **A picture pixel** is 1 cell of a color mosaic, shown as the mean of
+  its 2 green pixels, or 1 pixel of a frame with no mosaic.
+- **Every picture is turned north up and east left**, by whichever of the
+  8 quarter turns and mirrors comes nearest, chosen from the plate
+  solution. Nothing is resampled. This is a change from section 7, which
+  cut frames as stored and listed rotation as an open question. The first
+  real night tried answered it: the mount changed sides partway through,
+  the later frames are stored half a turn from the earlier ones, and cut
+  as stored the stars would not have lined up. Turned, the same 3 stars
+  fall on the same picture pixels, within 1, in the first, middle and
+  last frame of that night, and the asteroid crosses the picture between
+  them (**observed**, `evidence/m4/pictures/flip_2026-12-14.txt`). A
+  camera mounted at an odd angle still shows up to 45 degrees off, and a
+  small rotation between frames is not taken out.
+- **Brightness** comes from the picture itself, not from the frame's
+  background mesh as section 7 had it: the sky is the picture's median
+  and the noise 1.4826 times the median distance from it. Black is 2
+  noise units below the sky and white `stretch` units above (12 unless
+  asked). It needs only the rows the picture covers.
+- **Only the rows needed are read**, so a picture of a 61-megapixel frame
+  on a network share took 0.04 s to make. Made once, it is kept as a file
+  under the data folder's `work/cutouts/` and given again from there in
+  0.001 s (**observed**, same file). The kept file's name holds the
+  frame's id, the start of its table's checksum, the place, the size and
+  the stretch, so a picture cut by an older solution is never given for a
+  newer one.
+- **PNG**: 8-bit gray, 1 IDAT chunk, filter type 0, written here on zlib.
+  The specification is saved as `evidence/m4/png/png-3.html`.
+
+Tests: `tests/png_file_test.cpp` reads the bytes back with a reader
+written apart from the writer, with its own CRC; a written file was also
+read by Python's image library with every pixel as given.
+`tests/cutout_test.cpp` holds the turn, the geometry and the stretch to
+frames in memory whose pixels follow a rule. `tests/api_test.cpp` asks
+the 2 paths of a small invented frame and table on disk.
+
+Fault injection (`evidence/m4/pictures/`): of 31 faults the first pass
+caught 26. The 5 it missed were all in the 2 server paths, where the
+tests asked too little: a place just off the frame's edge, another
+frame's object that would fall inside the picture, a color mosaic's
+scale, and the wording of 2 refusals. With tests for those, a rerun
+caught all 5, so all 31 are caught.
+
 ## 13. Open questions
 
 - Whether the MPC's test endpoint checks a report's content at all. It has
@@ -582,7 +641,8 @@ answer is 404 either way.
 - What the status interface allows by way of polling; to be read from the
   saved page at step 7.
 - Whether whole-pixel registration is good enough for blinking on real
-  nights, or frames need rotating.
+  nights. A mount's change of sides is handled (step 4); a small rotation
+  between frames is not, and has not been measured.
 - How much of a 61-megapixel frame a full-frame view should show and at
   what scale; cutouts come first.
 - Which header time is the true middle of an exposure. It does not block

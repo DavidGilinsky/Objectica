@@ -10,10 +10,17 @@
 // ---------------------------------------------------------------------------
 #include "review_server.hpp"
 
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 
 #include "api_queries.hpp"
+#include "frame_pictures.hpp"
 #include "httplib.h"
 #include "json.hpp"
 
@@ -41,6 +48,85 @@ id_of(const std::string &digits)
         return -1;
     }
     return std::strtoll(digits.c_str(), nullptr, 10);
+}
+
+// Text as a number, or nothing when it is not all a finite number.
+std::optional<double>
+number_of(const std::string &text)
+{
+    if (text.empty()) {
+        return std::nullopt;
+    }
+    char *rest = nullptr;
+    const double value = std::strtod(text.c_str(), &rest);
+    if (*rest != '\0' || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+// Reads a picture request from a path's id and its query. Returns the
+// fault as text when a value is missing or is not a number, else nothing.
+std::string
+read_picture_request(const httplib::Request &request, Picture_request &out)
+{
+    out.frame_id = id_of(request.matches[1]);
+    const std::optional<double> ra = number_of(request.get_param_value("ra"));
+    const std::optional<double> dec =
+        number_of(request.get_param_value("dec"));
+    if (!ra || !dec) {
+        return "ra and dec, in degrees, must be given";
+    }
+    out.ra_deg = *ra;
+    out.dec_deg = *dec;
+    if (request.has_param("size")) {
+        const std::optional<double> size =
+            number_of(request.get_param_value("size"));
+        if (!size || *size != std::floor(*size) || std::fabs(*size) > 1e6) {
+            return "size is a whole number of pixels";
+        }
+        out.size = static_cast<int>(*size);
+    }
+    if (request.has_param("stretch")) {
+        const std::optional<double> stretch =
+            number_of(request.get_param_value("stretch"));
+        if (!stretch) {
+            return "stretch is a number";
+        }
+        out.stretch = *stretch;
+    }
+    return picture_request_fault(out);
+}
+
+// The whole of a file, or nothing when it cannot be read.
+std::optional<std::string>
+file_bytes(const std::string &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    std::stringstream bytes;
+    bytes << in.rdbuf();
+    return bytes.str();
+}
+
+// Writes a file by way of a temporary name and a rename, so that a reader
+// never sees half of it. A failure is not an error: the picture is made
+// again next time.
+void
+keep_file(const std::string &path, const std::string &bytes)
+{
+    const std::string temporary = path + ".part";
+    {
+        std::ofstream out(temporary, std::ios::binary);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!out) {
+            return;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(temporary, path, ec);
 }
 
 }  // namespace
@@ -73,6 +159,9 @@ struct Review_server::Impl {
     std::string program;
     httplib::Server server;
     int port = 0;
+    bool pictures = false;
+    Dialect_table dialects;
+    std::string cache_dir;
 };
 
 // Sets the routes; nothing listens until bind() and serve().
@@ -179,12 +268,112 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
             }
             response.set_content(*found, "application/json");
         });
+
+    // A picture of a frame around a place. One made before for the same
+    // frame, solved table, place, size and stretch is given from the
+    // folder of kept pictures.
+    server.Get(R"(/api/frames/(\d+)/cutout)",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            if (!impl->pictures) {
+                response.status = 503;
+                response.set_content(error_json(
+                    "pictures are not set up in this server"),
+                    "application/json");
+                return;
+            }
+            Picture_request asked;
+            const std::string fault = read_picture_request(request, asked);
+            if (!fault.empty()) {
+                response.status = 400;
+                response.set_content(error_json(fault), "application/json");
+                return;
+            }
+            const std::unique_ptr<Database> db = impl->open();
+            std::string kept;
+            if (!impl->cache_dir.empty()) {
+                // The table's checksum is part of the name, so a picture
+                // cut by an older solution is never given for a newer.
+                const Db_value sum = db->one("SELECT table_sha256 FROM"
+                    " solution WHERE frame_id = ?",
+                    {std::to_string(asked.frame_id)});
+                if (sum && sum->size() >= 16) {
+                    char name[200];
+                    std::snprintf(name, sizeof name,
+                        "f%lld_%s_%.7f_%+.7f_%d_%.3f.png", asked.frame_id,
+                        sum->substr(0, 16).c_str(), asked.ra_deg,
+                        asked.dec_deg, asked.size, asked.stretch);
+                    kept = impl->cache_dir + "/" + name;
+                    const std::optional<std::string> bytes =
+                        file_bytes(kept);
+                    if (bytes && !bytes->empty()) {
+                        response.set_content(*bytes, "image/png");
+                        return;
+                    }
+                }
+            }
+            const Picture_answer answer =
+                frame_cutout_png(*db, impl->dialects, asked);
+            if (answer.status != 200) {
+                response.status = answer.status;
+                response.set_content(error_json(answer.body),
+                    "application/json");
+                return;
+            }
+            if (!kept.empty()) {
+                keep_file(kept, answer.body);
+            }
+            response.set_content(answer.body, "image/png");
+        });
+    server.Get(R"(/api/frames/(\d+)/overlay)",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            if (!impl->pictures) {
+                response.status = 503;
+                response.set_content(error_json(
+                    "pictures are not set up in this server"),
+                    "application/json");
+                return;
+            }
+            Picture_request asked;
+            const std::string fault = read_picture_request(request, asked);
+            if (!fault.empty()) {
+                response.status = 400;
+                response.set_content(error_json(fault), "application/json");
+                return;
+            }
+            const std::unique_ptr<Database> db = impl->open();
+            const Picture_answer answer =
+                frame_overlay_json(*db, impl->dialects, asked);
+            if (answer.status != 200) {
+                response.status = answer.status;
+                response.set_content(error_json(answer.body),
+                    "application/json");
+                return;
+            }
+            response.set_content(answer.body, "application/json");
+        });
 }
 
 // Stops the server.
 Review_server::~Review_server()
 {
     stop();
+}
+
+// Turns the frame paths on; makes the folder of kept pictures if it can.
+void
+Review_server::set_pictures(const Dialect_table &dialects,
+    const std::string &cache_dir)
+{
+    impl_->dialects = dialects;
+    impl_->cache_dir = cache_dir;
+    if (!cache_dir.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(cache_dir, ec);
+        if (ec) {
+            impl_->cache_dir.clear();
+        }
+    }
+    impl_->pictures = true;
 }
 
 // Binds a loopback address; refuses any other.

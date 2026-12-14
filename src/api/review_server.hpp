@@ -16,6 +16,15 @@
 //   /api/nights        the nights on record
 //   /api/nights/<id>   1 night: frames, solutions, objects
 //   /api/tracks/<id>   1 object's night: its row in every frame
+//   /api/frames/<id>/cutout?ra=&dec=&size=&stretch=
+//                      a picture of the frame around that place, as PNG
+//   /api/frames/<id>/overlay?ra=&dec=&size=
+//                      what is in that picture, with picture positions
+//
+// ra and dec are in degrees and must be given; size (picture pixels, 16 to
+// 1024, 256 unless given) and stretch (noise units above the sky that
+// white is, 1 to 1000, 12 unless given) may be left out. The 2 frame paths
+// answer 503 until set_pictures() has been called.
 //
 // A path not listed, or an id that is on no record, answers 404 with
 // {"error": "..."}; a database that cannot be used answers 503.
@@ -37,6 +46,7 @@
 #include <string>
 
 #include "database.hpp"
+#include "dialect.hpp"
 
 namespace objectica {
 
@@ -60,6 +70,12 @@ public:
     ~Review_server();
     Review_server(const Review_server &) = delete;
     Review_server &operator=(const Review_server &) = delete;
+
+    // Lets the frame paths answer: `dialects` reads a frame's header, and
+    // pictures made are kept as files in `cache_dir` and given again from
+    // there (an empty name keeps none). Call before serve().
+    void set_pictures(const Dialect_table &dialects,
+        const std::string &cache_dir);
 
     // Binds the address and port; a port of 0 takes any free one. Returns
     // the port bound. Throws std::runtime_error for an address that is not

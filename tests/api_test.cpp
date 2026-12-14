@@ -17,18 +17,28 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
 
 #include "api_queries.hpp"
+#include "cutout.hpp"
 #include "database.hpp"
+#include "fits_file.hpp"
+#include "fits_fixture.hpp"
 #include "httplib.h"
 #include "json.hpp"
 #include "migrations.hpp"
 #include "night_store.hpp"
+#include "png_file.hpp"
+#include "projection.hpp"
 #include "review_server.hpp"
+#include "sha256.hpp"
+#include "synth_sky.hpp"
+#include "wcs_cards.hpp"
 #include "test_util.hpp"
 
 using namespace objectica;
@@ -67,10 +77,16 @@ struct Running {
     Review_server server;
     int port = 0;
     std::thread thread;
-    // Binds and starts serving.
-    explicit Running(std::function<std::unique_ptr<Database>()> open)
+    // Binds and starts serving; with `pictures_in` not empty the frame
+    // paths answer and keep their pictures there.
+    explicit Running(std::function<std::unique_ptr<Database>()> open,
+        const std::string &pictures_in = "",
+        const Dialect_table &dialects = Dialect_table())
         : server(std::move(open), "objectica test")
     {
+        if (!pictures_in.empty()) {
+            server.set_pictures(dialects, pictures_in);
+        }
         port = server.bind("127.0.0.1", 0);
         thread = std::thread([this] {
             server.serve();
@@ -142,6 +158,17 @@ test_without_database()
             test::check(Json::parse(got->body).contains("error"),
                 "404: an error in JSON");
         }
+    }
+    // The frame paths answer 503 until pictures are set up.
+    for (const char *what : {"cutout", "overlay"}) {
+        got = client.Get(std::string("/api/frames/1/") + what +
+            "?ra=10&dec=20");
+        test::check(got && got->status == 503,
+            std::string(what) + " not set up: 503");
+        // Said before the database is asked, which here would fail.
+        test::check(got && Json::parse(got->body).at("error")
+            .get<std::string>().find("not set up") != std::string::npos,
+            std::string(what) + " not set up: and says so");
     }
     got = client.Post("/api/nights", "{}", "application/json");
     test::check(got && got->status == 404, "nothing but GET is answered");
@@ -407,16 +434,313 @@ test_server_with_database(const Db_config &config)
     test::check(got && got->status == 404, "server: an id too long 404");
 }
 
+// A request's values are checked before the database is asked: a server
+// with pictures set up and no database answers 400 for each bad value,
+// and 503 only for a request that is well formed.
+void
+test_picture_requests(const std::string &work)
+{
+    Running running([]() -> std::unique_ptr<Database> {
+        throw Db_error("database: invented failure");
+    }, work + "/api_test_pictures_none");
+    httplib::Client client("127.0.0.1", running.port);
+    for (const char *query : {"", "?ra=10", "?dec=20", "?ra=abc&dec=20",
+        "?ra=10&dec=20x", "?ra=361&dec=20", "?ra=-1&dec=20",
+        "?ra=10&dec=91", "?ra=10&dec=20&size=15", "?ra=10&dec=20&size=1025",
+        "?ra=10&dec=20&size=64.5", "?ra=10&dec=20&size=big",
+        "?ra=10&dec=20&stretch=0", "?ra=10&dec=20&stretch=1001",
+        "?ra=10&dec=20&stretch=x", "?ra=nan&dec=20", "?ra=10&dec=inf"}) {
+        for (const char *what : {"cutout", "overlay"}) {
+            const auto got = client.Get(
+                std::string("/api/frames/1/") + what + query);
+            test::check(got && got->status == 400,
+                std::string("400 for ") + what + " '" + query + "'");
+        }
+    }
+    const auto got = client.Get(
+        "/api/frames/1/cutout?ra=10&dec=20&size=64&stretch=5");
+    test::check(got && got->status == 503,
+        "a well formed request reaches the database");
+    std::error_code ec;
+    std::filesystem::remove_all(work + "/api_test_pictures_none", ec);
+}
+
+// A frame and its solved table on disk, recorded: the cutout path gives
+// the PNG of the picture cut there, keeps it, and gives it again; the
+// overlay path lists the known object and the table's sources at their
+// places in that picture; what cannot be shown answers 404.
+void
+test_pictures(Database &db, const Db_config &config,
+    const std::string &work, const std::string &dialects_path)
+{
+    db.execute("DELETE FROM frame_set");
+    const long width = 160;
+    const long height = 120;
+    const std::string frame_path = work + "/api_test_frame.fits";
+    const std::string table_path = work + "/api_test_frame.sky.fits";
+    const std::string kept = work + "/api_test_pictures";
+    std::error_code ec;
+    std::filesystem::remove_all(kept, ec);
+    // Pixel (x, y) holds 1000 + 100 y + x.
+    test::write_fits(frame_path, width, height, USHORT_IMG, false, 1000.0,
+        {});
+    // North up after a quarter turn: the y axis points east.
+    Sky_wcs wcs;
+    wcs.linear = synth::make_wcs(150.0, 20.0, static_cast<int>(width),
+        static_cast<int>(height), 2.0, 90.0, false);
+    std::vector<Card> cards = wcs_cards(wcs);
+    Card w;
+    w.key = "OBJWIDTH";
+    w.value = std::to_string(width);
+    cards.push_back(w);
+    w.key = "OBJHEIGH";
+    w.value = std::to_string(height);
+    cards.push_back(w);
+    Fits_table table;
+    table.name = "SOURCES";
+    Table_column xs, ys, star, mag;
+    xs.name = "x";
+    ys.name = "y";
+    star.name = "STAR_G";
+    mag.name = "MAG";
+    // A star at (80, 60), a source at (85, 62), a source far away.
+    xs.values = {80.0, 85.0, 5.0};
+    ys.values = {60.0, 62.0, 5.0};
+    star.values = {12.5, std::nan(""), std::nan("")};
+    mag.values = {12.4, 15.0, 16.0};
+    table.columns = {xs, ys, star, mag};
+    write_fits_table(table_path, Header(), cards, {}, table);
+
+    double ra = 0.0;
+    double dec = 0.0;
+    pixel_to_sky(wcs, 80.0, 60.0, ra, dec);
+    double object_ra = 0.0;
+    double object_dec = 0.0;
+    pixel_to_sky(wcs, 83.0, 58.0, object_ra, object_dec);
+
+    Night night = invented_night("2026-04-07");
+    night.frames[0].path = frame_path;
+    night.frames[0].table_name = "api_test_frame.sky.fits";
+    night.frames[0].table_path = table_path;
+    night.frames[0].table_sha256 = sha256_of_file(table_path);
+    night.frames[0].solution.scale_arcsec = 2.0;
+    for (Known_row &row : night.known) {
+        row.text["frame"] = "api_test_frame.sky.fits";
+    }
+    // Object (7): predicted at frame (82, 59), measured at (83, 58).
+    night.known[2].number["pred_x"] = 82.0;
+    night.known[2].number["pred_y"] = 59.0;
+    night.known[2].number["ra"] = object_ra;
+    night.known[2].number["dec"] = object_dec;
+    // The same object in another frame, predicted at a place that would
+    // be inside this frame's picture: it must not be listed here.
+    night.known[1].text["frame"] = "another.sky.fits";
+    night.known[1].number["pred_x"] = 78.0;
+    night.known[1].number["pred_y"] = 61.0;
+    record_night(db, night);
+    const std::string solved = *db.one(
+        "SELECT id FROM frame WHERE name = 'f0.fits'");
+    const std::string unsolved = *db.one(
+        "SELECT id FROM frame WHERE name = 'f1.fits'");
+
+    Running running([config] {
+        return std::make_unique<Database>(config);
+    }, kept);
+    httplib::Client client("127.0.0.1", running.port);
+    char place[120];
+    std::snprintf(place, sizeof place, "ra=%.8f&dec=%.8f", ra, dec);
+    const std::string query = std::string("?") + place +
+        "&size=32&stretch=6";
+
+    auto got = client.Get("/api/frames/" + solved + "/cutout" + query);
+    test::check(got && got->status == 200, "cutout: 200");
+    if (got) {
+        test::check_eq(got->get_header_value("Content-Type"),
+            std::string("image/png"), "cutout: a PNG");
+        // The same picture made here from the same frame: centered on
+        // pixel (80, 60) and turned so that north is up.
+        Fits_rows rows(frame_path);
+        const Cutout_geometry g = cutout_geometry(80.0, 60.0, 32, false,
+            orientation_north_up(0.0, 1.0, 1.0, 0.0));
+        const Cutout cut = cut_picture(rows, nullptr, g, 6.0);
+        test::check(got->body == png_gray(32, 32, cut.pixels),
+            "cutout: the picture cut at that place, north up");
+        // East (frame +y, 100 brighter a row) is to the left: brightness
+        // falls from left to right along a row of the picture.
+        test::check(cut.pixels[16 * 32 + 4] > cut.pixels[16 * 32 + 28],
+            "cutout: east is on the left");
+    }
+    int files = 0;
+    for (const auto &item : std::filesystem::directory_iterator(kept, ec)) {
+        files += item.path().extension() == ".png" ? 1 : 0;
+    }
+    test::check_eq(files, 1, "cutout: the picture is kept as a file");
+    const std::string first = got ? got->body : std::string();
+    // The kept file is what is given again: marked, it comes back marked.
+    for (const auto &item : std::filesystem::directory_iterator(kept, ec)) {
+        std::ofstream mark(item.path(), std::ios::binary);
+        mark << "kept copy";
+    }
+    got = client.Get("/api/frames/" + solved + "/cutout" + query);
+    test::check(got && got->body == "kept copy",
+        "cutout: asked again, the kept file is given");
+    // Another stretch is another picture.
+    got = client.Get("/api/frames/" + solved + "/cutout?" + place +
+        "&size=32&stretch=30");
+    test::check(got && got->status == 200 && got->body != first &&
+        got->body != "kept copy", "cutout: another stretch is made anew");
+
+    got = client.Get("/api/frames/" + solved + "/overlay" + query);
+    test::check(got && got->status == 200, "overlay: 200");
+    if (got) {
+        const Json o = Json::parse(got->body);
+        test::check_eq(o.at("picture").at("size").get<int>(), 32,
+            "overlay: the size");
+        test::check_eq(o.at("picture").at("arcsec_per_pixel").get<double>(),
+            2.0, "overlay: arcseconds to a picture pixel");
+        // The place was given to 8 decimals of a degree, a few hundred
+        // thousandths of a pixel here.
+        test::check(std::fabs(o.at("center").at("x").get<double>() - 16.0) <
+            1e-3 && std::fabs(o.at("center").at("y").get<double>() - 16.0) <
+            1e-3, "overlay: the place asked for is the middle pixel");
+        int stars = 0, sources = 0, predicted = 0, measured = 0;
+        for (const Json &item : o.at("items")) {
+            const std::string kind = item.at("kind");
+            const double x = item.at("x");
+            const double y = item.at("y");
+            if (kind == "star") {
+                ++stars;
+                test::check(std::fabs(x - 16.0) < 1e-6 &&
+                    std::fabs(y - 16.0) < 1e-6 && item.at("g") == 12.5,
+                    "overlay: the star at the middle, with its G");
+            } else if (kind == "source") {
+                ++sources;
+                // Frame (85, 62): 5 in x and 2 in y from the center. With
+                // y east and x north, that is 2 left and 5 up.
+                test::check(std::fabs(x - 14.0) < 1e-6 &&
+                    std::fabs(y - 11.0) < 1e-6,
+                    "overlay: a source 2 east and 5 north of the middle");
+            } else if (kind == "predicted") {
+                ++predicted;
+                // Frame (82, 59): 2 in x (north) and -1 in y (west) of
+                // the center, so 1 to the right and 2 up.
+                test::check(std::fabs(x - 17.0) < 1e-6 &&
+                    std::fabs(y - 14.0) < 1e-6 && item.at("label") == "(7)",
+                    "overlay: where the object was predicted");
+            } else if (kind == "measured") {
+                ++measured;
+                test::check(std::fabs(x - 18.0) < 1e-3 &&
+                    std::fabs(y - 13.0) < 1e-3 && item.at("kept") == true,
+                    "overlay: where it was measured");
+            }
+        }
+        test::check_eq(stars, 1, "overlay: 1 star in the picture");
+        test::check_eq(sources, 1, "overlay: 1 other source; 1 is outside");
+        test::check_eq(predicted, 1,
+            "overlay: this frame's object, not another frame's");
+        test::check_eq(measured, 1, "overlay: its measured place");
+    }
+
+    got = client.Get("/api/frames/999999/cutout" + query);
+    test::check(got && got->status == 404, "cutout: unknown frame 404");
+    got = client.Get("/api/frames/" + unsolved + "/cutout" + query);
+    test::check(got && got->status == 404, "cutout: unsolved frame 404");
+    test::check(got && Json::parse(got->body).at("error").get<std::string>()
+        .find("no plate solution") != std::string::npos,
+        "cutout: and says the frame has no plate solution");
+    // A place the plate solution can project, 20 pixels off the frame's
+    // edge.
+    double off_ra = 0.0;
+    double off_dec = 0.0;
+    pixel_to_sky(wcs, -20.0, 60.0, off_ra, off_dec);
+    char off_place[120];
+    std::snprintf(off_place, sizeof off_place, "ra=%.8f&dec=%.8f", off_ra,
+        off_dec);
+    for (const char *what : {"cutout", "overlay"}) {
+        got = client.Get("/api/frames/" + solved + "/" + what + "?" +
+            off_place + "&size=32");
+        test::check(got && got->status == 404,
+            std::string(what) + ": a place just off the frame, 404");
+    }
+    got = client.Get("/api/frames/" + unsolved + "/overlay" + query);
+    test::check(got && got->status == 404, "overlay: unsolved frame 404");
+    got = client.Get("/api/frames/" + solved +
+        "/cutout?ra=200&dec=-40&size=32");
+    test::check(got && got->status == 404, "cutout: a place off the frame");
+    if (got) {
+        test::check(Json::parse(got->body).at("error").get<std::string>()
+            .find("not on the frame") != std::string::npos,
+            "cutout: and says so");
+    }
+    // The frame's file gone: the overlay still answers, the picture not.
+    std::remove(frame_path.c_str());
+    got = client.Get("/api/frames/" + solved + "/cutout?" + place +
+        "&size=48");
+    test::check(got && got->status == 404, "cutout: no file, 404");
+    got = client.Get("/api/frames/" + solved + "/overlay?" + place +
+        "&size=48");
+    test::check(got && got->status == 200,
+        "overlay: answers without the frame's file");
+    std::remove(table_path.c_str());
+    std::filesystem::remove_all(kept, ec);
+    db.execute("DELETE FROM frame_set");
+
+    // A color mosaic: the header names the pattern, and a picture pixel
+    // is then a cell of 2 by 2 frame pixels, so 4 arcseconds here.
+    if (dialects_path.empty()) {
+        return;
+    }
+    test::write_fits(frame_path, width, height, USHORT_IMG, false, 1000.0,
+        {});
+    Card pattern;
+    pattern.key = "BAYERPAT";
+    pattern.value = "RGGB";
+    pattern.is_string = true;
+    cards.push_back(pattern);
+    write_fits_table(table_path, Header(), cards, {}, table);
+    night.frames[0].table_sha256 = sha256_of_file(table_path);
+    record_night(db, night);
+    const std::string mosaic_frame = *db.one(
+        "SELECT id FROM frame WHERE name = 'f0.fits'");
+    {
+        Running mosaic([config] {
+            return std::make_unique<Database>(config);
+        }, kept, load_dialect_table(dialects_path));
+        httplib::Client asks("127.0.0.1", mosaic.port);
+        auto shown = asks.Get("/api/frames/" + mosaic_frame + "/overlay" +
+            query);
+        test::check(shown && shown->status == 200, "mosaic overlay: 200");
+        if (shown) {
+            const Json o = Json::parse(shown->body);
+            test::check_eq(o.at("picture").at("frame_pixels_per_pixel")
+                .get<int>(), 2, "mosaic: 2 frame pixels to a picture pixel");
+            test::check_eq(o.at("picture").at("arcsec_per_pixel")
+                .get<double>(), 4.0, "mosaic: 4 arcseconds to a pixel");
+        }
+        shown = asks.Get("/api/frames/" + mosaic_frame + "/cutout" + query);
+        test::check(shown && shown->status == 200 &&
+            shown->body.substr(1, 3) == "PNG", "mosaic cutout: a PNG");
+    }
+    std::remove(frame_path.c_str());
+    std::remove(table_path.c_str());
+    std::filesystem::remove_all(kept, ec);
+    db.execute("DELETE FROM frame_set");
+}
+
 }  // namespace
 
 // Runs the tests of who may ask and of a server with no database always,
 // and the tests of real answers when OBJ_TEST_DB names a database whose
-// name ends in "_test".
+// name ends in "_test". The arguments are a folder to write small files
+// in and the dialect table, which the mosaic test needs.
 int
-main()
+main(int argc, char **argv)
 {
+    const std::string work = argc > 1 ? argv[1] : ".";
+    const std::string dialects_path = argc > 2 ? argv[2] : "";
     test_who_may_ask();
     test_without_database();
+    test_picture_requests(work);
 
     const char *spec = std::getenv("OBJ_TEST_DB");
     if (spec == nullptr || *spec == '\0') {
@@ -437,6 +761,7 @@ main()
         migrate(db);
         test_queries(db);
         test_server_with_database(config);
+        test_pictures(db, config, work, dialects_path);
         empty_database(db);
     } catch (const std::exception &e) {
         test::check(false, std::string("unexpected: ") + e.what());

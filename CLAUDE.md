@@ -224,7 +224,16 @@ the JSON (numbers as numbers, NULL as null) and `review_server.cpp` is
 the cpp-httplib server, read-only so far; `objectica serve` (port 8765).
 It binds only a loopback address and refuses a request whose Host header
 is not this machine's loopback name; keep both when adding paths, and
-give every new path a test in `tests/api_test.cpp`. The 3 tests that use the test database share the
+give every new path a test in `tests/api_test.cpp`. Step 4:
+`src/frame/png_file.cpp` writes 8-bit gray PNG on zlib (libpng is not
+linked); `src/api/cutout.cpp` cuts a picture from a frame's rows (a
+mosaic cell's 2 greens averaged), turned north up and east left by 1 of
+the 8 whole-pixel turns chosen from the plate solution, stretched from
+the picture's own sky and noise; `frame_pictures.cpp` serves it as
+`/api/frames/<id>/cutout` and lists what is in it as `.../overlay`. A
+request names a frame by id, never a file. Pictures are for looking,
+never for measuring. Do not run the tests against a database a server is
+showing someone: they empty it. The 3 tests that use the test database share the
 `test_database` resource lock; give any new one the same.
 `tests/store_test.cpp` runs its server tests only when `OBJ_TEST_DB`
 names a database ending in `_test`, which it empties; never point it at a
