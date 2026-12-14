@@ -633,6 +633,44 @@ test_application(const Ades_values &values)
                 == 1, std::string(c.what) + " leaves 9 that qualify");
         }
     }
+    // Where each object stands: 10 that qualify; then with 1 object's
+    // second night taken away, 9 and 1 that needs a night; and an object
+    // that is no near-Earth asteroid needs more than a night.
+    {
+        std::vector<Report_position> in = application_positions(10, 3);
+        Report_selection chosen = select_positions(in, options);
+        Ades_file file = build_ades(chosen.kept, obs, options, true, "");
+        std::vector<Application_object> progress;
+        check_application(file, chosen.kept, &progress);
+        long qualify = 0;
+        for (const Application_object &o : progress) {
+            qualify += o.qualifies && !o.needs_a_night ? 1 : 0;
+        }
+        test::check(progress.size() == 10 && qualify == 10 &&
+            progress[0].packed == "01000" && progress[9].packed == "01009" &&
+            progress[0].positions == std::vector<long>({3, 3}) &&
+            progress[0].near_earth && progress[0].numbered &&
+            std::fabs(progress[0].predicted_v - 17.2) < 1e-12,
+            "10 objects, each standing as it is: 3 and 3, qualifying");
+        in.erase(in.begin() + 3, in.begin() + 6);
+        for (int i = 6; i < 9; ++i) {
+            in[static_cast<std::size_t>(i)].near_earth = false;
+        }
+        chosen = select_positions(in, options);
+        file = build_ades(chosen.kept, obs, options, true, "");
+        progress.clear();
+        check_application(file, chosen.kept, &progress);
+        test::check(progress.size() == 10 && !progress[0].qualifies &&
+            progress[0].needs_a_night &&
+            progress[0].positions == std::vector<long>({3}),
+            "an object with 1 good night needs a second");
+        test::check(!progress[1].qualifies && !progress[1].needs_a_night &&
+            !progress[1].near_earth,
+            "an object that is no near-Earth asteroid needs more than a "
+            "night");
+        test::check(progress[2].qualifies && !progress[2].needs_a_night,
+            "the rest stand as before");
+    }
     // 11 objects with 1 at fault still make 10.
     {
         std::vector<Report_position> in = application_positions(11, 3);

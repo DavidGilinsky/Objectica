@@ -181,7 +181,10 @@ comes from JPL's files (`Ephemeris::moon`, `moon_from`): a target within
 30 degrees of it while it is up is left out (`--moon`), and without the
 files the list says the Moon is not considered. `exp` is the longest
 exposure that trails an object 1 star width (`exposure_for_trail`,
-`--seeing`, `--trail`). `objectica submit <report>` posts a report to the
+`--seeing`, `--trail`). In application mode `report` prints where each
+object stands (`Application_object`, filled by `check_application`) and
+names the ones needing a second night as a `targets --only` command;
+`targets --only <list>` plans for those alone. `objectica submit <report>` posts a report to the
 MPC's TEST endpoint (`src/report/submit.cpp`, `Http::post_multipart`);
 the live endpoints are not in the program. It is a rehearsal without
 `--send`, sends only a report that passes both layers of checking, takes

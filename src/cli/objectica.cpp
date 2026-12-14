@@ -3952,9 +3952,53 @@ cmd_report(int argc, char **argv)
         ->child("mpcCode")->c_str());
     std::vector<Ades_finding> extra;
     if (application) {
-        extra = check_application(file, chosen.kept);
+        std::vector<Application_object> progress;
+        extra = check_application(file, chosen.kept, &progress);
         std::printf("%-22schecked as an observatory code application\n",
             "kind");
+        // Where each object stands, which is what the next night is
+        // planned from.
+        long qualify = 0;
+        long need = 0;
+        for (const Application_object &o : progress) {
+            qualify += o.qualifies ? 1 : 0;
+            need += o.needs_a_night ? 1 : 0;
+        }
+        std::printf("%-22s%ld of the 10 objects needed qualify; %ld more "
+            "have 1 good night and need a second\n", "application",
+            qualify, need);
+        std::printf("\n%-13s %-5s %-5s %-10s %s\n", "object", "NEA", "V",
+            "positions", "stands");
+        for (const Application_object &o : progress) {
+            std::string counts;
+            for (const long n : o.positions) {
+                counts += (counts.empty() ? "" : "+") + std::to_string(n);
+            }
+            char v[16] = "?";
+            if (std::isfinite(o.predicted_v)) {
+                std::snprintf(v, sizeof v, "%.1f", o.predicted_v);
+            }
+            std::printf("%-13s %-5s %-5s %-10s %s\n",
+                unpack_designation(o.packed).value_or(o.packed).c_str(),
+                o.near_earth ? "yes" : "no", v, counts.c_str(),
+                o.qualifies ? "qualifies" : o.needs_a_night ?
+                "needs a second night" : "does not qualify; see below");
+        }
+        std::printf("positions: how many are reported on each night the "
+            "object has any\n");
+        if (need > 0) {
+            // What the next night is planned from.
+            std::string names;
+            for (const Application_object &o : progress) {
+                if (o.needs_a_night) {
+                    names += (names.empty() ? "" : ",") +
+                        unpack_designation(o.packed).value_or(o.packed);
+                }
+            }
+            std::printf("for their second night: objectica targets --date "
+                "<night> --only %s\n", names.c_str());
+        }
+        std::printf("\n");
     }
     // The PSV is checked as the MPC checks it: read back and turned into
     // XML.
@@ -3965,8 +4009,22 @@ cmd_report(int argc, char **argv)
                      "Objectica\n";
         return EXIT_FAILURE;
     }
-    const long errors =
-        print_ades_checks(file, xml, schema_path, values, extra);
+    long errors = print_ades_checks(file, xml, schema_path, values, {});
+    if (application) {
+        // The application's own rules, apart from the MPC's rules for
+        // any report.
+        long broken = 0;
+        for (const Ades_finding &f : extra) {
+            broken += f.error ? 1 : 0;
+        }
+        std::printf("%-22s%s\n", "application rules", broken > 0 ?
+            "BROKEN" : extra.empty() ? "passed" : "passed with warnings");
+        for (const Ades_finding &f : extra) {
+            std::printf("  %-8s %s\n", f.error ? "error" : "warning",
+                f.text.c_str());
+        }
+        errors += broken;
+    }
     const bool valid = errors == 0 && !no_schema;
     std::printf("%-22s%s\n", "result", errors > 0 ? "NOT VALID" :
         no_schema ? "the rules hold; the schema was not checked" : "valid");
@@ -4046,6 +4104,9 @@ cmd_targets(int argc, char **argv)
                 "(3)\n"
                 "  --trail <widths>    the trail allowed, in star widths "
                 "(1)\n"
+                "  --only <list>       only these objects, as 433,1036; the "
+                "other limits\n"
+                "                      still apply\n"
                 "  --all-orbits        not only near-Earth asteroids\n"
                 "  --unnumbered        not only numbered objects\n"
                 "  --screen            screening places only; integrate "
@@ -4077,6 +4138,19 @@ cmd_targets(int argc, char **argv)
             seeing = std::atof(argv[++i]);
         } else if (arg == "--trail" && has_value) {
             trail_widths = std::atof(argv[++i]);
+        } else if (arg == "--only" && has_value) {
+            // Designations between commas, in any form the MPC writes.
+            std::istringstream names(argv[++i]);
+            std::string name;
+            while (std::getline(names, name, ',')) {
+                const auto packed = pack_designation(name);
+                if (!packed) {
+                    std::cerr << "objectica targets: '" << name << "' is "
+                                 "not a designation of a minor planet\n";
+                    return EXIT_FAILURE;
+                }
+                options.only.push_back(*packed);
+            }
         } else if (arg == "--all-orbits") {
             options.near_earth_only = false;
         } else if (arg == "--unnumbered") {
@@ -4175,6 +4249,10 @@ cmd_targets(int argc, char **argv)
     }
     const std::vector<Target> targets =
         plan_targets(catalog, site, dark, options, leap);
+    if (!options.only.empty()) {
+        std::printf("%-22s%zu named with --only\n", "considered",
+            options.only.size());
+    }
     std::printf("%-22s%ld %s%s in the orbit file; %zu of V %.1f to %.1f "
         "stand %.0f degrees up for %.1f h or more\n", "objects", pool,
         options.numbered_only ? "numbered " : "",

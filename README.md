@@ -135,6 +135,9 @@ where a code application needs 10. With JPL's files installed it keeps
 targets 30 degrees from the Moon while the Moon is up, and gives for each
 the longest exposure that trails the object no more than 1 star width. The
 horizon's obstructions and how crowded a field is are not considered.
+For a code application, `report --application` says where each object
+stands toward the 10 needed and names those that need their second
+night, and `targets --only` plans that night for them.
 
 **The MPC's API** is off unless you turn it on in the observatory file.
 With it on, `known --measure --mpc-orbits` takes each orbit from the API

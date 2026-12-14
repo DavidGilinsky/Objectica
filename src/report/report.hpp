@@ -139,9 +139,25 @@ Ades_file build_ades(const std::vector<Report_position> &kept,
     const Observatory &observatory, const Report_options &options,
     bool application, const std::string &software);
 
+// Where 1 object stands toward a code application.
+struct Application_object {
+    std::string packed;
+    bool numbered = false;
+    bool near_earth = false;
+    double predicted_v = 0.0;       // the brightest it is predicted; NaN
+                                    // when unknown
+    std::vector<long> positions;    // on each night it has any, in order
+    bool qualifies = false;         // meets every rule
+    // It meets every rule but the 2 nights: 1 good night is in hand, and
+    // another like it would make it qualify.
+    bool needs_a_night = false;
+};
+
 // The extra rules of a code application, judged on the positions and the
-// file built from them.
+// file built from them. With `progress` given, it is filled with 1 entry
+// an object, in the order of the positions.
 std::vector<Ades_finding> check_application(const Ades_file &file,
-    const std::vector<Report_position> &kept);
+    const std::vector<Report_position> &kept,
+    std::vector<Application_object> *progress = nullptr);
 
 }  // namespace objectica

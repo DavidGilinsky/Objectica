@@ -256,6 +256,18 @@ test_targets()
         test::check(got[0].best.ns <= got[1].best.ns,
             "in order of the best time");
     }
+    // Only the objects named, under the other limits as well: 01005 is a
+    // target and is kept; 01002 is too bright and is not, though named.
+    Plan_options named;
+    named.only = {"01005", "01002"};
+    const std::vector<Target> few =
+        plan_targets(catalog, site, dark, named, leap);
+    test::check(few.size() == 1 && few[0].index == 6,
+        "only the objects named, and of those only the ones within the "
+        "limits");
+    named.only = {"09999"};
+    test::check_eq(plan_targets(catalog, site, dark, named, leap).size(),
+        std::size_t(0), "an object the file does not hold is not listed");
     options.near_earth_only = false;
     test::check_eq(plan_targets(catalog, site, dark, options, leap).size(),
         std::size_t(3), "other orbits when asked for");

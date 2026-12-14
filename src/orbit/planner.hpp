@@ -47,6 +47,7 @@
 // Units: angles in degrees unless a name says radians; times UTC.
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "orbit_file.hpp"
@@ -118,6 +119,9 @@ struct Plan_options {
     double step_minutes = 10.0;
     bool near_earth_only = true;
     bool numbered_only = true;
+    // When not empty, only objects with these packed designations are
+    // considered, under every other limit as well.
+    std::vector<std::string> only;
     unsigned threads = 0;           // 0: as many as allowed
 };
 
