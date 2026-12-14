@@ -2850,6 +2850,12 @@ cmd_solve(int argc, char **argv)
         std::printf("%-22s%zu sources found and measured in the frame; "
             "star width %.2f pixels\n", "extracted", sources.size(),
             e.psf.median_fwhm);
+        if (e.psf.unusable_share > 0.0) {
+            std::printf("%-22sover %.0f%% of the frame the star shape is "
+                "not described, and a round star\n%-22sof that width "
+                "stands in: positions there are less sure than they "
+                "claim\n", "", 100.0 * e.psf.unusable_share, "");
+        }
     } else {
         if (!output.empty() || !mask_path.empty() || gain_option != 0.0) {
             std::cerr << "objectica solve: -o, --mask and --gain go with "
@@ -3238,6 +3244,11 @@ print_psf(const objectica::Psf_field &f)
     }
     std::printf("  %-20s%.2f pixels, median; stars scatter %.2f about the "
         "description\n", "width", f.median_fwhm, f.fwhm_scatter);
+    if (f.unusable_share > 0.0) {
+        std::printf("  %-20sover %.0f%% of the frame the description gives "
+            "no shape; a round star of\n  %-20sthe median width stands in "
+            "there\n", "warning", 100.0 * f.unusable_share, "");
+    }
     std::printf("  %-20s%.3f, median\n", "elongation", f.median_elongation);
     std::printf("  %-20s%.2f, median (1 when model and noise are right)\n",
         "chi2 per pixel", f.median_reduced_chi2);

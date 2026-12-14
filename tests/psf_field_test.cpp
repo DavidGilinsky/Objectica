@@ -206,6 +206,9 @@ test_few_stars()
         65535.0f, s.detection, s.background, s.options.gain);
     const Psf_field field = measure_psf(view, s.found.sources, {});
     test::check_eq(field.order, 1, "20 stars: the degree drops to 1");
+    test::check(field.unusable_share == 0.0 &&
+        field.described_at(0.5 * k_width, 0.5 * k_height),
+        "20 stars: the description gives a shape everywhere sampled");
     const Shape_description d = describe_shape(field.family,
         field.shape_at(0.5 * k_width, 0.5 * k_height));
     test::check(std::fabs(d.fwhm - 5.0) < 0.2, "20 stars: the width at the "
@@ -240,5 +243,47 @@ main()
 {
     test_varying_shape();
     test_few_stars();
+    // A description whose polynomials give no shape somewhere still
+    // answers with a shape there: a round star of the frame's width. Here
+    // a constant description with a negative entry gives none anywhere.
+    {
+        Psf_field broken;
+        broken.family = Profile_family::Moffat;
+        broken.beta = 3.0;
+        broken.order = 0;
+        broken.width = 1000;
+        broken.height = 800;
+        broken.wxx = {-1.0};
+        broken.wxy = {0.0};
+        broken.wyy = {2.0};
+        broken.median_fwhm = 4.0;
+        test::check(!broken.described_at(500.0, 400.0),
+            "a negative entry describes no shape");
+        const Shape stand_in = broken.shape_at(500.0, 400.0);
+        const Shape_description d =
+            describe_shape(broken.family, stand_in);
+        test::check(stand_in.valid(broken.family) &&
+            std::fabs(d.fwhm - 4.0) < 1e-9 &&
+            std::fabs(d.elongation - 1.0) < 1e-9,
+            "where there is no shape, a round star of the median width "
+            "stands in");
+        // With no median yet, the width the fits started from serves.
+        broken.median_fwhm = 0.0;
+        broken.fwhm_start = 2.5;
+        test::check(std::fabs(describe_shape(broken.family,
+            broken.shape_at(1.0, 1.0)).fwhm - 2.5) < 1e-9,
+            "before a median exists, the starting width stands in");
+        // A matrix that is not positive definite though both entries are.
+        broken.wxx = {1.0};
+        broken.wxy = {3.0};
+        broken.wyy = {2.0};
+        test::check(!broken.described_at(10.0, 10.0) &&
+            broken.shape_at(10.0, 10.0).valid(broken.family),
+            "a matrix that is not positive definite is no shape either");
+        // A proper one is described, and is given back as it is.
+        broken.wxy = {0.5};
+        test::check(broken.described_at(10.0, 10.0),
+            "a positive definite matrix describes a shape");
+    }
     return test::test_result();
 }

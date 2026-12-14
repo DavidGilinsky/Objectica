@@ -295,6 +295,18 @@ What this shows:
 The whole measurement takes 1.9 seconds on a 61-megapixel frame for both
 families together, sky and source finding included.
 
+**Where the description gives no shape** (found 2026-12-14). The
+polynomials are fitted to the inverse of each star's shape matrix, and
+nothing keeps them positive definite away from the stars that held
+them. On a real frame from the 73 mm refractor, with stars 1.4 pixels
+wide, they gave no shape at 1 of 81 places sampled, and the first source
+there stopped the frame with an error. `shape_at` now answers with a
+round star of the frame's median width wherever the polynomials give
+none, `unusable_share` says over how much of the frame that is, and
+`psf` and `solve` print it. A position measured there is fitted with a
+shape that is only roughly right, so it is less sure than it claims;
+the frame's own check against the reference stars is what catches that.
+
 ### 4.5 Measuring every source
 
 Each source is then fitted with the profile's shape held to the frame's

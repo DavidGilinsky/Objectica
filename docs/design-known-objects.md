@@ -676,7 +676,13 @@ for declination -18 to +16 were installed
 (`evidence/m3/south/`). Up to 16 frames a sequence, raw: 232 of 240
 frames solved. 4 of the 8 refused had too few stars that could be fitted
 for the star shape, 1 failed with "the starting shape is not a shape",
-which is a fault to look into, and 3 left no message in the log.
+and 3 left no message in the log. That 1 was a fault, since mended: on a
+frame whose stars are 1.4 pixels wide the polynomials describing the
+star shape gave no shape at all at 1 place in 81, and the first source
+there stopped the whole frame. The description now answers with a round
+star of the frame's median width wherever it gives no shape, says over
+how much of the frame that is, and the frame solves
+(`Psf_field::shape_at`, `unusable_share`).
 
 12 sequences gave predictions: 5 nights of M104 and 7 of NGC 4438, all
 with the 185 mm refractor. 830 predicted positions, 262 found, 261 of
