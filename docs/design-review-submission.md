@@ -1,0 +1,422 @@
+<!--
+  Author:        David Gilinsky
+  File:          docs/design-review-submission.md
+  Purpose:       Design for review: how milestone 4 stores what the pipeline
+                 produces, shows it to a person in a browser, records that
+                 person's approval, and sends an approved report to the
+                 Minor Planet Center, with the decisions still to make and
+                 the order of building.
+  Created:       2026-12-14
+  Last Modified: 2026-12-14
+  Version:       0.2 (draft; decisions made, nothing built)
+  License:       GPL-3.0-or-later
+-->
+
+# Design: storage, review and submission
+
+Draft for review, as of 2026-12-14. It covers milestone 4 of the
+[architecture](architecture.md): the `store` and `api` libraries, the review
+interface, the settings and data pages, and submission to the Minor Planet
+Center (MPC) behind a person's approval. Section 11 lists the decisions
+made, and section 12 the order of building. Nothing here is built except where section 2 says so.
+
+Sources. What the sibling projects do was read from their local
+repositories on 2026-12-14 and saved as
+`evidence/m4/design/siblings_2026-12-14.txt`. What the MPC says about
+submission was saved on 2026-12-10 under `evidence/mpc/`, and the 1 post
+made so far and the status query after it are under `evidence/m4/submit/`.
+A statement marked **observed** was read from one of those files; one
+marked **derived** is a conclusion and says from what. This document has
+not had an independent review.
+
+## 1. What the milestone is for
+
+Today a night goes from frames to a checked report through 5 commands, and
+every result is a file: a source table per frame, a `KNOWN` table per night,
+a report as XML and PSV. That is enough to produce a report and not enough
+to send one, for 3 reasons the requirements give:
+
+- **R-401**: no measurement leaves the machine without an explicit approval
+  by a person. Nothing yet records an approval, so nothing may go to a live
+  endpoint.
+- **R-402 and R-403**: the person approving has to see the evidence:
+  the object in each frame, blinked, with its fit, its residuals and what
+  else is nearby. Tables of numbers on a terminal do not show whether a
+  measured "object" is a hot pixel or the wing of a star.
+- **R-404 and R-508**: who approved what, when and with which software
+  version must be on record, and sending to the live endpoint must be off
+  until enabled and then need an approval for each report.
+
+The milestone ends when the observatory code application can be reviewed in
+a browser, approved, sent to the MPC's test endpoint and then to the live
+one, with every step on record.
+
+## 2. What exists already
+
+| Piece | Where | State |
+|---|---|---|
+| Report, checked twice | `obj_report`, `objectica report` | Built (milestone 3, step 7) |
+| Application rules and progress per object | `check_application`, `report --application` | Built |
+| Residuals, clock offset, scatter against claims | `known --measure` | Built |
+| Post to the MPC's test endpoint, with a record | `obj_report/submit.cpp`, `objectica submit` | Built; the record is a JSON file under the data folder |
+| Outside data files | `obj_data`, `objectica data` | Built for the command line |
+| Calibration choices | `src/calib/selection.cpp` | Built; 1 JSON file, to move into the database |
+| HTTP server library | `third_party/httplib/httplib.h` | Vendored; used by tests only |
+| The live MPC endpoints | | Not in the program |
+
+The architecture's "progress ledger" and "residual check before sending"
+(its section 8) therefore exist as command output. Milestone 4 gives them a
+place to be kept and a page to be read on.
+
+## 3. Shape
+
+```
+  command line                          browser
+  ────────────                          ───────
+  objectica night <folder>              review pages (static HTML and
+    solve, known --measure,             JavaScript, no build step)
+    records the results     ─┐                    │
+                             ▼                    ▼
+                        ┌─────────┐   JSON   ┌─────────┐
+   files on disk ◄──────│  store  │◄────────►│   api   │  objectica serve
+   (tables, frames)     │ MariaDB │          │ httplib │  (loopback, login)
+                        └─────────┘          └─────────┘
+                             ▲                    │ cutouts as PNG,
+                             │                    │ made on request
+                        approvals, reports,       ▼
+                        submissions          report ──► test endpoint
+                                                  └───► live endpoint
+                                                        (2 locks)
+```
+
+3 new parts:
+
+- **`obj_store`**: the database layer. It records what each stage produced
+  and where the files are, and holds the records that have no file:
+  approvals, the audit trail, submissions, settings.
+- **`obj_api`**: a JSON interface over the store, and the server that
+  carries it. It also cuts pictures out of frames on request.
+- **The review interface**: static pages the server hands out, which call
+  the JSON interface.
+
+The architecture has the daemon (`objecticad`) serve the interface, and
+places the daemon at milestone 7. Milestone 4 needs a server sooner, so the
+command-line program gains `objectica serve`, which runs the same server in
+the foreground until stopped. The daemon later wraps that server with a
+job queue and a file watcher; nothing here is thrown away.
+
+## 4. Storage
+
+### 4.1 What goes in the database and what stays a file
+
+Pixels and long tables stay files, where the existing commands read and
+write them. The database holds an index of them and every record a person
+or a later stage asks questions of.
+
+| Kept as files (path and checksum in the database) | Kept in the database |
+|---|---|
+| Frames, never moved or rewritten | Frame sets and their frames: rig, night, field, filter, times, timing flags |
+| Calibrated frames and bad pixel maps | Per-frame solution summary: center, scale, scatter, stars matched, zero point, limiting magnitude, refusal reason |
+| Source tables (`SOURCES` with sky columns) | Known-object positions: one row per object per frame, as the `KNOWN` table holds them |
+| `KNOWN` tables | Tracks: one row per object per night, with its judgment and summary |
+| Reports as written (XML, PSV) | Reports: content checksum, check results, state |
+| | Review decisions per position and per track |
+| | Approvals and the audit trail |
+| | Submissions and their status |
+| | Calibration masters, rig defaults and selections (from the JSON store) |
+| | Users, sessions, settings |
+
+A row that points at a file carries the file's SHA-256, so a file changed
+behind the database's back is noticed and not silently trusted.
+
+The observatory file stays the place where sites, rigs, time rules and the
+`report` section are described. The database refers to rigs and sites by
+name. Moving that file's content into the database is not part of this
+milestone.
+
+### 4.2 Provenance
+
+Every measurement row records what produced it: frame, software version,
+catalog and its version, time rule, the plate solution's fit, and the orbit
+source. Most of these are already columns of the `KNOWN` table (step 7 of
+milestone 3 added them for the report). The store adds a hash of the
+settings that were in force.
+
+### 4.3 The database itself
+
+- MariaDB through MariaDB Connector/C, as the architecture decided. Its own
+  database, named `objectica` unless configured otherwise, sharing no table
+  with the other tools.
+- **Observed** in the sibling projects: the database layer is a build
+  option that is on by default (`SB_WITH_DB`, `NW_WITH_DB`), found through
+  `pkg_check_modules(... libmariadb)`, and StarBase keeps a
+  `schema_version` and applies `.sql` files. Objectica follows that:
+  `OBJ_WITH_DB`, on by default. With it off, every command that exists
+  today works as it does now, and `serve` and `night` say the build has no
+  database.
+- The schema is created and upgraded by the program (`objectica db init`,
+  and on `serve` start), by numbered migration steps recorded in a
+  `schema_version` table. A step is never edited after release.
+- Connection settings (host, port, database, user) come from the
+  observatory file's new `database` section. The password comes from an
+  environment variable or a file readable only by the user, never from the
+  repository and never printed (requirement R-813).
+- `objectica db import-calibration` reads the existing JSON calibration
+  store into the database once. Afterward the calibration commands read and
+  write the database when the build has one, and the JSON file otherwise.
+
+### 4.4 Tables (first cut)
+
+Names are lower case with underscores. Each table has an integer key, and
+times are UTC.
+
+| Table | One row per | Main content |
+|---|---|---|
+| `schema_version` | migration step | number, applied at |
+| `frame_set` | sequence (field, rig, night, filter, settings) | key fields, counts, state |
+| `frame` | light frame | path, checksum, mid-exposure time, time rule, timing suspect |
+| `solution` | solved frame | summary of the plate solution and brightness scale, source table path, refusal reason |
+| `known_position` | object in a frame | the `KNOWN` table's columns |
+| `track` | object on a night | positions kept, residual summary, judgment |
+| `review` | decision on a position or track | accepted or rejected, by whom, when, note |
+| `report` | report built | kind (ordinary or application), file paths, checksum, check results, state |
+| `report_position` | position in a report | which `known_position` went in |
+| `approval` | approval given | report checksum, purpose (test or live), who, when, software version |
+| `submission` | post made | endpoint, when, checksum sent, HTTP status, submission ID, later status |
+| `master`, `rig_default`, `selection` | as the JSON store holds them | |
+| `user`, `session` | login | salted PBKDF2 hash, session token |
+| `setting` | setting | name, value, changed by, changed at |
+| `audit` | action | who, when, what, on which record |
+
+## 5. The JSON interface
+
+Read-only unless marked. Paths are under `/api`.
+
+| Path | Gives or does |
+|---|---|
+| `GET /nights` | frame sets, newest first, with counts and state |
+| `GET /nights/{id}` | frames with their solution summaries; tracks with their judgments |
+| `GET /tracks/{id}` | an object's positions that night, residuals, claimed uncertainties |
+| `GET /frames/{id}/cutout?ra=&dec=&size=&stretch=` | a PNG cut from the frame (section 7) |
+| `GET /frames/{id}/overlay?...` | what is in that cutout: known objects, reference stars, sources, each with pixel position and label |
+| `POST /review` (changes) | accept or reject a position or a track, with a note |
+| `GET /reports`, `GET /reports/{id}` | reports with their check results and the text of both forms |
+| `POST /reports` (changes) | build a report from accepted tracks |
+| `POST /reports/{id}/approve` (changes) | record an approval for the test or the live endpoint |
+| `POST /reports/{id}/submit` (changes) | post it, if approved |
+| `GET /submissions` | what was sent and what came back |
+| `GET /application` | the code application's ledger: each object and where it stands toward the 10 needed |
+| `GET /data`, `POST /data/{set}/fetch` | the outside data sets and their state; start a fetch |
+| `GET /settings`, `PUT /settings/{name}` | settings, each outside service separately |
+| `POST /login`, `POST /logout` | a session |
+
+Every path that changes something needs a session, writes an `audit` row,
+and refuses when the record it acts on has changed since the page was
+loaded.
+
+## 6. The review interface
+
+Static HTML and JavaScript with no build step, as in the sibling projects.
+5 pages:
+
+1. **Nights.** Each sequence with what was found in it and what awaits a
+   decision.
+2. **A night.** Its frames (solved or refused, and why) and its objects:
+   predicted, found, residual summary, the ratio of scatter to claimed
+   uncertainty, the clock offset the night implies.
+3. **An object on a night** (the review page). Cutouts of every frame
+   centered on a fixed point of the sky, so that stars stay still and the
+   object moves when the frames are blinked. Beside them: the predicted
+   place and the measured one marked in each frame, the fit and its trail,
+   the residual of each position along and across the motion, and anything
+   catalogued nearby. Each position can be rejected with a reason, and the
+   track accepted or rejected as a whole. Controls for blink rate, zoom,
+   contrast and inversion (R-403).
+4. **A report.** The positions chosen, the result of both layers of
+   checking, the text as it will be sent, the application's ledger when it
+   is one, and the buttons section 8 describes.
+5. **Settings and data.** Each outside service with its switch, off by
+   default; the outside data sets with their state and a fetch button
+   (R-608, R-813).
+
+Annotation (R-405 to R-408) is drawn by the browser over the picture from
+the overlay list, as the architecture has it, so labels can be switched by
+kind without fetching the picture again. Exporting an annotated view as an
+image file is left to step 8 and may slip to a later milestone.
+
+## 7. Pictures for the browser
+
+A frame is 61 megapixels of 16-bit data from a color mosaic; a browser
+needs small 8-bit pictures.
+
+- **Cutouts are made on request** from the frame (the calibrated one when
+  there is one) and cached on disk under the work tree. A review page of 20
+  frames at 256 pixels square is 20 small files.
+- **What is shown** is the detection image's kind of picture: the 2 green
+  pixels of each mosaic cell averaged, at half the frame's resolution. It
+  is for looking, never for measuring.
+- **Stretch**: sky level and noise come from the frame's background mesh,
+  and the picture runs from a little below sky to a chosen number of noise
+  units above it, so faint objects show and every frame of a blink has the
+  same look.
+- **Registration for blinking**: each frame's cutout is centered on the
+  same sky position through that frame's plate solution, shifted by whole
+  pixels. Rotation between frames of 1 night is ignored (**derived:** the
+  archive's sequences are taken with the same camera angle; to be checked
+  on real frames in step 5).
+- **Format**: PNG, 8-bit gray. See decision 3.
+
+## 8. Approval and sending
+
+### 8.1 States of a report
+
+```
+  built ──► checked ──► approved for test ──► sent to test
+                                                   │
+                        approved for live ◄────────┘
+                               │
+                               ▼
+                         sent to live ──► status known
+```
+
+- A report that fails either layer of checking cannot be approved.
+- An approval names the report by the SHA-256 of what will be sent. If the
+  report is rebuilt, its checksum changes and the approval no longer
+  applies.
+- Approval for the test endpoint and approval for the live one are separate
+  records.
+
+### 8.2 The 2 locks on the live endpoint
+
+1. **A setting**, off when installed, that enables live submission at all.
+   Turning it on is itself an audited action.
+2. **An approval for each report**, as above, given by a logged-in person on
+   the report page after the report has been to the test endpoint.
+
+The live endpoints' addresses enter the program in this milestone, in the
+1 function that posts, which refuses unless both locks are open for the
+checksum it is asked to send. The test endpoint keeps working without
+either lock, as `objectica submit` does today, but still only with
+`--send` or an approval for test.
+
+### 8.3 What else is refused
+
+- A position that was already sent to the live endpoint is not sent again.
+  The `submission` and `report_position` tables say which were.
+- A report whose positions include one a reviewer rejected.
+- An application report that does not meet the application's rules, unless
+  it is marked as not an application.
+
+### 8.4 After sending
+
+- The answer (HTTP status and submission ID) is recorded as it came.
+- **Observed** (`evidence/m4/submit/status/`): the MPC's submission status
+  interface answered "not found" for the ID the test endpoint gave, 8
+  minutes after the post. Status is therefore asked only for live
+  submissions.
+- For those, status is asked at intervals within what the MPC's page
+  allows, and each answer is recorded. The page's limits are to be read
+  from the saved copy (`evidence/mpc/docs__mpc-ops-docs_apis_submission-status.html`)
+  when step 7 is built, not stated here from memory.
+- The contact address the MPC's form requires stays where it is now: an
+  environment variable or the observatory file, never printed or recorded.
+
+## 9. Who can reach it
+
+- `objectica serve` listens on the loopback address unless told otherwise,
+  so by default only programs on the same machine can reach it.
+- Changing anything needs a login. Passwords are stored as salted
+  PBKDF2-HMAC-SHA256 hashes and sessions as random tokens (**observed** in
+  StarBase's `src/auth/password.hpp`). The first user is created on the
+  command line (`objectica user add`).
+- Reading may be allowed without login on the loopback address; see
+  decision 5.
+- Serving beyond the machine (TLS, as the siblings do with a self-signed
+  certificate) is left to the daemon's milestone.
+
+## 10. Testing
+
+- **The store** is tested against a real MariaDB server. **Observed**: the
+  siblings' CI starts a `mariadb:11` service container. Objectica's CI
+  gains the same, and the store's tests run when `OBJ_TEST_DB` names a
+  database the test may create tables in and drop. Without it they skip,
+  so the tests still pass on a machine with no server.
+- **Migrations**: each step is tested from an empty database and from the
+  step before it.
+- **The interface**: a server started inside the test on the loopback
+  address, as `download_test` does, with requests made through the existing
+  `Http` doorway.
+- **The locks**: the tests that matter most. Each way of sending to the
+  live endpoint without both locks is tried and must fail, against a
+  stand-in endpoint on the loopback address. No test contacts the MPC. The
+  function that posts takes its addresses from a table the tests replace,
+  as `submit_test_root` does today.
+- **Pictures**: a PNG the code writes is read back by an independent reader
+  in the test and compared pixel for pixel.
+- **The pages**: `node --check` on each script (**observed** in StarBase's
+  CI). Behavior in a browser is tested by hand against a checklist kept
+  with the pages.
+- Fault injection as before: each fault alone, from a passing baseline.
+
+## 11. Decisions
+
+Already made, in the architecture's section 13: MariaDB with Connector/C;
+cpp-httplib and nlohmann/json; every report to the test endpoint first;
+live submission off until enabled and then approved per report; each
+outside service a separate setting, off by default.
+
+Decided by David on 2026-12-14, each as recommended:
+
+1. **A server before the daemon.** Add `objectica serve` now and let the
+   daemon wrap it at milestone 7. The alternative, bringing the daemon
+   forward, would also bring the job queue, the file watcher and
+   packaging.
+2. **How results reach the database.** A command, `objectica night
+   <folder>`, runs solve and `known --measure` over a night and records
+   everything. Starting and watching jobs from the browser is the
+   daemon's work.
+3. **Writing PNG.** Write a small 8-bit gray PNG writer here on zlib, which
+   is already linked (about 100 lines, with a reference test), in keeping
+   with the choices made for linear algebra, SHA-256 and the Earth's
+   orientation. libpng is not linked.
+4. **The database optional at build.** `OBJ_WITH_DB`, on by default, as the
+   siblings do.
+5. **Reading without login.** On the loopback address, pages can be read
+   without a login and any change needs one.
+6. **Where derived pictures go.** A work tree under the data folder
+   (`<data dir>/work/`), cleared safely at any time.
+7. **What an approval means for the application.** One approval covers the
+   whole application report, not each object, since the MPC receives it
+   as 1 submission.
+
+## 12. Order of building
+
+Each step ends with something that runs and is tested.
+
+| Step | Delivers |
+|---|---|
+| 1 | `obj_store`: connection, migrations, `objectica db init` and `db status`; CI with a database service |
+| 2 | Frame sets, frames, solutions, known positions and tracks in the store; `objectica night <folder>` records a night; the calibration store imported |
+| 3 | `obj_api` and `objectica serve`: the read-only paths, on the loopback address |
+| 4 | The PNG writer and cutouts, with the overlay list |
+| 5 | The nights, night and object pages, with blinking; tried on the archive's nights |
+| 6 | Login, review decisions, the audit trail; reports built from accepted tracks; the report page |
+| 7 | Approval, the 2 locks, the live endpoints, status polling, refusal of resends |
+| 8 | The settings and data pages; annotation controls |
+| 9 | The whole path rehearsed on archive nights against the test endpoint |
+
+The live endpoint is first used only when qualifying nights exist and David
+says so.
+
+## 13. Open questions
+
+- Whether the MPC's test endpoint checks a report's content at all. It has
+  returned a receipt and nothing more (**observed**, 2026-12-14).
+- What the status interface allows by way of polling; to be read from the
+  saved page at step 7.
+- Whether whole-pixel registration is good enough for blinking on real
+  nights, or frames need rotating.
+- How much of a 61-megapixel frame a full-frame view should show and at
+  what scale; cutouts come first.
+- Which header time is the true middle of an exposure. It does not block
+  this milestone and has to be settled before a live submission.

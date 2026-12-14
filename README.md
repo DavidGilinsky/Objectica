@@ -678,6 +678,9 @@ review:
   step measured.
 - [docs/design-extraction-solving.md](docs/design-extraction-solving.md):
   the design of milestone 2, with its decisions and build steps.
+- [docs/design-review-submission.md](docs/design-review-submission.md):
+  the design of milestone 4 (the database, the review interface, approval
+  and submission), a first draft with nothing built.
 
 ## License
 
