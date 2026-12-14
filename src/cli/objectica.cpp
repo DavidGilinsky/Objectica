@@ -7209,6 +7209,7 @@ cmd_serve(int argc, char **argv)
 {
     using namespace objectica;
     std::string observatory_option;
+    std::string dialects_option;
     std::string address = "127.0.0.1";
     long port = 8765;
     for (int i = 0; i < argc; ++i) {
@@ -7226,7 +7227,13 @@ cmd_serve(int argc, char **argv)
                 "  /api/nights/<id>   1 night: frames, plate solutions, "
                 "objects\n"
                 "  /api/tracks/<id>   1 object's night: its place in "
-                "every frame\n\n"
+                "every frame\n"
+                "  /api/frames/<id>/cutout?ra=&dec=   a picture of the "
+                "frame around a place\n"
+                "                     on the sky (degrees), as PNG; "
+                "size= and stretch= adjust it\n"
+                "  /api/frames/<id>/overlay?ra=&dec=  what is in that "
+                "picture\n\n"
                 "It changes nothing, and only this machine can reach it: "
                 "it binds a loopback\naddress and refuses any other. The "
                 "review pages are not built yet.\n\n"
@@ -7238,6 +7245,8 @@ cmd_serve(int argc, char **argv)
         }
         if (arg == "--observatory" && has_value) {
             observatory_option = argv[++i];
+        } else if (arg == "--dialects" && has_value) {
+            dialects_option = argv[++i];
         } else if (arg == "--bind" && has_value) {
             address = argv[++i];
         } else if (arg == "--port" && has_value) {
@@ -7276,6 +7285,10 @@ cmd_serve(int argc, char **argv)
         Review_server server([config] {
             return std::make_unique<Database>(config);
         }, std::string("objectica ") + build_info().version);
+        // Pictures of frames, kept under the data folder once made.
+        server.set_pictures(
+            load_dialect_table(find_dialect_table(dialects_option)),
+            find_data_dir("", obs.data.dir) + "/work/cutouts");
         const int bound = server.bind(address, static_cast<int>(port));
         g_serving = &server;
         std::signal(SIGINT, stop_serving);

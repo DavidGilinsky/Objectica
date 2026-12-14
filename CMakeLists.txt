@@ -104,13 +104,14 @@ add_library(obj_frame STATIC
     src/frame/dialect.cpp
     src/frame/fits_file.cpp
     src/frame/observatory.cpp
+    src/frame/png_file.cpp
     src/frame/utc_time.cpp
     src/frame/xisf_file.cpp)
 target_include_directories(obj_frame PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/frame)
 target_link_libraries(obj_frame
     PUBLIC obj_warnings
-    PRIVATE obj_json PkgConfig::CFITSIO PkgConfig::LIBXML2)
+    PRIVATE obj_json PkgConfig::CFITSIO PkgConfig::LIBXML2 ZLIB::ZLIB)
 
 # ---- Calibration library ----
 # Which masters belong to a light frame, and applying them.
@@ -292,10 +293,12 @@ if(OBJ_WITH_DB)
     # loopback address.
     add_library(obj_api STATIC
         src/api/api_queries.cpp
+        src/api/cutout.cpp
+        src/api/frame_pictures.cpp
         src/api/review_server.cpp)
     target_include_directories(obj_api PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src/api)
-    target_link_libraries(obj_api PUBLIC obj_store
+    target_link_libraries(obj_api PUBLIC obj_store obj_solve
         PRIVATE obj_json obj_httplib)
 endif()
 
@@ -373,6 +376,13 @@ if(OBJ_BUILD_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/config/ades_values.json
             ${CMAKE_CURRENT_BINARY_DIR})
     endforeach()
+    # The PNG writer, read back by a reader written apart from it.
+    add_executable(png_file_test tests/png_file_test.cpp)
+    target_include_directories(png_file_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(png_file_test PRIVATE obj_frame ZLIB::ZLIB)
+    add_test(NAME png_file_test COMMAND png_file_test
+        ${CMAKE_CURRENT_BINARY_DIR})
     add_executable(run_program_test tests/run_program_test.cpp)
     target_include_directories(run_program_test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -394,12 +404,19 @@ if(OBJ_BUILD_TESTS)
         target_link_libraries(night_store_test PRIVATE obj_store)
         add_test(NAME night_store_test COMMAND night_store_test
             ${CMAKE_CURRENT_BINARY_DIR})
+        add_executable(cutout_test tests/cutout_test.cpp)
+        target_include_directories(cutout_test PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+        target_link_libraries(cutout_test PRIVATE obj_api)
+        add_test(NAME cutout_test COMMAND cutout_test)
         add_executable(api_test tests/api_test.cpp)
         target_include_directories(api_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)
         target_link_libraries(api_test PRIVATE obj_api obj_json obj_httplib
-            Threads::Threads)
-        add_test(NAME api_test COMMAND api_test)
+            PkgConfig::CFITSIO Threads::Threads)
+        add_test(NAME api_test COMMAND api_test
+            ${CMAKE_CURRENT_BINARY_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/config/dialects.json)
         # These empty the same database, so they must not run together.
         set_tests_properties(store_test night_store_test api_test PROPERTIES
             RESOURCE_LOCK test_database)
