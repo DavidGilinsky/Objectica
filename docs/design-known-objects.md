@@ -668,6 +668,49 @@ trail fit catching light the star fit left out.
   first pass (23 faults: 13, 5, 3 missed, 2 not compiled) found that a
   fit of bare sky could have been used, which that check now prevents.
 
+#### Beyond the M1 field (2026-12-14)
+
+The 15 archive sequences south of declination +17, never run before,
+were solved and measured with the frames after the star catalog's bands
+for declination -18 to +16 were installed
+(`evidence/m3/south/`). Up to 16 frames a sequence, raw: 232 of 240
+frames solved. 4 of the 8 refused had too few stars that could be fitted
+for the star shape, 1 failed with "the starting shape is not a shape",
+which is a fault to look into, and 3 left no message in the log.
+
+12 sequences gave predictions: 5 nights of M104 and 7 of NGC 4438, all
+with the 185 mm refractor. 830 predicted positions, 262 found, 261 of
+those measured as trails.
+
+| | M1 field (step 6 and 6a) | M104 | NGC 4438 | The 12 together |
+|---|---|---|---|---|
+| Found at V 17 to 18 | 63% | 85% | 77% | 80% |
+| Found at V 18 to 19 | 30% | 19% | 19% | 19% |
+| Cases of 3 or more positions | 46 | 16 | 11 | 27 |
+| Median of the cases' mean residuals | 0.215" | 0.259" | 0.205" | 0.245" |
+| Scatter over claimed uncertainty, along the motion | 1.22 to 1.28 | 1.31 | 1.18 | 1.26 |
+| The same across the motion | 1.16 | 1.19 | 1.26 | 1.22 |
+
+The M1 column's first 3 rows are from step 6's run without trail fits
+and its last 2 from step 6a's 2 nights with them, so the columns are
+not measured alike in every row. What the new fields show:
+
+- With trail fits the excess along the motion is no larger than across
+  it, in 2 more fields. The trail fix holds beyond the field it was
+  found in.
+- About 1.2 remains in both directions, as on the M1 nights and on
+  synthetic trails. It is the same in every field tried, which points
+  at how a faint source's uncertainty is stated and not at any 1
+  field.
+- The 2 brightest cases, (2869) at V 15.5 on 2 nights, have mean
+  residuals of 0.064 and 0.067 arcsecond.
+
+The other 3 sequences gave nothing to measure. The 2 nights of NGC 4438
+with the 73 mm refractor reach a limiting magnitude of 16.2 to 16.3, and
+no catalogued object that bright was in the field; IC 434's 1 screened
+object was not on a frame. So the known-object path is still untried on
+any rig but the 185 mm refractor.
+
 ### 5.2 By stacking along the motion
 
 An object too faint for 1 frame can be measured in a stack of frames shifted
