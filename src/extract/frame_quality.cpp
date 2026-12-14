@@ -5,7 +5,7 @@
 //                sources: a frame in which the telescope moved during the
 //                exposure shows every star twice, the same step apart.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -30,6 +30,9 @@ struct Step {
 
 }  // namespace
 
+// Counts the steps between pairs of bright sources on 2 offset grids,
+// takes the commonest, and calls the frame doubled when enough of the
+// brightest sources have a partner that step away.
 Frame_quality
 judge_frame(const std::vector<Source> &sources,
     const Quality_options &options)

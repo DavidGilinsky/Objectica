@@ -5,7 +5,7 @@
 //                keywords other software reads (tangent plane with SIP
 //                distortion), and back from a header.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -20,6 +20,7 @@ namespace objectica {
 
 namespace {
 
+// A card holding a number, written with 16 significant digits.
 Card
 number_card(const std::string &key, double value, const std::string &comment)
 {
@@ -32,6 +33,7 @@ number_card(const std::string &key, double value, const std::string &comment)
     return card;
 }
 
+// A card holding a whole number.
 Card
 count_card(const std::string &key, long value, const std::string &comment)
 {
@@ -42,6 +44,7 @@ count_card(const std::string &key, long value, const std::string &comment)
     return card;
 }
 
+// A card holding text, marked as a string.
 Card
 text_card(const std::string &key, const std::string &value,
     const std::string &comment)
@@ -54,6 +57,7 @@ text_card(const std::string &key, const std::string &value,
     return card;
 }
 
+// A card holding a logical value, T or F.
 Card
 flag_card(const std::string &key, bool value, const std::string &comment)
 {
@@ -93,6 +97,8 @@ is_term_key(const std::string &key)
 
 }  // namespace
 
+// The tangent-plane keywords, then the SIP terms when the order is 2 or
+// more, then the reverse terms when there are any.
 std::vector<Card>
 wcs_cards(const Sky_wcs &wcs)
 {
@@ -158,6 +164,7 @@ wcs_cards(const Sky_wcs &wcs)
     return cards;
 }
 
+// The projection's cards followed by the OBJ keywords of the solution.
 std::vector<Card>
 solution_cards(const Plate_solution &solution,
     const std::string &catalog_name, double epoch_year)
@@ -188,6 +195,8 @@ solution_cards(const Plate_solution &solution,
     return cards;
 }
 
+// True for a key in the list of projection and OBJ keywords, or a SIP
+// term.
 bool
 is_solution_key(const std::string &key)
 {
@@ -207,6 +216,10 @@ is_solution_key(const std::string &key)
     return is_term_key(key);
 }
 
+// Reads CRVAL, CRPIX and the CD matrix, then the SIP terms when CTYPE1
+// says there are any. Nothing when a needed keyword is missing or not
+// finite, or the SIP orders are missing, unequal or outside 2 to 5.
+// Reverse terms are read only if their orders agree and are 1 to 6.
 std::optional<Sky_wcs>
 wcs_from_header(const Header &header)
 {

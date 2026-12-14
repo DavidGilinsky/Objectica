@@ -4,7 +4,7 @@
 // Purpose:       Reading, asking for and keeping orbits from the Minor
 //                Planet Center's API. See mpc_api.hpp.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -31,6 +31,7 @@ using Json = nlohmann::json;
 constexpr double k_deg = 3.14159265358979323846 / 180.0;
 constexpr const char *k_default_url = "https://data.minorplanetcenter.net/api";
 
+// The number under that key, or NaN when the key is absent or holds no number.
 double
 number_or_nan(const Json &object, const char *key)
 {
@@ -40,6 +41,7 @@ number_or_nan(const Json &object, const char *key)
     return object.at(key).get<double>();
 }
 
+// The text under that key, or "" when the key is absent or holds no text.
 std::string
 text_or_empty(const Json &object, const char *key)
 {
@@ -49,6 +51,7 @@ text_or_empty(const Json &object, const char *key)
     return object.at(key).get<std::string>();
 }
 
+// The whole file, or none when it cannot be opened.
 std::optional<std::string>
 read_text(const std::string &path)
 {
@@ -61,6 +64,7 @@ read_text(const std::string &path)
     return text.str();
 }
 
+// Seconds on the steady clock, for spacing requests.
 double
 steady_seconds()
 {
@@ -70,6 +74,10 @@ steady_seconds()
 
 }  // namespace
 
+// Reads the first orbit of the answer: angles to radians, the epoch to a Julian
+// date, the mean motion from the semimajor axis and the Gaussian constant.
+// Throws std::runtime_error when the answer is refused or a part it needs is
+// missing.
 Mpc_orbit
 parse_mpc_orbit(const std::string &response_text)
 {
@@ -178,11 +186,15 @@ parse_mpc_orbit(const std::string &response_text)
     return out;
 }
 
+// Keeps a reference to the doorway and a copy of the settings.
 Mpc_orbits::Mpc_orbits(Http &http, Mpc_orbit_settings settings)
     : http_(http), settings_(std::move(settings))
 {
 }
 
+// Returns the kept answer when it is young enough. Otherwise asks the API,
+// after waiting out pause_s since the last request, and keeps the answer on
+// disk only when it reads as the orbit asked for.
 std::optional<Mpc_orbit>
 Mpc_orbits::get(const std::string &packed, std::string &note)
 {

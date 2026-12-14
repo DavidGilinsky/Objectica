@@ -8,7 +8,7 @@
 //                precision is lost. Sources, units, validity and accuracy
 //                are stated at each declaration.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -85,6 +85,7 @@ public:
     // No value before 1972-01-01.
     std::optional<Tai_utc> lookup(Utc_time utc) const;
 
+    // The number of entries in the table.
     std::size_t size() const;
 
     // The first instant the table does not vouch for.
@@ -92,6 +93,7 @@ public:
 
     // The last entry: the instant it began and its TAI - UTC.
     Utc_time last_change() const;
+    // TAI - UTC of the last entry, in seconds; 0 for an empty table.
     int last_value() const;
 
 private:
@@ -125,6 +127,7 @@ Julian_date ut1_from_utc(Utc_time utc, double ut1_minus_utc);
 // difference found over 1990 to 2060 is in tests/time_scales_test.cpp.
 double tdb_minus_tt(Julian_date tt);
 
+// The same instant in TDB: the TT date with tdb_minus_tt added.
 Julian_date tdb_from_tt(Julian_date tt);
 
 }  // namespace objectica

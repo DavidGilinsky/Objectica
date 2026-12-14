@@ -3,7 +3,7 @@
 // File:          src/extract/detection.cpp
 // Purpose:       Builds the detection image from a calibrated frame.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -15,6 +15,10 @@
 
 namespace objectica {
 
+// A monochrome frame is copied; on a mosaic each 2 x 2 cell's 2 green
+// pixels are averaged into 1 detection pixel. A detection pixel is flagged
+// when any frame pixel behind it is bad or saturated. Throws also when the
+// frame or the bad pixel map has the wrong number of pixels.
 Detection_image
 make_detection_image(const Image &frame, const Cfa_layout *layout,
     const std::vector<std::uint8_t> *bad_flags, float saturation,

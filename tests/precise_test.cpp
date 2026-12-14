@@ -11,7 +11,7 @@
 //                sides share the starting ellipse and nothing after it.
 //                The tests against JPL's files are in assist_test.cpp.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -49,6 +49,11 @@ const Elements k_cases[] = {
     make_elements(0.9200, 0.1900, 3.30, 204.4, 126.4, 180.0, 2461200.5),
 };
 
+// For 5 orbits at 4 dates the state's place must equal heliocentric_position,
+// its velocity the numerical rate of change of the position, and its speed
+// the energy the semimajor axis implies, also when the mean motion is
+// rounded. The Gaussian constant must agree with Horizons' value for the
+// Sun, and a parabola is refused.
 void
 test_state_on_ellipse()
 {
@@ -145,6 +150,9 @@ two_body_view(const Stand_in &world, const Elements &el,
     return predict_two_body(shifted, h, g, o);
 }
 
+// Stage 2 through the stand-in ephemeris, from a site at 3 instants, must
+// agree with the two-body prediction of the same body in place, distances,
+// light time, magnitude and phase angle.
 void
 test_against_two_body()
 {
@@ -196,6 +204,10 @@ test_against_two_body()
     test::check(worst_phase < 1.0e-7, "the phase angle agrees");
 }
 
+// The starting state must be the ellipse's state moved to the barycenter at
+// the epoch in TDB. The observer must be on TDB, at the site's place from
+// site_in_gcrs, turned by UT1 - UTC, and marked when the leap second table
+// does not cover the instant; an instant before 1972 is refused.
 void
 test_start_and_observer()
 {
@@ -271,6 +283,10 @@ test_start_and_observer()
     test::check(threw, "an instant before 1972 is refused");
 }
 
+// The state predict_precise hands back must be at the instant the light
+// left, and going on from it must give the same place as starting over.
+// sky_motion must give the same rate and direction from either end, and no
+// absolute magnitude gives no magnitude.
 void
 test_arrived()
 {
@@ -314,6 +330,8 @@ test_arrived()
         "no absolute magnitude gives no magnitude");
 }
 
+// Opening JPL files that are not there must be refused, with a message that
+// names the file, or says the build has no ASSIST.
 void
 test_no_files()
 {
@@ -337,6 +355,7 @@ test_no_files()
 
 }  // namespace
 
+// Runs the stage 2 tests that need no data file.
 int
 main()
 {

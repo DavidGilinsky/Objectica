@@ -7,7 +7,7 @@
 //                star field with the catalog cache that holds the field.
 //                Usage: make_test_frames <folder>.
 // Created:       2026-12-10
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -27,6 +27,9 @@
 
 namespace {
 
+// The header cards every invented frame shares (camera, scope, RGGB pattern,
+// filter, gain, focal length in mm, pixel size in microns), with the frame
+// type, exposure in seconds and DATE-OBS given.
 std::vector<test::Fixture_card>
 cards(const std::string &type, double exposure, const std::string &date)
 {
@@ -50,6 +53,8 @@ cards(const std::string &type, double exposure, const std::string &date)
 
 }  // namespace
 
+// Writes the invented frames, the catalog cache and the GRAPPA3E folder under
+// the folder named by the 1 argument.
 int
 main(int argc, char **argv)
 {

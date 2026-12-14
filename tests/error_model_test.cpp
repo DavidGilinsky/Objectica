@@ -6,7 +6,7 @@
 //                left alone, claims that are too large not shrunk, and the
 //                cases with too little to go on.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -48,6 +48,7 @@ make_sample(unsigned seed, int count, double scale, double floor, int wild)
     return s;
 }
 
+// Claims that are right give a ratio of 1 and are left nearly alone.
 void
 test_right_claims()
 {
@@ -65,6 +66,9 @@ test_right_claims()
         "a claim of 0.5 stays near 0.5");
 }
 
+// Errors of 1.5 times the claim with a floor of 0.05 give that factor and floor
+// back and a ratio of 1 afterwards. A floor alone is found as one, and 200 wild
+// residuals in 8000 change the result little.
 void
 test_factor_and_floor()
 {
@@ -139,6 +143,9 @@ test_never_shrinks()
         std::to_string(after.ratio_before));
 }
 
+// No residuals, or only 7, give a model that is not checked and leaves claims
+// alone, with the reason. 40 give a factor and no floor, and claims of 0 or
+// less and residuals that are no number are left out of the count.
 void
 test_too_little()
 {
@@ -171,6 +178,8 @@ test_too_little()
 
 }  // namespace
 
+// Runs the error model tests on samples drawn with fixed seeds. Takes no
+// arguments.
 int
 main()
 {

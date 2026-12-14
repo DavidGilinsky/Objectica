@@ -10,7 +10,7 @@
 //                saved Horizons tables (tests/precise_reference.hpp), which
 //                share no code with Objectica, ASSIST or REBOUND.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -61,12 +61,15 @@ constexpr double k_phase_limit_deg = 0.006;
 // arcsecond per hour on a motion of 89.
 constexpr double k_rate_limit = 0.5;
 
+// The length of a vector.
 double
 length(const Vec3 &v)
 {
     return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
 
+// Meters between a state's position and the position in the first 3 numbers of
+// a reference row.
 double
 apart_m(const State &s, const double row[6])
 {
@@ -74,6 +77,7 @@ apart_m(const State &s, const double row[6])
         s.position[2] - row[2]});
 }
 
+// A reference row of 6 numbers as a state: position, then velocity.
 State
 state_of(const double row[6])
 {
@@ -83,11 +87,15 @@ state_of(const double row[6])
     return s;
 }
 
+// A SIGINT handler that does nothing, for test_carried to find again after an
+// integration.
 void
 handler_for_test(int)
 {
 }
 
+// Opening a file that is missing, or one that is not an SPK kernel (written
+// into the folder work and removed), throws with a message saying which.
 void
 test_refusals(const std::string &work)
 {
@@ -115,6 +123,9 @@ test_refusals(const std::string &work)
     std::remove(junk.c_str());
 }
 
+// The Earth from JPL's files is within k_earth_limit_m of each saved Horizons
+// state, and a time far outside the files is refused both for the Earth and for
+// carrying a body.
 void
 test_earth(const Ephemeris &jpl)
 {
@@ -143,6 +154,10 @@ test_earth(const Ephemeris &jpl)
     test::check(threw, "and so is carrying a body there");
 }
 
+// Eros carried from Horizons' first state to its 3 later ones lands within
+// k_carried_limit_m and returns to its start within k_closure_limit_m. The
+// SIGINT handler installed before is back afterwards, and 4 threads integrating
+// at once get the same bits as 1.
 void
 test_carried(const Ephemeris &jpl)
 {
@@ -200,6 +215,10 @@ test_carried(const Ephemeris &jpl)
     test::check(same, "integrations from several threads agree to the bit");
 }
 
+// Eros predicted from the reference site at each saved instant agrees with
+// Horizons in place, distances, light-time, phase angle, magnitude and motion
+// on the sky (from 2 predictions 1 minute apart), within the limits above. From
+// the Earth's center the place must be more than 1 arcsecond off.
 void
 test_from_site(const Ephemeris &jpl)
 {
@@ -286,6 +305,9 @@ test_from_site(const Ephemeris &jpl)
 
 }  // namespace
 
+// Runs the refusals with argv[1] as the folder for a scratch file (the current
+// one by default), and the tests against JPL's de440.bsp and sb441-n16.bsp when
+// OBJ_TEST_JPL names their folder. Skips everything in a build without ASSIST.
 int
 main(int argc, char **argv)
 {

@@ -6,7 +6,7 @@
 //                finite differences, and the mean over a pixel against a
 //                fine grid.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -24,6 +24,8 @@ using namespace objectica;
 const Profile_family k_families[2] = {Profile_family::Moffat,
     Profile_family::Gaussian};
 
+// Both profiles summed over a square of 601 pixels a side must hold a total
+// light of 1, to 2 parts in 10000.
 void
 test_total_light()
 {
@@ -43,6 +45,10 @@ test_total_light()
     }
 }
 
+// A shape made from a width, elongation and angle must describe itself with
+// the same values, and fall to half its peak half a width out along each
+// axis. A round star has a = c and b = 0; an elongation below 1, a form not
+// positive definite, and a Moffat exponent of 1 are refused.
 void
 test_width_there_and_back()
 {
@@ -173,6 +179,8 @@ test_mean_over_pixel()
 
 }  // namespace
 
+// Runs the profile tests: total light, widths, slopes, and the mean over a
+// pixel.
 int
 main()
 {

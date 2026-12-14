@@ -22,7 +22,7 @@
 //                record for step 5 in docs/design-known-objects.md, and the
 //                limits stated at each function below.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -54,7 +54,9 @@ public:
     virtual ~Ephemeris() = default;
     // Throw std::out_of_range for a time the source does not cover.
     virtual State sun(double t) const = 0;
+    // The Earth's state at t.
     virtual State earth(double t) const = 0;
+    // The Moon's state at t.
     virtual State moon(double t) const = 0;
     // A massless body carried from its state at t0 to each time, in the
     // order given, forward or back. Throws std::runtime_error when the

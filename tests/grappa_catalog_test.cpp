@@ -6,7 +6,7 @@
 //                from invented files and compared with the stars put in,
 //                and what is said when a file is missing or damaged.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -28,6 +28,7 @@ using namespace objectica;
 
 namespace {
 
+// True when got is within tolerance of want.
 bool
 near(double got, double want, double tolerance)
 {
@@ -156,6 +157,10 @@ test_round_trip()
         near(back.ruwe, 0.95, 1e-9), "magnitudes, motion and RUWE");
 }
 
+// grappa_zone_path gives the file of a square degree, with 1 file for each
+// polar cap. The 10 archives of grappa_bands cover every directory once with
+// declinations that follow from the directory numbers, and grappa_band_of names
+// the archive a file comes in.
 void
 test_paths_and_bands()
 {
@@ -247,6 +252,10 @@ test_zones()
         static_cast<std::size_t>(1), "a field at the pole needs the cap");
 }
 
+// count invented stars in a box about (ra, dec) that reaches spread degrees
+// each way on the sky, of G from 9 to 21, with proper motions up to 200 mas a
+// year either way. Every 11th has no proper motion or RUWE, every 13th no BP,
+// every 17th no G, and every 19th is marked duplicated.
 std::vector<Catalog_row>
 invented_stars(unsigned seed, double ra, double dec, double spread, int count)
 {
@@ -357,6 +366,10 @@ test_cone()
         "the MPC's name for the early third release");
 }
 
+// A cone needing a file that is not there is refused, naming the file's
+// archive, and grappa_band_state counts a band's files present. A file that is
+// no whole number of 52-byte records, and a catalog with no folder set, are
+// refused.
 void
 test_missing()
 {
@@ -419,6 +432,8 @@ test_missing()
 
 }  // namespace
 
+// Runs the GRAPPA3E tests on records and files written here in temporary
+// folders. Takes no arguments.
 int
 main()
 {

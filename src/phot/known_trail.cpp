@@ -4,7 +4,7 @@
 // Purpose:       The trail of an object of known motion on the detector,
 //                its fit, and the fit on the sky. See known_trail.hpp.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -32,6 +32,9 @@ step_on_sky(double ra_a, double dec_a, double ra_b, double dec_b,
 
 }  // namespace
 
+// Projects the 2 ends of the segment and returns the pixel distance and
+// direction between them. Not ok for a negative length, a place at a pole,
+// or an end that has no image.
 Trail_on_frame
 trail_on_frame(const Sky_wcs &wcs, double ra_deg, double dec_deg,
     double pa_deg, double length_arcsec)
@@ -59,6 +62,8 @@ trail_on_frame(const Sky_wcs &wcs, double ra_deg, double dec_deg,
     return out;
 }
 
+// Starts a fit from the frame's shape at (x, y) with the trail's length
+// and direction held; a negative length is taken as 0.
 Fit_result
 fit_known_trail(const Frame_view &frame, const Psf_field &psf, double x,
     double y, double flux, double length_px, double angle_deg)
@@ -76,6 +81,8 @@ fit_known_trail(const Frame_view &frame, const Psf_field &psf, double x,
     return fit_source(frame, start, options);
 }
 
+// Places the position on the sky and carries the pixel covariance through
+// the local slopes of the solution.
 Fit_on_sky
 fit_on_sky(const Sky_wcs &wcs, double x, double y, double sigma_x,
     double sigma_y, double rho)
@@ -108,6 +115,8 @@ fit_on_sky(const Sky_wcs &wcs, double x, double y, double sigma_x,
     return out;
 }
 
+// Removes factor^2 x old_var from the total's square and puts factor^2 x
+// new_var in its place; a negative new_var counts as 0.
 double
 exchange_fit_part(double total, double factor, double old_var,
     double new_var)

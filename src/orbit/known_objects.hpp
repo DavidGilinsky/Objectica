@@ -37,7 +37,7 @@
 //                where the default comes from. An orbit worse than that
 //                shows as a mean residual, not as noise.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -197,6 +197,9 @@ struct Object_summary {
     double sigma_clock_s = std::numeric_limits<double>::quiet_NaN();
 };
 
+// The summary of 1 object's kept measurements. `prediction_sigma_arcsec`
+// enters the clock offset's uncertainty only. With none kept the count is 0
+// and the rest keep the defaults above.
 Object_summary summarize_object(const std::vector<Known_measurement> &track,
     double prediction_sigma_arcsec);
 

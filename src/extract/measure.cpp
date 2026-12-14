@@ -4,7 +4,7 @@
 // Purpose:       Measures each source and converts the list to and from a
 //                table.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -275,6 +275,8 @@ double Source::*const k_members[k_first_integer] = {&Source::x, &Source::y,
     &Source::elongation, &Source::angle_deg, &Source::trail_length,
     &Source::trail_angle_deg, &Source::chi2};
 
+// A source's value for a table column, by the column's index in
+// `k_columns`.
 double
 field(const Source &s, int column)
 {
@@ -284,6 +286,8 @@ field(const Source &s, int column)
     return column == k_first_integer ? s.pixels : s.flags;
 }
 
+// Sets the member behind a table column; the 2 integer columns are
+// rounded to the nearest whole number.
 void
 set_field(Source &s, int column, double value)
 {
@@ -298,6 +302,8 @@ set_field(Source &s, int column, double value)
 
 }  // namespace
 
+// Measures the sources in parallel, then counts the outcomes from their
+// flags.
 Measure_result
 measure_sources(const Frame_view &frame, const std::vector<Candidate> &found,
     const Psf_field &psf, const Measure_options &options)
@@ -335,6 +341,7 @@ measure_sources(const Frame_view &frame, const std::vector<Candidate> &found,
     return out;
 }
 
+// Builds the SOURCES table, 1 column for each name in `k_columns`.
 Fits_table
 sources_to_table(const std::vector<Source> &sources)
 {
@@ -354,6 +361,8 @@ sources_to_table(const std::vector<Source> &sources)
     return table;
 }
 
+// Reads the sources from a table's columns, found by name. Extra columns
+// are ignored.
 std::vector<Source>
 sources_from_table(const Fits_table &table)
 {

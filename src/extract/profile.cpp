@@ -4,7 +4,7 @@
 // Purpose:       Evaluates the star profiles and converts between the fit's
 //                shape parameters and width, elongation and angle.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -32,12 +32,15 @@ half_q(Profile_family family, double beta)
 
 }  // namespace
 
+// The family's name as text.
 std::string
 profile_family_name(Profile_family family)
 {
     return family == Profile_family::Moffat ? "Moffat" : "Gaussian";
 }
 
+// Tests that a, c and the determinant are positive and, for a Moffat, that
+// beta is above 1.
 bool
 Shape::valid(Profile_family family) const
 {
@@ -47,6 +50,8 @@ Shape::valid(Profile_family family) const
     return family == Profile_family::Gaussian || beta > 1.0;
 }
 
+// Turns the 2 widths into the quadratic form's values along the axes and
+// rotates them by the angle.
 Shape
 make_shape(Profile_family family, double fwhm_major, double elongation,
     double angle_deg, double beta)
@@ -72,6 +77,8 @@ make_shape(Profile_family family, double fwhm_major, double elongation,
     return s;
 }
 
+// Finds the widths from the eigenvalues of [[a, b], [b, c]] and the angle
+// of the major axis, in [0, 180).
 Shape_description
 describe_shape(Profile_family family, const Shape &shape)
 {
@@ -101,6 +108,7 @@ describe_shape(Profile_family family, const Shape &shape)
     return d;
 }
 
+// Evaluates the Gaussian or Moffat formula and its analytic slopes.
 Profile_point
 profile_at(Profile_family family, const Shape &s, double dx, double dy)
 {
@@ -140,6 +148,8 @@ profile_at(Profile_family family, const Shape &s, double dx, double dy)
     return p;
 }
 
+// The value at the pixel's center, or with `fine` the weighted mean over
+// 9 points inside the pixel.
 Profile_point
 profile_over_pixel(Profile_family family, const Shape &shape, double dx,
     double dy, bool fine)

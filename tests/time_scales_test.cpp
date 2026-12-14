@@ -6,7 +6,7 @@
 //                TDB against ERFA, TDB against JPL Horizons, and the
 //                2-part Julian date.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -28,6 +28,8 @@ namespace {
 constexpr double k_tt_limit_s = 1.0e-9;            // found 1.9e-11
 constexpr double k_tdb_limit_s = 15.0e-6;          // found 9.3e-6
 
+// The UTC instant the text names. Text that does not parse is recorded as a
+// failed check and gives a default Utc_time.
 Utc_time
 utc(const std::string &text)
 {
@@ -36,6 +38,10 @@ utc(const std::string &text)
     return t ? *t : Utc_time();
 }
 
+// The built-in leap second table must have 28 rows, give ERFA's TAI - UTC at
+// every reference instant, nothing before 1972, step at the midnight of
+// 2017-01-01 to the nanosecond, and vouch for its value through June 2027
+// only.
 void
 test_built_in_table()
 {
@@ -72,6 +78,9 @@ test_built_in_table()
     test::check_eq(later.seconds, 37, "the last value is still given");
 }
 
+// A table read from text in the USNO file's layout must skip the row before
+// 1972, take up a new row, and be confirmed until the date given. Text with
+// no rows, rows out of order and a fraction of a second are refused.
 void
 test_table_from_text()
 {
@@ -128,6 +137,9 @@ test_table_from_text()
     test::check(threw, "a fraction of a second is refused");
 }
 
+// The 2-part Julian date of a UTC instant must have a midnight as its day
+// part, also before 1970; add_seconds and centuries_since_j2000 must give
+// the worked values.
 void
 test_julian_date()
 {
@@ -149,6 +161,9 @@ test_julian_date()
     test::check_eq(centuries_since_j2000(century), 1.0, "1 century");
 }
 
+// At every reference instant TT, TDB - TT and UT1 must match ERFA within the
+// limits above, and 2 UTC stamps 1 s apart across the leap second at the end
+// of 2016 must be 2 s apart in TT.
 void
 test_tt_and_tdb()
 {
@@ -212,6 +227,8 @@ test_tdb_against_horizons()
 
 }  // namespace
 
+// Runs the time scale tests: the leap second tables, the Julian date, TT and
+// TDB against ERFA, and TDB against Horizons.
 int
 main()
 {

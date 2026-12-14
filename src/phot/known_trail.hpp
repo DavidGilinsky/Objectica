@@ -6,7 +6,7 @@
 //                from the orbit, the fit with both held, and the fit's
 //                place and uncertainty on the sky.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -74,6 +74,9 @@ struct Fit_on_sky {
     double var_dec = 0.0;
 };
 
+// `sigma_x` and `sigma_y` are in pixels and `rho` is their correlation.
+// The sky's motion for a step of 1 pixel is taken by differences across
+// the pixel.
 Fit_on_sky fit_on_sky(const Sky_wcs &wcs, double x, double y,
     double sigma_x, double sigma_y, double rho);
 

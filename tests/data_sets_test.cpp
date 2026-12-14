@@ -9,7 +9,7 @@
 //                record and the digest check, who is sent a contact
 //                address, and the leap second table from fetched files.
 // Created:       2026-12-11
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -30,6 +30,7 @@ using namespace objectica;
 
 namespace {
 
+// Writes the bytes to the file, replacing what it held.
 void
 write_file(const std::string &path, const std::string &bytes)
 {
@@ -37,6 +38,7 @@ write_file(const std::string &path, const std::string &bytes)
     out << bytes;
 }
 
+// The whole file as bytes.
 std::string
 read_file(const std::string &path)
 {
@@ -67,6 +69,8 @@ const char *k_tai_utc =
     " 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X"
     " 0.0      S\n";
 
+// The opening of an IERS Bulletin C with that statement about a leap second in
+// it.
 std::string
 bulletin(const std::string &statement)
 {
@@ -101,6 +105,9 @@ const char *k_orbits =
     "  0.2301234  0.26751234   2.3861234  0 E2026-AB1  7000  80 1990-2026"
     " 0.55 M-v 3Ek Objectica  0000 (7) Invented                20261101\n";
 
+// The registry holds 6 sets, among them JPL's 2 files that never change, the
+// orbit file that does, and the Earth, leap and report schema sets. Every
+// address is https and no 2 files share a name.
 void
 test_registry()
 {
@@ -134,6 +141,9 @@ test_registry()
     }
 }
 
+// find_data_dir takes the option first, then OBJECTICA_DATA, the observatory
+// file's setting, the XDG data folder and the home folder. Changes those
+// environment variables.
 void
 test_data_dir()
 {
@@ -155,6 +165,10 @@ test_data_dir()
         "then the home folder");
 }
 
+// The contact address goes to addresses on jpl.nasa.gov and to no other,
+// look-alikes included, and to none when none was entered. Only the JPL set's
+// files are on JPL's servers, and a source given by file name replaces that
+// file's address alone.
 void
 test_contact()
 {
@@ -194,6 +208,9 @@ test_contact()
         "the others keep theirs");
 }
 
+// parse_bulletin_c reads whether a leap second comes, at the end of which
+// month, and how far that vouches (6 months past the month named). A text with
+// no usable statement is refused.
 void
 test_bulletin()
 {
@@ -228,6 +245,9 @@ test_bulletin()
     }
 }
 
+// describe_content recognizes each kind of file by its content (written to a
+// scratch file in dir) and says what it holds, and refuses a file of the wrong
+// kind, a schema or list lacking a part, and a web page under every name.
 void
 test_content(const std::string &dir)
 {
@@ -344,6 +364,12 @@ test_content(const std::string &dir)
     std::filesystem::remove(path);
 }
 
+// fetch_file through file:// addresses under root: a first fetch installs and
+// records the file, a file that never changes is not fetched twice, a damaged
+// or cut file fails the check and is mended, an unfinished download is
+// continued and a stale part discarded, a file put by hand is recorded without
+// fetching, and a bad or absent download leaves the installed file alone. A
+// file that changes is fetched anew each time.
 void
 test_fetch(const std::string &root)
 {
@@ -494,6 +520,10 @@ test_fetch(const std::string &root)
     std::filesystem::remove_all(other);
 }
 
+// The leap second table from fetched files under root: none without files, the
+// bulletin setting how far it vouches, a later bulletin preferred to the
+// built-in table, and a bulletin announcing a second the table lacks not used
+// until the table holds it.
 void
 test_leap_table(const std::string &root)
 {
@@ -555,6 +585,8 @@ test_leap_table(const std::string &root)
 
 }  // namespace
 
+// Runs the data set tests in a work folder made under argv[1] (the current
+// folder by default) and removed at the end.
 int
 main(int argc, char **argv)
 {

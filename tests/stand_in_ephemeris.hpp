@@ -7,7 +7,7 @@
 //                ASSIST, so stage 2 and what is built on it can be tested
 //                with no data files.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -28,6 +28,9 @@ using namespace objectica;
 constexpr double k_deg = 3.14159265358979323846 / 180.0;
 constexpr double k_j2000 = 2451545.0;
 
+// Elements from a (au), e, the 4 angles in degrees (stored in radians) and
+// the epoch as a Julian date in TT. The mean motion, radians a day, comes
+// from the semimajor axis and the Gaussian constant.
 inline Elements
 make_elements(double a, double e, double incl_deg, double node_deg,
     double peri_deg, double mean_deg, double epoch)
@@ -44,12 +47,14 @@ make_elements(double a, double e, double incl_deg, double node_deg,
     return el;
 }
 
+// The length of a vector.
 inline double
 length(const Vec3 &v)
 {
     return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
 
+// The vector a - b.
 inline Vec3
 difference(const Vec3 &a, const Vec3 &b)
 {
@@ -63,6 +68,9 @@ difference(const Vec3 &a, const Vec3 &b)
 // attraction.
 class Stand_in : public Ephemeris {
 public:
+    // The Sun at t days from J2000: on a straight line from near the
+    // barycenter, at a constant velocity. Positions are in au, velocities in au
+    // a day.
     State
     sun(double t) const override
     {
@@ -73,6 +81,9 @@ public:
         return s;
     }
 
+    // The Earth at t days from J2000: the Sun's place with the approximate
+    // Earth's added, and the Sun's velocity. Refuses a t of 20000 days or more
+    // from J2000.
     State
     earth(double t) const override
     {
@@ -99,6 +110,9 @@ public:
         return s;
     }
 
+    // The body's state at each of `times` (days from J2000), stepped on
+    // from the state `start` at t0 and from each time to the next, by
+    // steps of 0.02 day at most.
     std::vector<State>
     propagate(const State &start, double t0,
         const std::vector<double> &times) const override
@@ -125,6 +139,7 @@ public:
         return out;
     }
 
+    // What this ephemeris calls itself.
     std::string
     description() const override
     {
@@ -137,6 +152,8 @@ private:
         Vec3 a;
     };
 
+    // The rates of change of a state at t: its velocity, and the acceleration
+    // toward the Sun where the Sun is at t.
     Rate
     rate(const State &s, double t) const
     {
@@ -146,6 +163,7 @@ private:
         return {s.velocity, {f * d[0], f * d[1], f * d[2]}};
     }
 
+    // The state moved on by h days at the rates k.
     static State
     advanced(const State &s, const Rate &k, double h)
     {
@@ -157,6 +175,7 @@ private:
         return out;
     }
 
+    // 1 fourth-order Runge-Kutta step of h days from the state s at t.
     State
     step(const State &s, double t, double h) const
     {

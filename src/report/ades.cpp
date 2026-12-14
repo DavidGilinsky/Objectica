@@ -4,7 +4,7 @@
 // Purpose:       Writing and reading ADES as XML and PSV, and printing
 //                numbers the way ADES asks. See ades.hpp.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -23,6 +23,7 @@ namespace objectica {
 
 namespace {
 
+// The text without the blanks, tabs and line ends at either end.
 std::string
 trimmed(const std::string &text)
 {
@@ -35,6 +36,7 @@ trimmed(const std::string &text)
     return text.substr(first, last - first + 1);
 }
 
+// The text with &, < and > replaced by their XML entities.
 std::string
 xml_escaped(const std::string &text)
 {
@@ -58,6 +60,8 @@ xml_escaped(const std::string &text)
     return out;
 }
 
+// Appends 1 line to out: the element with its value escaped, indented 2 spaces
+// a level.
 void
 element(std::string &out, int level, const std::string &name,
     const std::string &value)
@@ -66,6 +70,7 @@ element(std::string &out, int level, const std::string &name,
     out += "<" + name + ">" + xml_escaped(value) + "</" + name + ">\n";
 }
 
+// Appends the opening tag on its own line, indented 2 spaces a level.
 void
 open_tag(std::string &out, int level, const std::string &name)
 {
@@ -73,6 +78,7 @@ open_tag(std::string &out, int level, const std::string &name)
     out += "<" + name + ">\n";
 }
 
+// Appends the closing tag on its own line, indented 2 spaces a level.
 void
 close_tag(std::string &out, int level, const std::string &name)
 {
@@ -80,6 +86,7 @@ close_tag(std::string &out, int level, const std::string &name)
     out += "</" + name + ">\n";
 }
 
+// The field's place in ades_optical_order(), or -1 when it is not there.
 int
 order_of(const std::string &field)
 {
@@ -88,6 +95,7 @@ order_of(const std::string &field)
     return at == order.end() ? -1 : static_cast<int>(at - order.begin());
 }
 
+// The node's text content, trimmed; "" when it has none.
 std::string
 node_text(xmlNodePtr node)
 {
@@ -100,12 +108,14 @@ node_text(xmlNodePtr node)
     return trimmed(text);
 }
 
+// The node's name as a string.
 std::string
 node_name(xmlNodePtr node)
 {
     return reinterpret_cast<const char *>(node->name);
 }
 
+// True when any child of the node is an element.
 bool
 has_element_child(xmlNodePtr node)
 {
@@ -117,6 +127,8 @@ has_element_child(xmlNodePtr node)
     return false;
 }
 
+// The line cut at every '|', each piece trimmed. A line with no bar gives 1
+// piece.
 std::vector<std::string>
 split_bars(const std::string &line)
 {
@@ -148,6 +160,7 @@ is_keyword_record(const std::vector<std::string> &tokens)
 
 }  // namespace
 
+// The value of the first child of that name, or null.
 const std::string *
 Ades_group::child(const std::string &wanted) const
 {
@@ -159,6 +172,7 @@ Ades_group::child(const std::string &wanted) const
     return nullptr;
 }
 
+// The text of the first field of that name, or null.
 const std::string *
 Ades_record::find(const std::string &wanted) const
 {
@@ -170,6 +184,7 @@ Ades_record::find(const std::string &wanted) const
     return nullptr;
 }
 
+// The text of the first field of that name, or "" when there is none.
 std::string
 Ades_record::get(const std::string &wanted) const
 {
@@ -177,6 +192,7 @@ Ades_record::get(const std::string &wanted) const
     return value == nullptr ? std::string() : *value;
 }
 
+// The first group of the block's context with that name, or null.
 const Ades_group *
 Ades_block::group(const std::string &wanted) const
 {
@@ -188,6 +204,7 @@ Ades_block::group(const std::string &wanted) const
     return nullptr;
 }
 
+// The field names of an optical observation, in the schema's order.
 const std::vector<std::string> &
 ades_optical_order()
 {
@@ -203,6 +220,9 @@ ades_optical_order()
     return order;
 }
 
+// The file as XML text: 1 obsBlock a block, holding its obsContext and its
+// obsData. Values are escaped; a group with no children is written as 1 element
+// with its value.
 std::string
 write_ades_xml(const Ades_file &file)
 {
@@ -238,6 +258,9 @@ write_ades_xml(const Ades_file &file)
     return out;
 }
 
+// The file as PSV text: the version line, then for each block its header lines,
+// 1 line of column names and 1 line a record. Every column but the last is
+// padded to its widest cell.
 std::string
 write_ades_psv(const Ades_file &file)
 {
@@ -306,6 +329,10 @@ write_ades_psv(const Ades_file &file)
     return out;
 }
 
+// Parses XML text with libxml2, with network access off. Throws
+// std::runtime_error when the text is not well-formed, the root is not 'ades',
+// an element stands where it may not, or a block mixes kinds of observation. A
+// block with no records is "optical".
 Ades_file
 read_ades_xml(const std::string &text)
 {
@@ -404,6 +431,10 @@ read_ades_xml(const std::string &text)
     return file;
 }
 
+// Parses PSV text line by line. Blank lines are skipped, and an empty cell
+// gives the record no field. Throws std::runtime_error for a line out of place,
+// a record whose cells do not match the column names, or a missing version
+// line.
 Ades_file
 read_ades_psv(const std::string &text)
 {
@@ -500,6 +531,8 @@ read_ades_psv(const std::string &text)
     return file;
 }
 
+// The time as format_utc prints it with that many decimals of a second, with
+// "Z" added. Throws std::invalid_argument outside 0 to 6 decimals.
 std::string
 ades_time(Utc_time when, int decimals)
 {
@@ -509,6 +542,8 @@ ades_time(Utc_time when, int decimals)
     return format_utc(when, decimals) + "Z";
 }
 
+// The decimals a value of that uncertainty takes, from 0 to `most`. Throws
+// std::invalid_argument when sigma is not finite or not above 0.
 int
 ades_decimals(double sigma, int most)
 {
@@ -522,6 +557,9 @@ ades_decimals(double sigma, int most)
     return std::max(0, std::min(most, digits));
 }
 
+// The value in fixed notation with that many decimals. A negative value that
+// prints as all zeros loses its sign. Throws std::invalid_argument when the
+// value is not finite.
 std::string
 ades_fixed(double value, int decimals)
 {
@@ -538,6 +576,8 @@ ades_fixed(double value, int decimals)
     return out;
 }
 
+// The value rounded to 2 significant figures and printed in fixed notation.
+// Throws std::invalid_argument when it is not finite or not above 0.
 std::string
 ades_uncertainty(double value)
 {
@@ -555,6 +595,9 @@ ades_uncertainty(double value)
     return ades_fixed(rounded, std::max(0, 1 - exponent));
 }
 
+// Counts the digits of a printed number from its first nonzero one; with no
+// decimal point, trailing zeros are left out. 0 for text that is all zeros, or
+// holds anything but digits, 1 point and a leading sign.
 int
 significant_figures(const std::string &text)
 {
@@ -587,6 +630,7 @@ significant_figures(const std::string &text)
     return static_cast<int>(digits.size());
 }
 
+// The count of characters after the first '.', or 0 with no point.
 int
 decimals_of(const std::string &text)
 {

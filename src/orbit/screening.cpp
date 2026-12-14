@@ -6,7 +6,7 @@
 //                model and the screening of a whole orbit file on all cores. See
 //                screening.hpp.
 // Created:       2026-12-11
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -31,12 +31,14 @@ constexpr double k_rad_to_arcsec = 180.0 * 3600.0 / k_pi;
 // The WGS 84 equatorial radius, meters, as in site_position.cpp.
 constexpr double k_earth_radius_m = 6378137.0;
 
+// a less b, component by component.
 Vec3
 minus(const Vec3 &a, const Vec3 &b)
 {
     return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
 
+// The scalar product of a and b.
 double
 dot(const Vec3 &a, const Vec3 &b)
 {
@@ -59,6 +61,9 @@ constexpr Drift_row k_drift[] = {
 
 }  // namespace
 
+// The approximate Earth at the instant in TT, plus the site's vector when one
+// is given, with UT1 - UTC and the pole taken as 0. Without a site the Earth's
+// radius is added to the stated error.
 Observer
 approximate_observer(Utc_time utc, const Geodetic *site,
     const Leap_table &leap_seconds)
@@ -85,6 +90,8 @@ approximate_observer(Utc_time utc, const Geodetic *site,
     return out;
 }
 
+// The H, G magnitude from the 2 phase functions; distances in au, phase in
+// radians.
 double
 hg_magnitude(double h, double g, double r_au, double delta_au,
     double phase_rad)
@@ -96,6 +103,9 @@ hg_magnitude(double h, double g, double r_au, double delta_au,
         2.5 * std::log10((1.0 - g) * phi1 + g * phi2);
 }
 
+// The place on the ellipse as the observer sees it after 4 passes of
+// light-time, the first with none: right ascension, declination, distances,
+// phase and magnitude.
 Sky_prediction
 predict_two_body(const Elements &elements, double h, double g,
     const Observer &observer)
@@ -136,6 +146,8 @@ predict_two_body(const Elements &elements, double h, double g,
     return out;
 }
 
+// The angle in degrees between 2 places given in degrees, by the haversine
+// formula.
 double
 sky_separation_deg(double ra1_deg, double dec1_deg, double ra2_deg,
     double dec2_deg)
@@ -148,6 +160,9 @@ sky_separation_deg(double ra1_deg, double dec1_deg, double ra2_deg,
     return 2.0 * std::asin(std::sqrt(std::min(1.0, h))) / k_degree;
 }
 
+// The drift for the size of the span, from the rows above: growing as the
+// square of the span under the first row, and by a power law between rows and
+// beyond the last.
 double
 two_body_drift_arcsec(double span_days, bool near_earth)
 {
@@ -170,6 +185,9 @@ two_body_drift_arcsec(double span_days, bool near_earth)
     return value(a) * std::pow(span / a.days, slope);
 }
 
+// The rate from the separation of the 2 places over the size of `minutes`, and
+// the position angle from the differences east and north, reversed when
+// `minutes` is negative.
 void
 sky_motion(const Sky_prediction &first, const Sky_prediction &second,
     double minutes, double &rate_arcsec_per_min, double &pa_deg)
@@ -193,6 +211,9 @@ sky_motion(const Sky_prediction &first, const Sky_prediction &second,
     pa_deg = pa;
 }
 
+// Predicts every closed orbit of the catalog in parallel, keeps those inside
+// the field, its margin or the near-Earth reach, and sorts them brightest
+// first, those of unknown brightness last, then by index.
 std::vector<Screen_candidate>
 screen_two_body(const Orbit_catalog &catalog, const Observer &observer,
     const Observer *later, const Screen_field &field,

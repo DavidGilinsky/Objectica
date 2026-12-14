@@ -5,7 +5,7 @@
 //                to reference stars, and the fit between them, linear with
 //                polynomial distortion as far as the stars show it.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -143,7 +143,9 @@ struct Plate_solution {
 // which must already be at the frame's date and should cover the frame and
 // the guess's uncertainty, brightest first. Finds the transformation by
 // triangles, confirms it by how many sources land on a star, and refines
-// it to a linear fit about the frame's middle. Distortion is not fitted.
+// it to a fit about the frame's middle: a linear matrix with SIP
+// distortion, of an order no higher than the options ask and lowered when
+// the stars cannot hold it or do not show it.
 // Never throws for a frame it cannot solve: `solved` is false and `reason`
 // says why.
 Plate_solution solve_plate(const std::vector<Source> &sources,

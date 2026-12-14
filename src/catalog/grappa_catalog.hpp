@@ -6,7 +6,7 @@
 //                is served with no network: the record format, the files a
 //                field needs, and the 10 archives the catalog comes in.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -54,6 +54,7 @@ struct Grappa_band {
     double dec_high = 0.0;
 };
 
+// The 10 archives, from the south pole to the north.
 const std::vector<Grappa_band> &grappa_bands();
 
 // The archive that holds a zone's file.
@@ -65,6 +66,9 @@ struct Grappa_band_state {
     int expected = 0;
 };
 
+// Counts the archive's directories, and its polar file if it has one,
+// that exist under `dir`. Only their presence is checked, not their
+// contents.
 Grappa_band_state grappa_band_state(const std::string &dir,
     const Grappa_band &band);
 
@@ -77,6 +81,7 @@ struct Grappa_settings {
 
 class Grappa_catalog : public Reference_catalog {
 public:
+    // Keeps the settings; no file is opened until `cone` is called.
     explicit Grappa_catalog(Grappa_settings settings);
 
     // Throws std::runtime_error when a file the field needs is not there,

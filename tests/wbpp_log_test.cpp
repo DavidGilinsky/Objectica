@@ -6,7 +6,7 @@
 //                list, flat groups to skip, repeated runs, and the search
 //                for logs under a work folder.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -23,6 +23,7 @@ namespace {
 
 using namespace objectica;
 
+// Writes the text to a file, replacing what was there.
 void
 write_text(const std::string &path, const std::string &text)
 {
@@ -69,6 +70,8 @@ make_log(const std::string &stamp, const std::string &dark,
 
 }  // namespace
 
+// Runs the WBPP log reader's tests on logs written under a temporary folder:
+// 1 log, a missing and an empty log, several runs, and the search for logs.
 int
 main()
 {

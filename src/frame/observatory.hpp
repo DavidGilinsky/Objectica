@@ -6,7 +6,7 @@
 //                keeps; nothing here is built in (requirements R-104, R-105,
 //                R-108, R-813).
 // Created:       2026-12-10
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.4.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -182,9 +182,13 @@ struct Observatory {
 // Throws std::runtime_error saying what is wrong, including a rig that names
 // a site which is not defined.
 Observatory parse_observatory(const std::string &json_text);
+// Reads the file at `path`. Throws std::runtime_error naming the path if the
+// file cannot be opened or parse_observatory refuses it.
 Observatory load_observatory(const std::string &path);
 
+// The site with this name, or null.
 const Site *find_site(const Observatory &obs, const std::string &name);
+// The rig with this name, or null.
 const Rig *find_rig(const Observatory &obs, const std::string &name);
 
 // What a frame's place in the archive says about it. Empty fields were not
@@ -198,6 +202,10 @@ struct Path_facts {
     std::string filter;
 };
 
+// Reads what the layout captures from a path. The folders below the first root
+// the path lies under are matched to the levels in order; folders below the
+// last level are not looked at, and a path with fewer folders than levels does
+// not fit.
 Path_facts read_archive_path(const Archive_layout &layout,
     const std::string &path);
 
@@ -225,6 +233,7 @@ struct Rig_identity {
 Rig_identity identify_rig(const Observatory &obs, const Frame_meta &meta,
     long width, long height, const Path_facts &path_facts);
 
+// The source in words, for display: "archive path", "match rules" or "none".
 const char *rig_source_name(Rig_source source);
 
 // The first rig whose conditions the frame meets, or null. A rig with no
@@ -262,6 +271,8 @@ struct Site_result {
 Site_result resolve_site(const Frame_meta &meta, const Observatory &obs,
     const Rig *rig);
 
+// The clock kind as the observatory file spells it: "unknown", "network",
+// "gps" or "gps_pps".
 const char *clock_kind_name(Clock_kind kind);
 
 }  // namespace objectica

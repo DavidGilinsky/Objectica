@@ -3,7 +3,7 @@
 // File:          projection_test.cpp
 // Purpose:       Tests the tangent-plane projection and the linear solution.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -21,12 +21,16 @@ namespace {
 
 const double k_rad = 3.14159265358979323846 / 180.0;
 
+// True when got and want differ by no more than the tolerance.
 bool
 near(double got, double want, double tolerance)
 {
     return std::fabs(got - want) <= tolerance;
 }
 
+// The tangent point must project to the origin, north to positive eta and
+// east to positive xi at the tangent of the angle, in degrees. A place 90
+// degrees away or opposite the tangent point has no image.
 void
 test_projection()
 {
@@ -53,6 +57,9 @@ test_projection()
         "90 degrees away has no image");
 }
 
+// From 4 tangent points, 2 near the pole and 2 near 0 hours, a grid of plane
+// positions taken to the sky and back must return to itself, with the
+// distance on the sky the arc tangent of the distance on the plane.
 void
 test_round_trip()
 {
@@ -85,6 +92,10 @@ test_round_trip()
     test::check(worst < 1e-11, "plane to sky and back, and the distances");
 }
 
+// A linear solution with 1 arcsecond pixels must report its scale, rotation
+// and mirroring, north up, turned 30 degrees and with x reversed, and put
+// north and east on the right sides. Pixel to sky and back must return the
+// pixel, and a matrix that cannot be inverted is refused.
 void
 test_linear_wcs()
 {
@@ -150,6 +161,8 @@ test_linear_wcs()
         "a matrix that cannot be inverted is refused");
 }
 
+// poly_terms must count the terms of orders 1, 3, 5 and 6, and poly_basis
+// must put each power u^p v^q where poly_index says, in order of degree.
 void
 test_polynomial()
 {
@@ -175,6 +188,10 @@ test_polynomial()
         poly_index(0, 2) == 5, "terms in order of degree, then of v");
 }
 
+// With no distortion a Sky_wcs must be its linear solution. With SIP terms
+// that move the corner about 9 pixels, the forward polynomials must follow
+// the SIP definition, pixel to sky and back must hold to a millionth of a
+// pixel, and the fitted reverse polynomials to 0.005 pixel.
 void
 test_distortion()
 {
@@ -280,6 +297,8 @@ test_distortion()
 
 }  // namespace
 
+// Runs the projection tests: the tangent plane, the round trip, the linear
+// solution, the polynomial terms and the distortion.
 int
 main()
 {

@@ -4,7 +4,7 @@
 // Purpose:       Estimates the sky and the noise on a mesh of cells, smooths
 //                the mesh, and interpolates it.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -25,6 +25,8 @@ namespace {
 // deviation.
 constexpr double k_mad_to_sigma = 1.4826;
 
+// The median of the values, which are reordered. An even count gives the
+// mean of the 2 middle values. `v` must not be empty.
 float
 median_of(std::vector<float> &v)
 {
@@ -204,6 +206,9 @@ bracket(const std::vector<double> &centers, double at, std::size_t &lower,
     weight = (at - centers[lower]) / (centers[lower + 1] - centers[lower]);
 }
 
+// A mesh grid's value at pixel (x, y), linear between cell centers in each
+// axis. With `extend` the slope of the outermost 2 cells continues to the
+// image's edge; without it the nearest cell's value is held there.
 float
 interpolate(const Background &bg, const std::vector<float> &grid, double x,
     double y, bool extend)
@@ -229,18 +234,26 @@ interpolate(const Background &bg, const std::vector<float> &grid, double x,
 
 }  // namespace
 
+// The sky at pixel (x, y), with the slope continued past the outermost
+// cell centers.
 float
 Background::sky_at(double x, double y) const
 {
     return interpolate(*this, sky, x, y, true);
 }
 
+// The noise at pixel (x, y), held at the nearest cell's value past the
+// outermost cell centers.
 float
 Background::noise_at(double x, double y) const
 {
     return interpolate(*this, noise, x, y, false);
 }
 
+// Takes a clipped median and robust scatter in each mesh cell, smooths
+// the mesh with a median over neighbors, and fills cells that had too few
+// usable pixels from their neighbors. Throws also for a cell under 8
+// pixels.
 Background
 estimate_background(const Image &image,
     const std::vector<std::uint8_t> *flags, const Background_options &options)
@@ -334,6 +347,8 @@ estimate_background(const Image &image,
     return bg;
 }
 
+// Evaluates `sky_at` at every pixel, rows shared among `threads` threads
+// (0 means all).
 Image
 render_sky(const Background &background, unsigned threads)
 {

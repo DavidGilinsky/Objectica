@@ -5,7 +5,7 @@
 //                scaling, flat division per mosaic position and as a whole,
 //                the flat floor, negative values, and size mismatches.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -21,6 +21,7 @@ namespace {
 
 using namespace objectica;
 
+// An image of width x height pixels, all of that value.
 Image
 filled(long width, long height, float value)
 {
@@ -31,12 +32,14 @@ filled(long width, long height, float value)
     return im;
 }
 
+// True when a and b differ by no more than tol.
 bool
 near(double a, double b, double tol)
 {
     return std::fabs(a - b) <= tol;
 }
 
+// True when every pixel of the image is within tol of want.
 bool
 all_near(const Image &im, double want, double tol)
 {
@@ -50,6 +53,11 @@ all_near(const Image &im, double want, double tol)
 
 }  // namespace
 
+// Holds calibrate to its arithmetic on 6 x 4 images: a dark scaled to camera
+// units, a bias not subtracted twice, a flat normalized per color group, a dead
+// flat pixel counted and not divided by, negatives kept and counted, the same
+// pixels from 1 thread and 7, and refusal of masters of the wrong size, without
+// pixels, or all zero. Takes no arguments.
 int
 main()
 {

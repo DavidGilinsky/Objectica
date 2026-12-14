@@ -3,7 +3,7 @@
 // File:          src/frame/angle.cpp
 // Purpose:       Implementation of parse_angle.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -32,6 +32,9 @@ parse_unsigned(const std::string &s, double &out)
 
 }  // namespace
 
+// Parses a decimal number, or 3 fields separated by spaces or colons, with an
+// optional sign in front. Nothing for any other form, or for a minutes or
+// seconds field of 60 or more.
 std::optional<Angle_text>
 parse_angle(const std::string &text)
 {

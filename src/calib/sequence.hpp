@@ -6,7 +6,7 @@
 //                camera settings. A sequence is what calibration frames are
 //                chosen for (requirements R-107, R-109).
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -48,7 +48,10 @@ struct Sequence_key {
     double offset = -1.0;
     double binning = 1.0;
 
+    // Orders keys by rig, night, field and filter, then width, height,
+    // exposure, gain, offset and binning.
     bool operator<(const Sequence_key &other) const;
+    // True when every member is equal; the numbers are compared exactly.
     bool operator==(const Sequence_key &other) const;
 };
 
@@ -72,7 +75,8 @@ std::string field_label(const Frame_meta &meta, const Path_facts &path_facts);
 // The observing night a frame belongs to, as the local date on which that
 // night began. Local time is taken from the longitude alone (15 degrees per
 // hour), and the day changes at local noon, so frames either side of
-// midnight share a night. Empty when the time is unknown.
+// midnight share a night. A frame whose time is unknown is not passed
+// here; describe_frame leaves its night empty.
 std::string night_of(Utc_time mid_exposure, double longitude_deg);
 
 // Fills in everything about one frame from its header and path.

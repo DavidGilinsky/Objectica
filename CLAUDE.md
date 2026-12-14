@@ -357,6 +357,12 @@ David's global `~/.claude/CLAUDE.md` applies in full. What is specific here:
 - **Indentation** is 4 spaces, no tabs, with 80 columns as the target.
 - **File header** on every source file: Author, File, Purpose, Created, Last
   Modified, Version, License.
+- **Function comments**: every function has a `//` comment directly before
+  it (above the return type), at its definition and at its declaration in
+  a header, tests included. It says what the function does and, where the
+  signature does not, the units, what comes back and what happens on bad
+  input. The full description belongs at the declaration; the definition's
+  can be 1 or 2 lines.
 - **Tests** use `tests/test_util.hpp` and nothing else. FITS files for tests
   are written by `tests/fits_fixture.hpp` with invented values; a test that
   needs real frames skips itself when they are absent, so CI stays

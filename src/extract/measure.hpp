@@ -8,7 +8,7 @@
 //                cross-check (design, sections 4.5 and 4.6). Also the
 //                source list as a FITS table.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -98,6 +98,11 @@ struct Measure_result {
     int failures[6] = {0, 0, 0, 0, 0, 0};    // by Fit_failure
 };
 
+// Measures every source found: a fit with the frame's star shape held at
+// that place, a second fit with the shape free for bright ones, the
+// trailed model for stretched ones, and an aperture sum. A source whose
+// fit fails is kept, flagged, at the position found. Throws
+// std::runtime_error when `psf` does not belong to the frame.
 Measure_result measure_sources(const Frame_view &frame,
     const std::vector<Candidate> &found, const Psf_field &psf,
     const Measure_options &options);
@@ -105,6 +110,8 @@ Measure_result measure_sources(const Frame_view &frame,
 // The source list as a table named SOURCES, and back. Column names are
 // those of the design, section 4.6.
 Fits_table sources_to_table(const std::vector<Source> &sources);
+// Throws std::runtime_error when a column is missing or the columns
+// differ in length.
 std::vector<Source> sources_from_table(const Fits_table &table);
 
 }  // namespace objectica

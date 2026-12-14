@@ -5,7 +5,7 @@
 //                headers modeled on what N.I.N.A., TheSky, the ASIAir and
 //                PixInsight write. Site values are invented.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -25,6 +25,7 @@ using objectica::Frame_meta;
 using objectica::Frame_type;
 using objectica::Header;
 
+// Adds a card with a string value to the header.
 void
 put(Header &h, const std::string &key, const std::string &value)
 {
@@ -35,6 +36,7 @@ put(Header &h, const std::string &key, const std::string &value)
     h.add(c);
 }
 
+// Adds a card with a numeric value to the header.
 void
 put(Header &h, const std::string &key, double value)
 {
@@ -47,12 +49,14 @@ put(Header &h, const std::string &key, double value)
     h.add(c);
 }
 
+// True when got holds a value within tol of want.
 bool
 near(const std::optional<double> &got, double want, double tol)
 {
     return got.has_value() && std::fabs(*got - want) <= tol;
 }
 
+// True when one of the frame's warnings holds part.
 bool
 has_warning(const Frame_meta &meta, const std::string &part)
 {
@@ -80,6 +84,10 @@ const char *k_small_table = R"({
 
 }  // namespace
 
+// Holds parse_dialect_table and resolve_frame_meta to a small table written
+// here (fallback order, a dialect's override, warnings for what cannot be
+// read), then, when OBJ_TEST_DIALECTS names the shipped table, to headers in
+// the vocabulary of N.I.N.A., TheSky, ASIAir and PixInsight.
 int
 main()
 {

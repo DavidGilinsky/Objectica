@@ -7,7 +7,7 @@
 //                The extraction tests measure these and compare with the
 //                truth (design, section 11). All values are invented.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -71,6 +71,9 @@ pixel_noise(const Options &o, double level)
         o.gain;
 }
 
+// How a pixel responds to light relative to a green one: the red or blue
+// factor on an RGGB mosaic's red (even x, even y) and blue (odd x, odd y)
+// pixels, 1 elsewhere and on a monochrome grid.
 inline double
 response(const Options &o, long x, long y)
 {
@@ -88,6 +91,10 @@ response(const Options &o, long x, long y)
     return 1.0;
 }
 
+// The frame the options describe, in camera units: the sloped sky, each star
+// as an elongated Moffat profile (a trail as copies of the star along its
+// segment), each pixel scaled by its color response, and photon and read
+// noise from the options' seed when noise is on.
 inline objectica::Image
 make_frame(const Options &o, const std::vector<Star> &stars)
 {

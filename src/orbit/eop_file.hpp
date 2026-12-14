@@ -11,7 +11,7 @@
 //                terms within a day (under 0.1 ms and 0.001 arcsecond). Measured
 //                accuracy is stated in the design document, section 4.3.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -57,6 +57,7 @@ public:
     // the first row or after the last: nothing is carried beyond the file.
     std::optional<Eop_value> lookup(Utc_time utc) const;
 
+    // Every row of the table, in order of date.
     const std::vector<Eop_row> &rows() const;
     // The last day whose UT1 - UTC is measured, not predicted; 0 when none.
     double last_measured_mjd() const;

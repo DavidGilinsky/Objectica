@@ -4,7 +4,7 @@
 // Purpose:       An invented star field and the sources a frame of known
 //                plate solution would show of it, for the solver's tests.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -156,6 +156,7 @@ make_sources(std::mt19937 &rng,
     return sources;
 }
 
+// The same for a solution with no distortion.
 inline std::vector<objectica::Source>
 make_sources(std::mt19937 &rng,
     const std::vector<objectica::Reference_star> &stars,

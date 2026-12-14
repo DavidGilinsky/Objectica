@@ -5,7 +5,7 @@
 //                a time against the MPC's rules, and, when the MPC's
 //                schema is at hand, the schema through libxml2.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -31,6 +31,8 @@ using namespace objectica;
 
 namespace {
 
+// An optical observation of a numbered object with every field the rules ask
+// for; only the identifier, time and right ascension vary.
 Ades_record
 observation(const std::string &id, const std::string &time,
     const std::string &ra)
@@ -66,6 +68,8 @@ good_file()
     return file;
 }
 
+// Sets a field's value, adding the field at the end when the record has none of
+// that name.
 void
 set_field(Ades_record &record, const std::string &name,
     const std::string &value)
@@ -79,6 +83,7 @@ set_field(Ades_record &record, const std::string &name,
     record.fields.emplace_back(name, value);
 }
 
+// Removes the first field of that name, if there is one.
 void
 drop_field(Ades_record &record, const std::string &name)
 {
@@ -105,6 +110,7 @@ count(const std::vector<Ades_finding> &findings, bool error,
     return n;
 }
 
+// How many findings are errors.
 long
 errors_in(const std::vector<Ades_finding> &findings)
 {
@@ -115,6 +121,8 @@ errors_in(const std::vector<Ades_finding> &findings)
     return n;
 }
 
+// The shipped lists hold the modes, bands, catalogs and notes expected, with a
+// band's allowed and deprecated marks, and a text of empty lists is refused.
 void
 test_values(const Ades_values &values)
 {
@@ -146,6 +154,8 @@ test_values(const Ades_values &values)
     test::check(refused, "empty lists are refused");
 }
 
+// is_mpc_name accepts initials followed by a family name and refuses a full
+// given name, a suffix, stray blanks and the other forms listed.
 void
 test_names()
 {
@@ -160,6 +170,8 @@ test_names()
     }
 }
 
+// tracklets_of numbers times in seconds so that a gap of more than 12 hours
+// starts a new tracklet, whatever order the times come in.
 void
 test_tracklets()
 {
@@ -169,6 +181,11 @@ test_tracklets()
         "a gap of more than 12 hours starts a tracklet");
 }
 
+// A good file draws no finding. Then 1 fault at a time is planted in it and
+// must draw the named error or warning, a warning never coming with an error.
+// Last, cases that must not be flagged: close positions through different
+// filters or far apart on the sky, track names that are no designation, and 2
+// nights of 1 object once they have track names.
 void
 test_rules(const Ades_values &values)
 {
@@ -386,6 +403,9 @@ test_rules(const Ades_values &values)
     }
 }
 
+// The MPC's schema passes the good file as XML and refuses it with each of 9
+// faults planted in the text, refuses XML that is not well formed, and a schema
+// file that is absent throws.
 void
 test_schema(const std::string &schema)
 {
@@ -562,6 +582,9 @@ test_schema_plumbing(const std::string &folder)
 
 }  // namespace
 
+// Runs the rule tests with the lists in argv[1], the stand-in schema test in
+// the folder argv[2] (the current one by default), and the tests of the MPC's
+// schema when OBJ_TEST_ADES_XSD names it.
 int
 main(int argc, char **argv)
 {

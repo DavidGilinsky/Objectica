@@ -5,7 +5,7 @@
 //                and on a monochrome frame, the flags, and where its pixels
 //                lie on the frame.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -21,6 +21,7 @@ namespace {
 
 using namespace objectica;
 
+// An image of w x h in which pixel (x, y) holds 1000 * y + x.
 Image
 ramp(long w, long h)
 {
@@ -37,6 +38,9 @@ ramp(long w, long h)
     return im;
 }
 
+// For an RGGB and a GRBG mosaic the detection image is half the size, each of
+// its pixels the mean of the cell's 2 greens, and frame_x and frame_y give the
+// cell's center in frame pixels.
 void
 test_mosaic()
 {
@@ -65,6 +69,8 @@ test_mosaic()
     test::check_eq(det2.image.at(0, 0), 500.5f, "GRBG: first cell");
 }
 
+// In a noiseless synthetic frame whose red and blue pixels differ from the
+// green sky of 1000, every detection pixel is 1000.
 void
 test_red_and_blue_are_ignored()
 {
@@ -86,6 +92,8 @@ test_red_and_blue_are_ignored()
     test::check(all, "detection image holds only green light");
 }
 
+// A bad or saturated green pixel flags its cell, and a bad red or saturated
+// blue pixel flags nothing.
 void
 test_flags()
 {
@@ -110,6 +118,8 @@ test_flags()
     test::check_eq(det.saturated, 1L, "one saturated cell");
 }
 
+// With no mosaic the detection image is the frame, pixel for pixel, with bad
+// and saturated pixels flagged.
 void
 test_monochrome()
 {
@@ -130,6 +140,8 @@ test_monochrome()
         static_cast<int>(k_det_saturated), "mono: saturated flag");
 }
 
+// A bad pixel map of the wrong size, and a mosaic with 1 green position, are
+// refused.
 void
 test_refusals()
 {
@@ -159,6 +171,7 @@ test_refusals()
 
 }  // namespace
 
+// Runs the detection image tests. Takes no arguments.
 int
 main()
 {

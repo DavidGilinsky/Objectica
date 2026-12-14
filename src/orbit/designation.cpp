@@ -5,7 +5,7 @@
 //                packed dates. Rules and sources are named in
 //                designation.hpp.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -37,6 +37,7 @@ base62_value(char c)
     return -1;
 }
 
+// The base-62 digit for a value of 0 to 61, which is not checked.
 char
 base62_digit(int value)
 {
@@ -49,6 +50,7 @@ base62_digit(int value)
     return static_cast<char>('a' + value - 36);
 }
 
+// True for a decimal digit.
 bool
 is_digit(char c)
 {
@@ -87,6 +89,7 @@ base62_value4(std::string_view text)
     return value;
 }
 
+// The low 4 base-62 digits of `value`, with leading zeros.
 std::string
 base62_text4(long value)
 {
@@ -116,6 +119,7 @@ order_index(char c)
     return c < 'I' ? c - 'A' : c - 'A' - 1;
 }
 
+// The second letter for a place of 0 to 24: the inverse of order_index.
 char
 order_letter(int index)
 {
@@ -140,6 +144,7 @@ constexpr long k_letters_per_cycle = 25;
 // The largest cycle count the old form holds ("z9").
 constexpr long k_largest_old_cycle = 619;
 
+// `text` without its leading and trailing blanks.
 std::string_view
 trimmed(std::string_view text)
 {
@@ -154,6 +159,9 @@ trimmed(std::string_view text)
 
 }  // namespace
 
+// The number 5 packed characters stand for: "~" and 4 base-62 digits, or a
+// base-62 digit for the ten-thousands and 4 decimal digits. No value for any
+// other text or for 0.
 std::optional<long>
 unpack_number(std::string_view packed)
 {
@@ -175,6 +183,8 @@ unpack_number(std::string_view packed)
     return lead * 10000L + rest;
 }
 
+// The 5 packed characters of a number from 1 to k_largest_packed_number; no
+// value outside that range.
 std::optional<std::string>
 pack_number(long number)
 {
@@ -194,6 +204,8 @@ pack_number(long number)
     return "~" + base62_text4(number - 620000);
 }
 
+// The readable form of 7 packed characters: a survey designation, the extended
+// form, or the form with a century letter. No value otherwise.
 std::optional<std::string>
 unpack_provisional(std::string_view packed)
 {
@@ -249,6 +261,9 @@ unpack_provisional(std::string_view packed)
     return std::string(text);
 }
 
+// The 7 packed characters of a readable provisional designation, in the
+// extended form when the cycle count is above k_largest_old_cycle. No value
+// for text that is not a designation or that neither form can hold.
 std::optional<std::string>
 pack_provisional(std::string_view unpacked)
 {
@@ -290,7 +305,8 @@ pack_provisional(std::string_view unpacked)
             rest[1]);
         return std::string(text);
     }
-    // Extended form: years 2000 to 2035 only ("Z" is 35).
+    // Extended form: years 2010 to 2035 only ("Z" is 35, and the MPC does
+    // not apply it to objects discovered before 2010).
     const long value = cycle * k_letters_per_cycle + order_index(rest[1]) +
         1 - k_extended_offset;
     if (first < 2010 || first > 2035 || value > 62L * 62 * 62 * 62 - 1) {
@@ -300,6 +316,8 @@ pack_provisional(std::string_view unpacked)
         rest[0] + base62_text4(value);
 }
 
+// After trimming blanks: 5 characters are read as a packed number and returned
+// as its digits, anything else as a packed provisional designation.
 std::optional<std::string>
 unpack_designation(std::string_view packed)
 {
@@ -314,6 +332,8 @@ unpack_designation(std::string_view packed)
     return unpack_provisional(packed);
 }
 
+// Packs a number (parentheses allowed) or a provisional designation holding a
+// space; text that already unpacks is returned as it is. No value otherwise.
 std::optional<std::string>
 pack_designation(std::string_view text)
 {
@@ -335,6 +355,8 @@ pack_designation(std::string_view text)
     return std::nullopt;
 }
 
+// The Julian date of 0h of a 5-character packed date. No value for text that
+// is malformed or that parse_utc refuses as a date.
 std::optional<double>
 unpack_date_jd(std::string_view packed)
 {

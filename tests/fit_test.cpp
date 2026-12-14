@@ -6,7 +6,7 @@
 //                uncertainty the fit claims, the shape recovered, bad and
 //                saturated pixels left out, and the failures reported.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -36,6 +36,8 @@ struct Scene {
     Detection_image detection;
     Background background;
 
+    // The view the fits read through, with saturation at 65535 and the gain
+    // given in electrons per ADU (0 for unknown).
     Frame_view
     view(double electrons_per_adu) const
     {
@@ -70,6 +72,8 @@ build(Scene &s, bool mosaic, double flux)
     s.frame = synth::make_frame(s.options, s.stars);
 }
 
+// Makes the layout (for a mosaic), the detection image and the background from
+// the scene's frame and bad pixel map.
 void
 prepare(Scene &s)
 {
@@ -83,6 +87,7 @@ prepare(Scene &s)
         estimate_background(s.detection.image, &s.detection.flags, {});
 }
 
+// The shape build() draws its stars with, as a Moffat shape.
 Shape
 true_shape()
 {
@@ -103,6 +108,10 @@ struct Tally {
     double beta = 0.0;
 };
 
+// Fits every star of the scene from a start 0.4 and 0.3 pixel off with 0.7 of
+// its flux and the starting shape given, and gathers over the fits that
+// succeed: mean and rms position error in pixels, error over claimed
+// uncertainty, chi2, flux ratio and the mean shape.
 Tally
 fit_all(const Scene &s, const Frame_view &view, const Fit_options &options,
     const Shape &start_shape)
@@ -285,6 +294,11 @@ test_bad_pixels_left_out()
         "uncertainty near 1, got " + std::to_string(t.z));
 }
 
+// Without the gain a bright star's claimed uncertainty is smaller and its chi2
+// larger. A star clipped at saturation is fitted from the pixels left, within
+// 0.05 pixel and 2% in flux. A frame with every pixel bad reports too few
+// pixels, empty sky with a free shape fails, and a starting shape that is not
+// one is refused.
 void
 test_gain_and_failures()
 {
@@ -437,6 +451,9 @@ test_trail()
 
 }  // namespace
 
+// Runs the fit tests on synthetic frames: a trail, a fixed shape at 3 fluxes on
+// a mosaic and 1 on a monochrome frame, a free shape, the wrong family, bad
+// pixels, and the gain and failures. Takes no arguments.
 int
 main()
 {

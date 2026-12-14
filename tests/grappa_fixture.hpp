@@ -5,7 +5,7 @@
 //                the record encoded by its published layout, and the
 //                folder of 1 file for each square degree.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -25,6 +25,7 @@
 
 namespace grappa_fixture {
 
+// Writes the low count bytes of value at out, lowest byte first.
 inline void
 put(unsigned char *out, std::uint64_t value, int count)
 {

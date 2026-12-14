@@ -6,7 +6,7 @@
 //                sections 3, 4.2 and 4.5). Gives the position, the flux,
 //                optionally the shape, and their uncertainties.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -46,11 +46,20 @@ struct Frame_view {
     // too small.
     double electrons_per_adu = 0.0;
 
+    // True for a pixel inside the image that, on a mosaic, is green. Bad
+    // and saturated pixels are not tested here.
     bool measured(long x, long y) const;    // a pixel fits may use
+    // The sky at a frame position, camera units, from the background mesh.
     double sky(double x, double y) const;   // at a frame position
+    // The noise of 1 frame pixel at a frame position: the detection
+    // image's noise times the square root of `averaged`.
     double noise(double x, double y) const; // of 1 frame pixel there
 };
 
+// Gathers a view from the frame, its detection image and background.
+// `saturation` is in camera units; `layout` and `bad` may be null. Throws
+// std::runtime_error when the bad pixel map does not match the frame's
+// size or the background does not belong to the detection image.
 Frame_view make_frame_view(const Image &image, const Cfa_layout *layout,
     const std::vector<std::uint8_t> *bad, float saturation,
     const Detection_image &detection, const Background &background,
@@ -98,6 +107,7 @@ enum class Fit_failure {
     Wandered          // the position left the fitted region
 };
 
+// A few words for a person saying how a fit ended; "fitted" for None.
 const char *fit_failure_text(Fit_failure failure);
 
 struct Fit_result {
@@ -125,6 +135,7 @@ struct Fit_result {
                             // saturated
     int iterations = 0;
 
+    // True when the fit succeeded.
     bool
     ok() const
     {
@@ -139,6 +150,12 @@ struct Fit_result {
     }
 };
 
+// Weighted least squares fit of the profile model (a star, or a trail when
+// the start has a length) to the measured pixels around `start`, changing
+// only the quantities `options.free` names. A fit that cannot be made is
+// reported in the result's `failure`, with the last values reached. Throws
+// std::runtime_error when the starting shape is not valid, the trail
+// length is negative, or a pixel's noise is not positive.
 Fit_result fit_source(const Frame_view &frame, const Fit_start &start,
     const Fit_options &options);
 

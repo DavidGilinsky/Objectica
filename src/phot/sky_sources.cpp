@@ -5,7 +5,7 @@
 //                and magnitude with uncertainties that the frame's own
 //                reference stars have checked, and that check itself.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -45,6 +45,8 @@ sky_variance(const Linear_wcs &wcs, const Source &s, double &var_ra,
     var_dec = std::max(var_dec, 0.0);
 }
 
+// True for a measured source with a finite position and finite position
+// uncertainties.
 bool
 has_position(const Source &s)
 {
@@ -53,6 +55,7 @@ has_position(const Source &s)
         std::isfinite(s.sigma_y);
 }
 
+// A card holding a number, written with 6 decimals.
 Card
 number_card(const std::string &key, double value, const std::string &comment)
 {
@@ -65,6 +68,7 @@ number_card(const std::string &key, double value, const std::string &comment)
     return card;
 }
 
+// A card holding a whole number.
 Card
 count_card(const std::string &key, int value, const std::string &comment)
 {
@@ -75,6 +79,8 @@ count_card(const std::string &key, int value, const std::string &comment)
     return card;
 }
 
+// Replaces the values and unit of the column of that name, or adds the
+// column when the table has none.
 void
 set_column(Fits_table &table, const std::string &name,
     const std::string &unit, std::vector<double> values)
@@ -96,6 +102,8 @@ set_column(Fits_table &table, const std::string &name,
 
 }  // namespace
 
+// Gathers the residual and the claimed uncertainty of each star used, in
+// each coordinate and in magnitude, and fits an error model to each set.
 Frame_errors
 check_frame_errors(const std::vector<Source> &sources,
     const std::vector<Reference_star> &stars, const Plate_solution &solution,
@@ -150,6 +158,8 @@ check_frame_errors(const std::vector<Source> &sources,
     return out;
 }
 
+// Fills each source's sky position, uncertainties and magnitude, then
+// marks the sources the solution matched to a star.
 std::vector<Sky_source>
 sky_sources(const std::vector<Source> &sources,
     const std::vector<Reference_star> &stars, const Plate_solution &solution,
@@ -204,6 +214,7 @@ sky_sources(const std::vector<Source> &sources,
     return out;
 }
 
+// Sets the 9 sky columns from the list, 1 value for each source.
 void
 add_sky_columns(Fits_table &table, const std::vector<Sky_source> &sky)
 {
@@ -224,6 +235,8 @@ add_sky_columns(Fits_table &table, const std::vector<Sky_source> &sky)
     }
 }
 
+// 4 cards for the position check and 4 for the brightness check, each
+// group only if that check was made.
 std::vector<Card>
 frame_error_cards(const Frame_errors &errors)
 {
@@ -252,6 +265,7 @@ frame_error_cards(const Frame_errors &errors)
     return cards;
 }
 
+// True for 1 of the 8 keywords of the check.
 bool
 is_frame_error_key(const std::string &key)
 {

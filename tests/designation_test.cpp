@@ -5,7 +5,7 @@
 //                worked example on the MPC's pages, both ways, and text
 //                that must be refused.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -19,6 +19,9 @@ using namespace objectica;
 
 namespace {
 
+// Packed numbers unpack and pack again to the rows listed, the 2 ends of each
+// range among them, and 0, a number beyond ~zzzz and malformed text are
+// refused.
 void
 test_numbers()
 {
@@ -50,6 +53,9 @@ test_numbers()
     test::check(!unpack_number("~00-0").has_value(), "not base 62");
 }
 
+// Provisional designations pack and unpack both ways in the old, survey and
+// extended forms. Comets, half-months I and Z, a second letter I, malformed
+// text and the extended form outside 2010 to 2035 or beyond zzzz are refused.
 void
 test_provisional()
 {
@@ -101,6 +107,9 @@ test_provisional()
         "beyond _QCzzzz");
 }
 
+// unpack_designation and pack_designation take either kind: a number
+// (blank-padded, or in parentheses), a provisional designation, or one packed
+// already. A blank field and a name are refused.
 void
 test_either_kind()
 {
@@ -121,6 +130,8 @@ test_either_kind()
     test::check(!pack_designation("Ceres").has_value(), "a name");
 }
 
+// unpack_date_jd gives the Julian date of 5 packed dates, and refuses month 13,
+// day 0 and a text of 4 characters.
 void
 test_dates()
 {
@@ -143,6 +154,8 @@ test_dates()
 
 }  // namespace
 
+// Runs the tests of packed numbers, provisional designations and dates. Takes
+// no arguments.
 int
 main()
 {

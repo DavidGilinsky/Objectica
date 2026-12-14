@@ -3,7 +3,7 @@
 // File:          http_curl.cpp
 // Purpose:       Posting a form with libcurl.
 // Created:       2026-12-10
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -21,6 +21,8 @@ namespace objectica {
 
 namespace {
 
+// libcurl's write callback: appends what arrived to the std::string at
+// `into` and returns the byte count taken.
 std::size_t
 collect(char *data, std::size_t size, std::size_t count, void *into)
 {
@@ -30,6 +32,8 @@ collect(char *data, std::size_t size, std::size_t count, void *into)
 
 }  // namespace
 
+// Posts the fields as a multipart form and returns the status and body;
+// status 0 and `error` when the request fails.
 Http_response
 Curl_http::post_multipart(const std::string &url, const Form_fields &fields,
     double timeout_s)
@@ -78,6 +82,8 @@ Curl_http::post_multipart(const std::string &url, const Form_fields &fields,
     return out;
 }
 
+// Sends a JSON body with the method named and returns the status and body;
+// status 0 and `error` when the request fails.
 Http_response
 Curl_http::send_json(const std::string &method, const std::string &url,
     const std::string &json_body, double timeout_s)
@@ -125,6 +131,8 @@ Curl_http::send_json(const std::string &method, const std::string &url,
     return out;
 }
 
+// Posts the fields URL-encoded and returns the status and body; status 0
+// and `error` when the request fails.
 Http_response
 Curl_http::post_form(const std::string &url, const Form_fields &fields,
     double timeout_s)
@@ -181,6 +189,7 @@ Curl_http::post_form(const std::string &url, const Form_fields &fields,
 
 namespace {
 
+// Initializes libcurl once for the process.
 void
 start_curl()
 {
@@ -196,6 +205,9 @@ struct Download_state {
     const std::function<void(long long, long long)> *progress = nullptr;
 };
 
+// libcurl's write callback for a download: writes what arrived to the
+// state's file and returns the bytes written, so a short write stops the
+// transfer.
 std::size_t
 to_file(char *data, std::size_t size, std::size_t count, void *into)
 {
@@ -203,6 +215,9 @@ to_file(char *data, std::size_t size, std::size_t count, void *into)
     return std::fwrite(data, size, count, state->file) * size;
 }
 
+// libcurl's progress callback: passes the bytes on disk and the bytes
+// expected to the caller's function, each counted from the start of the
+// file. Returns 0, which lets the transfer go on.
 int
 report(void *into, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t)
 {
@@ -226,6 +241,7 @@ agent_text(const std::string &note)
     return text;
 }
 
+// True for a URL that begins file://.
 bool
 is_local(const std::string &url)
 {
@@ -234,6 +250,8 @@ is_local(const std::string &url)
 
 }  // namespace
 
+// Asks for the headers only (60 s at most) and returns the stated length
+// in bytes, or -1 with `error` set.
 long long
 remote_size(const std::string &url, std::string &error,
     const std::string &agent_note)
@@ -273,6 +291,9 @@ remote_size(const std::string &url, std::string &error,
     return static_cast<long long>(length);
 }
 
+// Appends to the file at `path` from where it ends, then checks the size
+// against the one the server stated. A file already whole is not fetched
+// again, and a file left empty by a failure is removed.
 Download_result
 download_file(const std::string &url, const std::string &path,
     const std::function<void(long long, long long)> &progress,

@@ -4,7 +4,7 @@
 // Purpose:       The catalog cache: one text file per stored field, a few
 //                lines saying which field it is, then the rows.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -28,6 +28,9 @@ namespace {
 
 const char *const k_magic = "# objectica catalog field 1";
 
+// Reads the lines at the top of a cache file into `entry`. Returns false
+// when the file cannot be opened, does not begin with the marker line, or
+// lacks any of catalog, ra, dec, radius and faintest (or a radius above 0).
 bool
 read_header(const std::string &path, Cache_entry &entry)
 {
@@ -72,6 +75,7 @@ read_header(const std::string &path, Cache_entry &entry)
 
 }  // namespace
 
+// Lists the folder's .csv files whose header reads as a stored field.
 std::vector<Cache_entry>
 list_cache(const std::string &dir)
 {
@@ -90,6 +94,9 @@ list_cache(const std::string &dir)
     return out;
 }
 
+// The smallest stored field of `catalog` that goes as faint as the request
+// and holds its cone with k_motion_allowance_deg to spare; none if no entry
+// does.
 std::optional<Cache_entry>
 find_in_cache(const std::string &dir, const std::string &catalog,
     const Cone &request)
@@ -112,6 +119,7 @@ find_in_cache(const std::string &dir, const std::string &catalog,
     return best;
 }
 
+// Reads and parses an entry's file; errors are rethrown with its path.
 std::vector<Catalog_row>
 read_cache_entry(const Cache_entry &entry)
 {
@@ -128,6 +136,9 @@ read_cache_entry(const Cache_entry &entry)
     }
 }
 
+// Writes the header lines and the rows to a temporary file beside the
+// final one, then renames it. Throws std::runtime_error when the folder
+// cannot be made or the file cannot be written.
 std::string
 write_cache_entry(const std::string &dir, Cache_entry entry,
     const std::vector<Catalog_row> &rows)

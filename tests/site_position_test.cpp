@@ -7,7 +7,7 @@
 //                ERFA, and the inputs that must be refused. The sites are
 //                invented, but for 1 public survey telescope.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -30,6 +30,8 @@ constexpr double k_gcrs_limit_m = 0.25;
 // Both sides evaluate the same closed formula.
 constexpr double k_itrs_limit_m = 1.0e-5;
 
+// A site from east longitude and latitude in degrees (stored in radians)
+// and height in meters.
 Geodetic
 site_of(double east_longitude_deg, double latitude_deg, double height_m)
 {
@@ -40,12 +42,16 @@ site_of(double east_longitude_deg, double latitude_deg, double height_m)
     return site;
 }
 
+// The distance between 2 points, in the vectors' unit.
 double
 distance(const Vec3 &a, const Vec3 &b)
 {
     return norm({a[0] - b[0], a[1] - b[1], a[2] - b[2]});
 }
 
+// The Earth-fixed vector of every reference site must match ERFA's within
+// 0.00001 m. On the equator at height 0 it is the equatorial radius, and at
+// the pole the polar radius.
 void
 test_itrs_against_erfa()
 {
@@ -82,6 +88,10 @@ test_itrs_against_horizons()
         "distance from the equator as Horizons has it");
 }
 
+// The first reference site in the celestial axes at every reference instant,
+// with that instant's UT1 - UTC and pole, must match ERFA's rotation within
+// 0.25 m, keep its distance from the geocenter, and report the leap seconds
+// and whether the table vouches for them.
 void
 test_gcrs_against_erfa()
 {
@@ -144,6 +154,7 @@ test_cost_of_defaults()
         "a pole 0.35 arcsecond away moves a site by meters");
 }
 
+// True when the call throws an exception of the type Error.
 template <typename Error, typename Call>
 bool
 throws(Call call)
@@ -156,6 +167,8 @@ throws(Call call)
     return false;
 }
 
+// A latitude beyond the pole or in degrees, a height of 2000 km, a value
+// that is not a number, and an instant before 1972 must each be refused.
 void
 test_refusals()
 {
@@ -182,6 +195,9 @@ test_refusals()
 
 }  // namespace
 
+// Runs the site position tests: Earth-fixed vectors against ERFA and
+// Horizons, the celestial axes against ERFA, the cost of the defaults, and
+// the refusals.
 int
 main()
 {

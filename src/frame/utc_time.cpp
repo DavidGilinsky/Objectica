@@ -4,7 +4,7 @@
 // Purpose:       Parsing, formatting and arithmetic for Utc_time. Calendar
 //                conversion uses the proleptic Gregorian calendar.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -33,6 +33,8 @@ days_from_civil(std::int64_t y, unsigned m, unsigned d)
     return era * 146097 + static_cast<std::int64_t>(doe) - 719468;
 }
 
+// The civil date `z` days after 1970-01-01 (before it if negative), as year,
+// month (1 to 12) and day; the inverse of days_from_civil.
 void
 civil_from_days(std::int64_t z, std::int64_t &y, unsigned &m, unsigned &d)
 {
@@ -48,6 +50,7 @@ civil_from_days(std::int64_t z, std::int64_t &y, unsigned &m, unsigned &d)
     y = static_cast<std::int64_t>(yoe) + era * 400 + (m <= 2);
 }
 
+// Days in month `m` (1 to 12) of year `y` by the Gregorian leap year rule.
 unsigned
 days_in_month(std::int64_t y, unsigned m)
 {
@@ -81,6 +84,8 @@ read_digits(const std::string &s, std::size_t &pos, int count, int &out)
     return true;
 }
 
+// Steps over the character `c` at `pos`. False, with `pos` unmoved, if the
+// text does not have it there.
 bool
 expect(const std::string &s, std::size_t &pos, char c)
 {
@@ -93,6 +98,8 @@ expect(const std::string &s, std::size_t &pos, char c)
 
 }  // namespace
 
+// Parses YYYY-MM-DDThh:mm:ss with an optional fraction and Z. Nothing for any
+// other form, a date the calendar does not have, or a seconds field of 60.
 std::optional<Utc_time>
 parse_utc(const std::string &text)
 {
@@ -144,6 +151,8 @@ parse_utc(const std::string &text)
     return t;
 }
 
+// Writes the instant as YYYY-MM-DDThh:mm:ss with `digits` fraction digits
+// (held to 0 to 9), rounded to the nearest, a half going away from zero.
 std::string
 format_utc(Utc_time t, int digits)
 {
@@ -191,6 +200,8 @@ format_utc(Utc_time t, int digits)
     return out;
 }
 
+// The instant `seconds` after `t` (before it if negative), rounded to a whole
+// nanosecond.
 Utc_time
 add_seconds(Utc_time t, double seconds)
 {
@@ -199,6 +210,7 @@ add_seconds(Utc_time t, double seconds)
     return out;
 }
 
+// b minus a, in seconds.
 double
 seconds_between(Utc_time a, Utc_time b)
 {

@@ -4,7 +4,7 @@
 // Purpose:       Implementation of the calibration store, suggestions and
 //                resolution.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -26,6 +26,8 @@ namespace {
 
 using Json = nlohmann::json;
 
+// The master kind as the store writes it: "dark", "flat" or "bias"; "unknown"
+// for any other type.
 const char *
 kind_text(Frame_type kind)
 {
@@ -41,6 +43,8 @@ kind_text(Frame_type kind)
     }
 }
 
+// The master kind of the store's word for it. Throws std::runtime_error for a
+// word other than dark, flat or bias.
 Frame_type
 kind_from_text(const std::string &text)
 {
@@ -57,6 +61,7 @@ kind_from_text(const std::string &text)
         "' must be dark, flat or bias");
 }
 
+// Sets obj[key] to the number when there is one; otherwise leaves the key out.
 void
 put(Json &obj, const char *key, const std::optional<double> &v)
 {
@@ -65,6 +70,7 @@ put(Json &obj, const char *key, const std::optional<double> &v)
     }
 }
 
+// Sets obj[key] to the text when there is one; otherwise leaves the key out.
 void
 put(Json &obj, const char *key, const std::optional<std::string> &v)
 {
@@ -73,6 +79,7 @@ put(Json &obj, const char *key, const std::optional<std::string> &v)
     }
 }
 
+// The number under `key`; nothing when the key is absent or not a number.
 std::optional<double>
 get_number(const Json &obj, const char *key)
 {
@@ -82,6 +89,7 @@ get_number(const Json &obj, const char *key)
     return std::nullopt;
 }
 
+// The text under `key`; nothing when the key is absent or not a string.
 std::optional<std::string>
 get_text(const Json &obj, const char *key)
 {
@@ -91,6 +99,7 @@ get_text(const Json &obj, const char *key)
     return std::nullopt;
 }
 
+// A sequence key as a JSON object, 1 entry per member.
 Json
 key_json(const Sequence_key &k)
 {
@@ -100,6 +109,8 @@ key_json(const Sequence_key &k)
         {"offset", k.offset}, {"binning", k.binning}};
 }
 
+// Reads a sequence key written by key_json. Every entry is required; a missing
+// or mistyped one throws a JSON exception.
 Sequence_key
 key_from_json(const Json &j)
 {
@@ -117,6 +128,7 @@ key_from_json(const Json &j)
     return k;
 }
 
+// The number as short text (printf's %g).
 std::string
 num(double v)
 {
@@ -199,6 +211,8 @@ apply_default(const char *kind_name, Frame_type kind,
 
 }  // namespace
 
+// Builds a master's record from its path, size and what its header states
+// through the dialect table.
 Master_record
 describe_master(const std::string &path, const Header &header, long width,
     long height, const Dialect_table &table)
@@ -220,6 +234,7 @@ describe_master(const std::string &path, const Header &header, long width,
     return r;
 }
 
+// Adds the record, or puts it in place of one with the same path.
 void
 Calibration_store::add_master(const Master_record &record)
 {
@@ -232,6 +247,7 @@ Calibration_store::add_master(const Master_record &record)
     masters.push_back(record);
 }
 
+// Removes the master of this path. True when there was one.
 bool
 Calibration_store::remove_master(const std::string &path)
 {
@@ -242,6 +258,7 @@ Calibration_store::remove_master(const std::string &path)
     return found;
 }
 
+// The master of this path, or null.
 const Master_record *
 Calibration_store::find_master(const std::string &path) const
 {
@@ -253,6 +270,7 @@ Calibration_store::find_master(const std::string &path) const
     return nullptr;
 }
 
+// Adds the selection, or puts it in place of one with the same key.
 void
 Calibration_store::set_selection(const Selection &selection)
 {
@@ -265,6 +283,7 @@ Calibration_store::set_selection(const Selection &selection)
     selections.push_back(selection);
 }
 
+// The selection for this key, or null.
 const Selection *
 Calibration_store::find_selection(const Sequence_key &key) const
 {
@@ -276,6 +295,9 @@ Calibration_store::find_selection(const Sequence_key &key) const
     return nullptr;
 }
 
+// Reads a store from JSON text; each of its 3 sections is optional. Throws
+// std::runtime_error for text that is not JSON, a missing or mistyped entry,
+// an unknown master kind or a bad `unselected` value.
 Calibration_store
 parse_calibration_store(const std::string &json_text)
 {
@@ -345,6 +367,8 @@ parse_calibration_store(const std::string &json_text)
     return store;
 }
 
+// The store as indented JSON text ending in a newline. Facts a master does not
+// state are left out; its date is written to the second.
 std::string
 format_calibration_store(const Calibration_store &store)
 {
@@ -386,6 +410,9 @@ format_calibration_store(const Calibration_store &store)
     return root.dump(2) + "\n";
 }
 
+// Reads the store at `path`; a file that does not exist gives an empty store.
+// Throws std::runtime_error naming the path when the file exists but cannot be
+// opened, or its text is refused.
 Calibration_store
 load_calibration_store(const std::string &path)
 {
@@ -406,6 +433,8 @@ load_calibration_store(const std::string &path)
     }
 }
 
+// Writes the store to `path` by way of `path`.tmp, creating the folder first.
+// Throws std::runtime_error if the file cannot be written or moved into place.
 void
 save_calibration_store(const std::string &path,
     const Calibration_store &store)
@@ -432,6 +461,8 @@ save_calibration_store(const std::string &path,
     }
 }
 
+// Lists the registered masters of `kind` that fit the sequence, each with a
+// score and its reasons, lowest score first and equal scores in order of path.
 std::vector<Suggestion>
 suggest(Frame_type kind, const Sequence &sequence,
     const Calibration_store &store)
@@ -526,6 +557,9 @@ suggest(Frame_type kind, const Sequence &sequence,
     return out;
 }
 
+// Gives the sequence's own selection if the store has one, otherwise what the
+// rig's defaults yield, otherwise uncalibrated or held as the rig says, with
+// notes on how each master was arrived at.
 Resolved_calibration
 resolve_calibration(const Sequence &sequence, const Calibration_store &store)
 {
@@ -571,6 +605,8 @@ resolve_calibration(const Sequence &sequence, const Calibration_store &store)
     return out;
 }
 
+// The status in words for display: "selected", "rig default", "uncalibrated"
+// or "held".
 const char *
 calibration_status_name(Resolved_calibration::Status status)
 {

@@ -6,7 +6,7 @@
 //                fitted from the reference stars the plate solution
 //                matched, and the frame's limiting magnitude.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -116,6 +116,7 @@ Magnitude magnitude_of(const Zero_point &zero, double flux,
 // The brightness scale as FITS header cards, and the test for a keyword
 // that belongs to one.
 std::vector<Card> zero_point_cards(const Zero_point &zero);
+// True for a keyword zero_point_cards writes.
 bool is_zero_point_key(const std::string &key);
 
 }  // namespace objectica

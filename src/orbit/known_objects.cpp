@@ -6,7 +6,7 @@
 //                motion, the track test and the summaries. The interface,
 //                units and conventions are in known_objects.hpp.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -23,6 +23,8 @@ namespace {
 constexpr double k_deg = 3.14159265358979323846 / 180.0;
 const double k_nan = std::numeric_limits<double>::quiet_NaN();
 
+// The median of the values, the mean of the middle 2 when their count is even;
+// not-a-number when there are none.
 double
 median_of(std::vector<double> v)
 {
@@ -47,6 +49,7 @@ robust_scatter(const std::vector<double> &v, double middle)
     return 1.4826 * median_of(std::move(away));
 }
 
+// x times x.
 double
 square(double x)
 {
@@ -55,6 +58,9 @@ square(double x)
 
 }  // namespace
 
+// The object's place and motion at each frame, each integration started where
+// the last successful one arrived. Throws std::invalid_argument when the 2
+// lists of observers differ in length or `minutes` is not above 0.
 std::vector<Known_prediction>
 predict_for_frames(const Ephemeris &ephemeris, const Elements &elements,
     double h, double g, const std::vector<Precise_observer> &now,
@@ -90,6 +96,8 @@ predict_for_frames(const Ephemeris &ephemeris, const Elements &elements,
     return out;
 }
 
+// The source's place less the predicted one in arcseconds, in right ascension
+// and declination and along and across the motion at pa_deg.
 Residual
 residual_of(double predicted_ra_deg, double predicted_dec_deg, double pa_deg,
     const Known_source &source)
@@ -114,6 +122,8 @@ residual_of(double predicted_ra_deg, double predicted_dec_deg, double pa_deg,
     return r;
 }
 
+// Counts the sources within the matching radius of the predicted place, takes
+// the nearest, and sets the status from the count and that source's flags.
 Known_match
 match_known(double predicted_ra_deg, double predicted_dec_deg, double pa_deg,
     const std::vector<Known_source> &sources, const Match_options &options)
@@ -182,6 +192,8 @@ match_known(double predicted_ra_deg, double predicted_dec_deg, double pa_deg,
     return match;
 }
 
+// count * pi * radius^2 over the frame's area in square arcseconds. Throws
+// std::domain_error for a negative count or radius or a frame of no area.
 double
 chance_sources(long count, long width, long height, double arcsec_per_pixel,
     double radius_arcsec)
@@ -197,6 +209,9 @@ chance_sources(long count, long width, long height, double arcsec_per_pixel,
         radius_arcsec * radius_arcsec / area;
 }
 
+// Drops each kept measurement whose residual in either coordinate lies too far
+// from the kept ones' median, and returns how many. Returns -1 and drops
+// nothing when fewer than options.least are kept.
 int
 judge_track(std::vector<Known_measurement> &track,
     const Track_options &options)
@@ -248,6 +263,9 @@ weight_of(double sigma)
 
 }  // namespace
 
+// Weighted means, scatter, chi2 and the implied clock offset of the track's
+// kept measurements. With none kept the count is 0 and the rest keep their
+// defaults.
 Object_summary
 summarize_object(const std::vector<Known_measurement> &track,
     double prediction_sigma_arcsec)
@@ -315,6 +333,9 @@ summarize_object(const std::vector<Known_measurement> &track,
     return out;
 }
 
+// The night's summary from each object's: weighted means, scatter between
+// objects, 1 clock offset, the ratio of scatter to claimed uncertainty, and
+// the floor that would bring that ratio to 1.
 Night_summary
 summarize_night(const std::vector<std::vector<Known_measurement>> &tracks,
     double prediction_sigma_arcsec)

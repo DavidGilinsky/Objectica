@@ -5,7 +5,7 @@
 //                purpose: 16-bit camera frames, float masters, compressed
 //                images, header-only reads, odd file names, and failures.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -21,6 +21,8 @@ namespace {
 
 using objectica::Fits_frame;
 
+// Checks that pixel (x, y) of the frame holds base + 100 * y + x, as write_fits
+// in the fixture writes it.
 void
 check_pixels(const Fits_frame &frame, double base, const std::string &tag)
 {
@@ -89,6 +91,10 @@ test_table_with_words()
 
 }  // namespace
 
+// Holds read_fits to files the fixture writes (16-bit, header only, 32-bit
+// float, tile-compressed, a name with brackets) and to the header's text and
+// number readers, and to naming the path of a file it cannot read. Runs the
+// table test first. Takes no arguments.
 int
 main()
 {

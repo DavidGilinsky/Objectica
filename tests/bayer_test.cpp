@@ -5,7 +5,7 @@
 //                for plane extraction on a mosaic whose pixel values encode
 //                their own position.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -18,6 +18,8 @@ namespace {
 
 using objectica::Image;
 
+// The text of the layout make_cfa_layout gives for those arguments, or "none"
+// when it gives no layout.
 std::string
 layout(const std::string &pattern, int xoff, int yoff, bool bottom_up,
     long height)
@@ -29,6 +31,9 @@ layout(const std::string &pattern, int xoff, int yoff, bool bottom_up,
 
 }  // namespace
 
+// Holds make_cfa_layout to the effect of offsets and bottom-up row order on the
+// pattern, green_positions to the 2 greens, and extract_plane to the 4 planes
+// of a 6 x 5 mosaic with the odd last row dropped. Takes no arguments.
 int
 main()
 {

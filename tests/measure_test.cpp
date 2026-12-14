@@ -7,7 +7,7 @@
 //                trailed model, the flags, and the source table written
 //                and read back.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -42,6 +42,9 @@ struct Scene {
     Background background;
     Find_result found;
 
+    // The frame as the fits see it: pixels, mosaic layout, the bad pixel
+    // map when there is one, a saturation level of 65535, detection image,
+    // background and gain.
     Frame_view
     view() const
     {
@@ -93,6 +96,8 @@ build(Scene &s)
     s.frame = synth::make_frame(s.options, all);
 }
 
+// Runs the stages before measuring on the scene's frame: the RGGB layout,
+// the detection image, the background and the sources found.
 void
 prepare(Scene &s)
 {
@@ -104,6 +109,7 @@ prepare(Scene &s)
     s.found = find_sources(s.detection, s.background, {});
 }
 
+// The source closest to (x, y) and closer than `reach` pixels, or nullptr.
 const Source *
 nearest(const std::vector<Source> &sources, double x, double y, double reach)
 {
@@ -119,6 +125,11 @@ nearest(const std::vector<Source> &sources, double x, double y, double reach)
     return best;
 }
 
+// Measures the built scene. All 144 stars must be measured with positions
+// scattering by what is claimed, fitted flux within 1% and aperture flux
+// within 2% of the profile's share; the 5 short trails must come out as
+// trails of the right length, direction, middle and flux; no star may be
+// called a trail, and no trail longer than 40 star widths reported.
 void
 test_stars_and_trails()
 {
@@ -271,6 +282,10 @@ test_not_measured()
     test::check(threw, "a star profile of another frame is refused");
 }
 
+// 3 sources written as a SOURCES table and read back must return every value
+// unchanged, with the frame's cards and the extra card in the primary
+// header, x as a real column in pixels and flags as a whole-number column.
+// A table missing a column and a missing file must be refused.
 void
 test_table()
 {
@@ -368,6 +383,8 @@ test_table()
 
 }  // namespace
 
+// Runs the measurement tests: stars and trails, a source that cannot be
+// measured, and the source table.
 int
 main()
 {

@@ -4,7 +4,7 @@
 // Purpose:       The Levenberg-Marquardt fit of a star profile to a source's
 //                measured pixels.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -53,6 +53,7 @@ struct Model {
     // from the true integral by about 1 part in a million.
     double trail_spacing = 1.0;
 
+    // The shape quantities as a Shape.
     Shape
     shape() const
     {
@@ -64,6 +65,8 @@ struct Model {
         return s;
     }
 
+    // True when the flux is positive, the trail length is not negative
+    // and the shape is a valid one for the family.
     bool
     valid() const
     {
@@ -134,6 +137,8 @@ evaluate(const Model &m, const Pixel &px, double &value, double &star,
     grad[k_pangle] = flux * d_angle;
 }
 
+// The weighted sum of squared residuals of the model over the pixels, with
+// the weights given.
 double
 chi2_of(const Model &m, const std::vector<Pixel> &pixels,
     const std::vector<double> &weights)
@@ -152,6 +157,8 @@ chi2_of(const Model &m, const std::vector<Pixel> &pixels,
 
 }  // namespace
 
+// True for a pixel inside the image that is green on a mosaic, or any
+// pixel inside a monochrome frame.
 bool
 Frame_view::measured(long x, long y) const
 {
@@ -161,6 +168,8 @@ Frame_view::measured(long x, long y) const
     return layout == nullptr || layout->cell[(y % 2) * 2 + (x % 2)] == 'G';
 }
 
+// The background's sky at a frame position, which is first converted to
+// detection pixels.
 double
 Frame_view::sky(double x, double y) const
 {
@@ -168,6 +177,8 @@ Frame_view::sky(double x, double y) const
     return background->sky_at((x - offset) / step, (y - offset) / step);
 }
 
+// The background's noise at a frame position, scaled from a detection
+// pixel to 1 frame pixel.
 double
 Frame_view::noise(double x, double y) const
 {
@@ -176,6 +187,7 @@ Frame_view::noise(double x, double y) const
         std::sqrt(static_cast<double>(averaged));
 }
 
+// Checks that the pieces belong together and gathers pointers to them.
 Frame_view
 make_frame_view(const Image &image, const Cfa_layout *layout,
     const std::vector<std::uint8_t> *bad, float saturation,
@@ -203,6 +215,7 @@ make_frame_view(const Image &image, const Cfa_layout *layout,
     return v;
 }
 
+// The words for each failure; "unknown" for a value outside the list.
 const char *
 fit_failure_text(Fit_failure failure)
 {
@@ -223,6 +236,10 @@ fit_failure_text(Fit_failure failure)
     return "unknown";
 }
 
+// Gathers the usable pixels within reach, then iterates damped least
+// squares steps (Levenberg-Marquardt), with weights from the sky noise
+// and, when the gain is known, the model's own light. Uncertainties come
+// from the inverse of the curvature matrix at the end.
 Fit_result
 fit_source(const Frame_view &frame, const Fit_start &start,
     const Fit_options &options)

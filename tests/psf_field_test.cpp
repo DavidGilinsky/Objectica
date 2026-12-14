@@ -5,7 +5,7 @@
 //                frame whose star shape changes across the field in a known
 //                way, and its behavior with few or no usable stars.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -57,6 +57,9 @@ struct Scene {
     Find_result found;
 };
 
+// Fills the scene with a frame of across x down stars of flux 5e5 on a
+// jittered grid, each of the shape star_at gives, and runs detection,
+// background and source finding on it.
 void
 build(Scene &s, int across, int down)
 {
@@ -90,6 +93,7 @@ struct Error {
     double elongation = 0.0;
     double angle = 0.0;    // where the star is elongated enough to have one
 
+    // The 3 errors as text, for a check's message.
     std::string
     text() const
     {
@@ -98,6 +102,9 @@ struct Error {
     }
 };
 
+// The largest errors of the field's description against star_at, in width
+// (pixels), elongation and angle (degrees), over a 5 x 5 grid from the
+// fraction `from` to the fraction `to` of the frame on each axis.
 Error
 worst_error(const Psf_field &field, double from, double to)
 {
@@ -127,6 +134,11 @@ worst_error(const Psf_field &field, double from, double to)
     return e;
 }
 
+// On 300 stars whose shape varies across the frame, the description must
+// use nearly all of them, find degree 2 and the exponent 3.5, and follow the
+// true width and elongation within stated limits, more closely at degree 3.
+// A poor first guess of the width must end at the same description, and a
+// Gaussian must report a worse fit.
 void
 test_varying_shape()
 {
@@ -195,6 +207,9 @@ test_varying_shape()
         std::to_string(g.median_reduced_chi2));
 }
 
+// 20 stars must lower the description to degree 1 and still give a width of
+// about 5 at the center. No star bright enough and a degree above 3 are
+// refused.
 void
 test_few_stars()
 {
@@ -238,6 +253,8 @@ test_few_stars()
 
 }  // namespace
 
+// Runs the star shape tests, then checks that a description whose
+// polynomials give no shape answers with a round star of the median width.
 int
 main()
 {

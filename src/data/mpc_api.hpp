@@ -4,7 +4,7 @@
 // Purpose:       Orbits from the Minor Planet Center's API: reading its
 //                answer, asking for 1 object, and keeping what came back.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -71,6 +71,7 @@ struct Mpc_orbit_settings {
 // allowed, from the API.
 class Mpc_orbits {
 public:
+    // `http` is kept by reference and must outlive this object.
     Mpc_orbits(Http &http, Mpc_orbit_settings settings);
 
     // The orbit, or none. A kept answer younger than max_age_days is used
@@ -80,8 +81,11 @@ public:
     std::optional<Mpc_orbit> get(const std::string &packed,
         std::string &note);
 
+    // Orbits the API gave that read as the one asked for.
     long fetched() const { return fetched_; }
+    // Orbits taken from the kept answers, old ones included.
     long from_cache() const { return from_cache_; }
+    // Requests to the API that gave no orbit of the object asked for.
     long failed() const { return failed_; }
 
 private:

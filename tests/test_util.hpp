@@ -5,7 +5,7 @@
 //                A test program calls check() or check_eq() and returns
 //                test_result() from main; CTest reads the exit status.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -17,6 +17,7 @@
 
 namespace test {
 
+// The count of failed checks, 1 for the whole program.
 inline int &
 failures()
 {
@@ -34,6 +35,8 @@ check(bool ok, const std::string &what)
     }
 }
 
+// Records a failure when got does not equal want, printing both, and keeps
+// going.
 template <typename A, typename B>
 void
 check_eq(const A &got, const B &want, const std::string &what)
@@ -45,6 +48,8 @@ check_eq(const A &got, const B &want, const std::string &what)
     }
 }
 
+// The exit status for main: EXIT_FAILURE, with the count printed, when any
+// check failed, EXIT_SUCCESS otherwise.
 inline int
 test_result()
 {

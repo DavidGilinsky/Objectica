@@ -4,7 +4,7 @@
 // Purpose:       The limit on how many threads one process starts; see
 //                parallel.hpp.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -22,6 +22,8 @@ std::atomic<unsigned> g_limit(0);
 
 }  // namespace
 
+// Reads 1 to 6 digits as a count above 0. False, with `count` untouched,
+// for anything else.
 bool
 parse_thread_count(const std::string &text, unsigned &count)
 {
@@ -42,12 +44,15 @@ parse_thread_count(const std::string &text, unsigned &count)
     return true;
 }
 
+// Records the limit for the process; 0 means none is set.
 void
 set_thread_limit(unsigned threads)
 {
     g_limit = threads;
 }
 
+// The limit set, else the environment variable's valid count, else the
+// machine's thread count, never under 1.
 unsigned
 thread_limit()
 {

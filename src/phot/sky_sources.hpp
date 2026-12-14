@@ -5,7 +5,7 @@
 //                and magnitude with uncertainties that the frame's own
 //                reference stars have checked, and that check itself.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -61,6 +61,10 @@ struct Sky_source {
     double d_dec_arcsec = 0.0;
 };
 
+// Every source's place on the sky, uncertainties and magnitude, 1 for
+// each source in the order given. A source with no measured position,
+// and every source of an unsolved frame, has not-a-number throughout. A
+// source the solution matched also gets its star's G and its residual.
 std::vector<Sky_source> sky_sources(const std::vector<Source> &sources,
     const std::vector<Reference_star> &stars, const Plate_solution &solution,
     const Zero_point &zero, const Frame_errors &errors);
@@ -72,6 +76,7 @@ void add_sky_columns(Fits_table &table, const std::vector<Sky_source> &sky);
 
 // The check as FITS header cards, and the test for a keyword of one.
 std::vector<Card> frame_error_cards(const Frame_errors &errors);
+// True for a keyword frame_error_cards writes.
 bool is_frame_error_key(const std::string &key);
 
 }  // namespace objectica

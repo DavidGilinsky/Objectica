@@ -5,7 +5,7 @@
 //                float and integer forms, unit scaling, embedded keywords,
 //                and refusal of every unsupported feature.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -62,6 +62,7 @@ write_xisf(const std::string &path, const std::string &image_attrs,
     out.write(data.data(), static_cast<std::streamsize>(count));
 }
 
+// The values as raw bytes in this machine's byte order, for write_xisf.
 template <typename T>
 std::vector<char>
 samples(const std::vector<T> &values)
@@ -71,6 +72,8 @@ samples(const std::vector<T> &values)
     return raw;
 }
 
+// True when read_xisf refuses the file with a std::runtime_error whose
+// message contains both `expect` and the path.
 bool
 refuses(const std::string &path, const std::string &expect)
 {
@@ -86,6 +89,9 @@ refuses(const std::string &path, const std::string &expect)
 
 }  // namespace
 
+// Runs the read_xisf tests on files written to a temporary path: Float32
+// with keywords, the other sample formats and their scaling, and every
+// refusal.
 int
 main()
 {

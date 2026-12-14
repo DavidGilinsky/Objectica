@@ -3,7 +3,7 @@
 // File:          gaia_catalog.cpp
 // Purpose:       Gaia DR3 fields from the cache, or from a query service.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -23,6 +23,7 @@ namespace objectica {
 
 namespace {
 
+// The present time in UTC as text, "2026-12-10T08:15:00Z".
 std::string
 now_utc()
 {
@@ -45,6 +46,10 @@ excerpt(const std::string &body)
     return out;
 }
 
+// Posts an ADQL query to the service's synchronous endpoint (`url` plus
+// "/sync"), asking for CSV, and returns the body. `timeout_s` is in
+// seconds. Throws std::runtime_error when nothing comes back or the status
+// is not 200.
 std::string
 ask(Http &http, const std::string &url, const std::string &query,
     double timeout_s)
@@ -71,6 +76,8 @@ ask(Http &http, const std::string &url, const std::string &query,
 
 }  // namespace
 
+// Builds the ADQL text: the catalog columns, or only a count of stars when
+// `count_only`, for stars in the cone no fainter than its limit in G.
 std::string
 gaia_cone_query(const std::string &table, const Cone &field, bool count_only)
 {
@@ -90,11 +97,14 @@ gaia_cone_query(const std::string &table, const Cone &field, bool count_only)
     return std::string("SELECT ") + k_gaia_columns + where;
 }
 
+// Keeps the settings and the doorway; nothing is read or asked yet.
 Gaia_catalog::Gaia_catalog(Gaia_settings settings, Http *http)
     : settings_(std::move(settings)), http_(http)
 {
 }
 
+// Asks the service for the count of stars in the field, then for the
+// stars, and throws unless the 2 agree.
 std::vector<Catalog_row>
 Gaia_catalog::fetch(const Cone &field)
 {
@@ -127,6 +137,8 @@ Gaia_catalog::fetch(const Cone &field)
     return rows;
 }
 
+// Serves the request from the cache, or fetches a wider field, stores it
+// and selects the request's stars from it.
 Cone_result
 Gaia_catalog::cone(const Cone &request)
 {

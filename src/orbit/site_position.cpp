@@ -5,7 +5,7 @@
 //                vector's place in the celestial axes at a UTC instant.
 //                Sources are named in site_position.hpp.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -18,6 +18,8 @@
 
 namespace objectica {
 
+// The site's Earth-fixed vector in meters from its coordinates on WGS 84.
+// Throws std::invalid_argument for a value that is out of range or not finite.
 Vec3
 geodetic_to_itrs(const Geodetic &site)
 {
@@ -48,6 +50,9 @@ geodetic_to_itrs(const Geodetic &site)
         (k_wgs84_radius_m * s + site.height_m) * sin_lat};
 }
 
+// The site's Earth-fixed vector turned to the GCRS at the instant, with the TT
+// date and the leap second count used. Throws std::domain_error when the leap
+// second table has no value.
 Site_position
 site_in_gcrs(const Geodetic &site, Utc_time utc,
     const Leap_table &leap_seconds, const Earth_orientation &orientation)

@@ -6,7 +6,7 @@
 //                when nothing may leave, and that the contact address goes
 //                into the request and nowhere else.
 // Created:       2026-12-13
-// Last Modified: 2026-12-13
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -37,12 +37,14 @@ public:
     std::vector<Request> requests;
     Http_response next;
 
+    // Not used by submitting: answers with an empty response.
     Http_response
     post_form(const std::string &, const Form_fields &, double) override
     {
         return Http_response();
     }
 
+    // Records the address and the form's fields and answers with `next`.
     Http_response
     post_multipart(const std::string &url, const Form_fields &fields,
         double) override
@@ -52,6 +54,8 @@ public:
     }
 };
 
+// A request that may be sent: a short PSV text, a message and an invented
+// contact address.
 Submit_request
 good_request()
 {
@@ -63,6 +67,7 @@ good_request()
     return r;
 }
 
+// The whole content of a file; empty when it cannot be opened.
 std::string
 whole(const std::string &path)
 {
@@ -72,6 +77,9 @@ whole(const std::string &path)
     return text.str();
 }
 
+// test_submit_url must give the MPC's test endpoints for XML and PSV, or the
+// same names under a stand-in server's root, and every address it makes
+// must end in _test.
 void
 test_urls()
 {
@@ -98,6 +106,10 @@ test_urls()
     }
 }
 
+// A post must go to the test endpoint of the report's form with the fields
+// of the MPC's form, and the answer, a refusal or no answer be passed on. A
+// request with no contact, no message, no report or an unknown object type
+// is refused before anything leaves.
 void
 test_post()
 {
@@ -175,6 +187,9 @@ test_post()
         "the 8 object types of the MPC's form");
 }
 
+// In a folder under `root`: 2 posts recorded must read back oldest first
+// with the text sent kept under its digest, the contact address must be in
+// no file, and a record file that is no list must not be overwritten.
 void
 test_record(const std::string &root)
 {
@@ -254,6 +269,8 @@ test_record(const std::string &root)
 
 }  // namespace
 
+// Runs the submit tests against a stand-in doorway. The second argument, if
+// given, is the folder to write in (default the current folder).
 int
 main(int argc, char **argv)
 {

@@ -7,7 +7,7 @@
 //                are told apart, and the edge, saturation and repair
 //                flags.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -27,6 +27,9 @@ namespace {
 
 using namespace objectica;
 
+// Detection image (RGGB when the options ask for a mosaic, saturation at
+// 65535), background, then find_sources: the sources of a synthetic frame, with
+// an optional bad pixel map.
 Find_result
 find_in(const Image &frame, const synth::Options &o,
     const Find_options &options = {},
@@ -66,6 +69,9 @@ struct Match {
     double mean_snr = 0.0;
 };
 
+// Pairs each star with the first listed source within 4 pixels of it and gives
+// the count, the rms and worst distance in pixels, and the mean significance of
+// those sources.
 Match
 match(const Find_result &r, const std::vector<synth::Star> &stars)
 {
@@ -134,6 +140,10 @@ test_sloped_sky()
         std::to_string(r.sources.size()));
 }
 
+// Of 400 stars on a grid, at least 380 are found at about 6 times the noise and
+// all at 12 and 100 times, with positions tightening to 0.15 pixel rms.
+// Significance scales with flux, sources come brightest first with the position
+// inside the box, and 1 thread gives the same list as all.
 void
 test_stars_are_found()
 {
@@ -196,6 +206,7 @@ test_stars_are_found()
     test::check(same, "1 thread and all threads give the same list");
 }
 
+// On a monochrome frame all 400 bright stars are found, within 0.15 pixel rms.
 void
 test_monochrome()
 {
@@ -218,6 +229,10 @@ struct Pair_count {
     int blended = 0;
 };
 
+// Finds sources in a frame of 100 pairs of stars, the first of flux 200000 and
+// the second fainter by ratio, separation pixels away in a direction that turns
+// from pair to pair. A source belongs to a pair when within separation + 12
+// pixels of its first star.
 Pair_count
 pairs(double separation, double ratio)
 {
@@ -326,6 +341,9 @@ test_bright_and_saturated()
         "saturated stars are flagged and unsaturated ones are not");
 }
 
+// A star 2 pixels from the edge is flagged as on the edge, one with a bad green
+// pixel inside it as bad and not as on the edge, and a clean isolated star has
+// no flags.
 void
 test_edge_and_repair_flags()
 {
@@ -372,6 +390,8 @@ test_edge_and_repair_flags()
     test::check_eq(seen, 3, "all 3 stars found");
 }
 
+// A background of another size than the detection image, and a grow threshold
+// above the threshold, are refused.
 void
 test_refusals()
 {
@@ -407,6 +427,7 @@ test_refusals()
 
 }  // namespace
 
+// Runs the source finding tests on synthetic frames. Takes no arguments.
 int
 main()
 {

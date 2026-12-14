@@ -3,7 +3,7 @@
 // File:          catalog_rows.cpp
 // Purpose:       Reading and writing catalog rows as comma-separated text.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -33,6 +33,8 @@ const char *const k_names[k_column_count] = {
     "pmra_error", "pmdec_error", "ref_epoch", "phot_g_mean_mag",
     "phot_bp_mean_mag", "phot_rp_mean_mag", "ruwe", "duplicated_source"};
 
+// Splits a line at its commas. Double quotes and carriage returns are
+// dropped, so a quoted field must hold no comma.
 std::vector<std::string>
 split_fields(const std::string &line)
 {
@@ -50,6 +52,7 @@ split_fields(const std::string &line)
     return out;
 }
 
+// Throws std::runtime_error naming the line of the table and the reason.
 [[noreturn]] void
 bad_line(std::size_t line_number, const std::string &why)
 {
@@ -57,6 +60,8 @@ bad_line(std::size_t line_number, const std::string &why)
         std::to_string(line_number) + ": " + why);
 }
 
+// A field as a number. Empty, "null" and "nan" give not-a-number; text
+// that is not wholly a number throws through bad_line.
 double
 number_or_nan(const std::string &field, std::size_t line_number)
 {
@@ -73,6 +78,7 @@ number_or_nan(const std::string &field, std::size_t line_number)
     return value;
 }
 
+// True for the spellings of true a service may write (true, 1, t).
 bool
 truth(const std::string &field)
 {
@@ -80,6 +86,8 @@ truth(const std::string &field)
         field == "1" || field == "t" || field == "T";
 }
 
+// A number with 17 significant digits, so it reads back unchanged;
+// not-a-number is written as an empty field.
 std::string
 number_text(double value)
 {
@@ -93,6 +101,9 @@ number_text(double value)
 
 }  // namespace
 
+// Reads the column names from the first line that is not empty or a `#`
+// comment, then 1 row a line. A missing position uncertainty becomes 0; a
+// row with no position or epoch throws.
 std::vector<Catalog_row>
 parse_catalog_csv(const std::string &text)
 {
@@ -186,6 +197,7 @@ parse_catalog_csv(const std::string &text)
     return rows;
 }
 
+// Writes the line of column names, then 1 line a row.
 std::string
 write_catalog_csv(const std::vector<Catalog_row> &rows)
 {

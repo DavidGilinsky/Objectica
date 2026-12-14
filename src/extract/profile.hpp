@@ -6,7 +6,7 @@
 //                slopes at a point, and its mean over a pixel (design,
 //                section 4.4).
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -21,6 +21,7 @@ enum class Profile_family {
     Gaussian     // no wings
 };
 
+// "Moffat" or "Gaussian".
 std::string profile_family_name(Profile_family family);
 
 // A profile of unit total light centered on the origin:
@@ -53,8 +54,13 @@ struct Shape_description {
                                 // in [0, 180); meaningless when round
 };
 
+// A shape from a description. `fwhm_major` is in pixels, `elongation` is
+// major over minor (1 or more), `angle_deg` is the major axis's direction
+// from +x toward +y. Throws std::runtime_error when the width is not
+// positive or the elongation is under 1.
 Shape make_shape(Profile_family family, double fwhm_major,
     double elongation, double angle_deg, double beta);
+// The widths, elongation and angle of a shape. The shape must be valid.
 Shape_description describe_shape(Profile_family family, const Shape &shape);
 
 // The profile at one point and its slopes there.
@@ -68,6 +74,8 @@ struct Profile_point {
     double d_beta = 0.0;    // 0 for a Gaussian
 };
 
+// The profile's value and slopes at offset (dx, dy), in pixels, from the
+// center. The shape must be valid.
 Profile_point profile_at(Profile_family family, const Shape &shape,
     double dx, double dy);
 

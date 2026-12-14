@@ -8,7 +8,7 @@
 //                OBJ_TEST_MPCORB naming the real file, every designation
 //                in it must unpack and pack back to itself.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -57,6 +57,9 @@ struct Fixture {
     std::string dashes;
 };
 
+// The text of an invented orbit file: 2 header lines, a blank line and a
+// line of 160 dashes, then 5 records (1 cut off after column 160) with blank
+// lines between sections, and 3 lines that are not records.
 Fixture
 make_file()
 {
@@ -99,6 +102,7 @@ make_file()
     return f;
 }
 
+// Writes the text to a file as it stands, replacing what was there.
 void
 write_plain(const std::string &path, const std::string &text)
 {
@@ -106,6 +110,7 @@ write_plain(const std::string &path, const std::string &text)
     out << text;
 }
 
+// Writes the text to a file compressed with gzip.
 void
 write_gzip(const std::string &path, const std::string &text)
 {
@@ -114,12 +119,16 @@ write_gzip(const std::string &path, const std::string &text)
     gzclose(out);
 }
 
+// True when a and b differ by less than 1e-12.
 bool
 near(double a, double b)
 {
     return std::fabs(a - b) < 1.0e-12;
 }
 
+// Checks a catalog read from the fixture: 5 records, 3 lines skipped, the
+// header kept through the dashes, and every field of the records, with
+// angles and mean motion in radians. `what` begins each check's message.
 void
 check_contents(const Orbit_catalog &c, const Fixture &f,
     const std::string &what)
@@ -194,6 +203,8 @@ check_contents(const Orbit_catalog &c, const Fixture &f,
         what + ": a record ending at column 160");
 }
 
+// The fixture's own record line must be 202 columns long with U, the flags
+// and the epoch in their columns, so the tests stand on the MPC's layout.
 void
 test_fixture_layout(const Fixture &f)
 {
@@ -205,6 +216,10 @@ test_fixture_layout(const Fixture &f)
     test::check(!f.text.empty(), "fixture made");
 }
 
+// The fixture read as plain text and as gzip must hold the same contents,
+// with a problem reported for each of the 3 bad lines. An orbit is found by
+// its packed designation, a file with no header is read, and a missing file
+// or one with no record is an error.
 void
 test_reading(const std::string &dir, const Fixture &f)
 {
@@ -257,6 +272,9 @@ test_reading(const std::string &dir, const Fixture &f)
     test::check(threw, "a file with no record is an error");
 }
 
+// The first load reads the text and makes the binary copy, and the second
+// reads the copy. A source of another size or time, a changed source, and a
+// damaged copy must each be read anew from the text.
 void
 test_binary_copy(const std::string &dir, const Fixture &f)
 {
@@ -336,6 +354,8 @@ test_real_file()
 
 }  // namespace
 
+// Runs the orbit file tests in a folder under the system's temporary folder,
+// removed at the end. OBJ_TEST_MPCORB, when set, names the real file.
 int
 main()
 {

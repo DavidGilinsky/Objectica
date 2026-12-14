@@ -4,7 +4,7 @@
 // Purpose:       Tests of orbits from the Minor Planet Center's API: reading
 //                an answer, what is asked and when, and what is kept.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -65,12 +65,15 @@ public:
     std::vector<Request> requests;
     Http_response next;
 
+    // Not used by the orbits client: answers with an empty response.
     Http_response
     post_form(const std::string &, const Form_fields &, double) override
     {
         return Http_response();
     }
 
+    // Records the method, address and body of the request and answers with
+    // `next`.
     Http_response
     send_json(const std::string &method, const std::string &url,
         const std::string &body, double) override
@@ -80,6 +83,8 @@ public:
     }
 };
 
+// The message of the std::runtime_error that f throws, or an empty string
+// when it throws none.
 template <typename F>
 std::string
 refusal(F &&f)
@@ -92,6 +97,11 @@ refusal(F &&f)
     return std::string();
 }
 
+// An answer for 1 object must give its packed designation, epoch as a Julian
+// date, elements with angles in radians, mean motion from the semimajor
+// axis, H, G, U, the position uncertainty and the fitting time. Answers with
+// no orbit, another reference system or time scale, non-gravitational
+// terms, an orbit that is no ellipse, or text that is no answer are refused.
 void
 test_parse()
 {
@@ -152,6 +162,12 @@ test_parse()
         "TT")).packed == "01036", "TT is TDT by its newer name");
 }
 
+// The client with a stand-in doorway, keeping answers under `root`: nothing
+// is asked unless turned on, an orbit is asked for by GET with the unpacked
+// designation and then served from what was kept, another object's orbit
+// and failures are refused with a note, an old answer is renewed or used
+// with its age, a set address replaces the MPC's, and requests are kept
+// apart by the pause.
 void
 test_client(const std::string &root)
 {
@@ -300,6 +316,8 @@ test_client(const std::string &root)
 
 }  // namespace
 
+// Runs the parsing and client tests; the first argument, if given, is the
+// folder for kept answers (default the current folder).
 int
 main(int argc, char **argv)
 {

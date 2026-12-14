@@ -6,7 +6,7 @@
 //                is served with no network: the record format, the files a
 //                field needs, and the 10 archives the catalog comes in.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -34,6 +34,8 @@ constexpr unsigned k_has_bp = 32;
 constexpr unsigned k_has_rp = 64;
 constexpr unsigned k_duplicated = 128;
 
+// An unsigned integer of `count` bytes (8 at most), least significant byte
+// first.
 std::uint64_t
 read_unsigned(const unsigned char *bytes, int count)
 {
@@ -44,6 +46,7 @@ read_unsigned(const unsigned char *bytes, int count)
     return value;
 }
 
+// A signed 32-bit integer from 4 bytes, least significant byte first.
 std::int32_t
 read_int32(const unsigned char *bytes)
 {
@@ -66,6 +69,8 @@ magnitude(const unsigned char *bytes, bool present)
 const char *const k_grappa_url =
     "https://ftp.imcce.fr/pub/catalogs/GRAPPA3E/";
 
+// Decodes the 52 bytes at `b` field by field; the flag byte says which
+// values are present.
 Catalog_row
 decode_grappa_record(const unsigned char *b)
 {
@@ -109,6 +114,8 @@ decode_grappa_record(const unsigned char *b)
     return row;
 }
 
+// The file's path: "S85-90" or "N85-90" for a polar cap, otherwise
+// "<dec_dir>/<ra_cell>-<dec_dir>".
 std::string
 grappa_zone_path(const std::string &dir, const Grappa_zone &zone)
 {
@@ -124,6 +131,10 @@ grappa_zone_path(const std::string &dir, const Grappa_zone &zone)
         .string();
 }
 
+// All arguments in degrees. Each 1-degree band of declination the cone
+// reaches gives the cells of right ascension it can touch there, all 360
+// when it holds or nears the pole; each polar cap is listed once, as
+// directory 0 (south) or 175 (north).
 std::vector<Grappa_zone>
 grappa_zones(double ra_deg, double dec_deg, double radius_deg)
 {
@@ -183,6 +194,7 @@ grappa_zones(double ra_deg, double dec_deg, double radius_deg)
     return zones;
 }
 
+// The table of the 10 archives, built once.
 const std::vector<Grappa_band> &
 grappa_bands()
 {
@@ -202,6 +214,8 @@ grappa_bands()
     return k_bands;
 }
 
+// The archive whose directories include the zone's; the first archive for
+// the south cap, the last for the north.
 const Grappa_band &
 grappa_band_of(const Grappa_zone &zone)
 {
@@ -217,6 +231,7 @@ grappa_band_of(const Grappa_zone &zone)
     return bands.back();
 }
 
+// Counts which of the archive's directories and polar file are on disk.
 Grappa_band_state
 grappa_band_state(const std::string &dir, const Grappa_band &band)
 {
@@ -239,11 +254,16 @@ grappa_band_state(const std::string &dir, const Grappa_band &band)
     return state;
 }
 
+// Keeps the settings.
 Grappa_catalog::Grappa_catalog(Grappa_settings settings)
     : settings_(std::move(settings))
 {
 }
 
+// Reads every file a slightly widened cone needs, keeps the records no
+// fainter than the request, and selects the stars at the date asked for.
+// Throws std::runtime_error when no folder is set, a file is missing, or a
+// file is not a whole number of records.
 Cone_result
 Grappa_catalog::cone(const Cone &request)
 {

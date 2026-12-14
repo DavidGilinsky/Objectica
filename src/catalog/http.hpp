@@ -5,7 +5,7 @@
 //                and its answer. Catalog code is written against the
 //                interface, so tests run with no network at all.
 // Created:       2026-12-10
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -30,6 +30,8 @@ using Form_fields = std::vector<std::pair<std::string, std::string>>;
 class Http {
 public:
     virtual ~Http() = default;
+    // A POST of form fields, URL-encoded. `timeout_s` is in seconds. When
+    // nothing comes back the status is 0 and `error` says why.
     virtual Http_response post_form(const std::string &url,
         const Form_fields &fields, double timeout_s) = 0;
     // A request with a JSON body and the method named, as the Minor
@@ -61,11 +63,17 @@ public:
 // cookies kept (requirement R-813).
 class Curl_http : public Http {
 public:
+    // Form fields as application/x-www-form-urlencoded. No redirect is
+    // followed, and the body is empty when the request fails.
     Http_response post_form(const std::string &url,
         const Form_fields &fields, double timeout_s) override;
+    // `json_body` sent with `method` ("GET", "POST"...) and a JSON
+    // content type. No redirect is followed.
     Http_response send_json(const std::string &method,
         const std::string &url, const std::string &json_body,
         double timeout_s) override;
+    // Each field as 1 part of a multipart/form-data POST. No redirect is
+    // followed.
     Http_response post_multipart(const std::string &url,
         const Form_fields &fields, double timeout_s) override;
 };

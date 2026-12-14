@@ -6,7 +6,7 @@
 //                hours, and the objects of a wanted brightness that are
 //                high enough for long enough.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -69,6 +69,8 @@ Vec3 zenith_of(const Geodetic &site, Utc_time utc,
 double altitude_deg(const Geodetic &site, Utc_time utc, double ra_deg,
     double dec_deg, const Leap_table &leap_seconds);
 
+// How high the Sun stands above the true horizon, in degrees, its direction
+// taken from the approximate Earth. No refraction.
 double sun_altitude_deg(const Geodetic &site, Utc_time utc,
     const Leap_table &leap_seconds);
 
@@ -100,6 +102,9 @@ struct Moon_at {
     double distance_au = 0.0;       // from the site
 };
 
+// The Moon from a site at a UTC instant, by the ephemeris's Moon and Sun, with
+// UT1 - UTC and the pole taken as 0. Throws as precise_observer does:
+// std::domain_error before 1972, std::out_of_range outside the ephemeris.
 Moon_at moon_from(const Ephemeris &ephemeris, const Geodetic &site,
     Utc_time utc, const Leap_table &leap_seconds);
 

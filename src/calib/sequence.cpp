@@ -3,7 +3,7 @@
 // File:          src/calib/sequence.cpp
 // Purpose:       Implementation of frame description and sequence grouping.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -20,6 +20,7 @@ namespace objectica {
 
 namespace {
 
+// The key's members as a tuple of references, in the order sequences sort by.
 auto
 tie_key(const Sequence_key &k)
 {
@@ -29,18 +30,23 @@ tie_key(const Sequence_key &k)
 
 }  // namespace
 
+// Orders keys by rig, night, field, filter, then size and settings.
 bool
 Sequence_key::operator<(const Sequence_key &other) const
 {
     return tie_key(*this) < tie_key(other);
 }
 
+// True when every member is equal.
 bool
 Sequence_key::operator==(const Sequence_key &other) const
 {
     return tie_key(*this) == tie_key(other);
 }
 
+// The field's label: the archive's object folder, else the header's object
+// name without spaces and in upper case, else the pointing in degrees to 1
+// decimal, else "unknown".
 std::string
 field_label(const Frame_meta &meta, const Path_facts &path_facts)
 {
@@ -68,6 +74,8 @@ field_label(const Frame_meta &meta, const Path_facts &path_facts)
     return "unknown";
 }
 
+// The date, as YYYY-MM-DD, of the instant moved to local mean time at this
+// longitude (degrees, east positive) and back 12 hours.
 std::string
 night_of(Utc_time mid_exposure, double longitude_deg)
 {
@@ -76,6 +84,10 @@ night_of(Utc_time mid_exposure, double longitude_deg)
     return format_utc(add_seconds(mid_exposure, shift_s), 0).substr(0, 10);
 }
 
+// Resolves the header, then the rig, site, timing, field, filter and night of
+// one frame. The archive path's filter and night are used when it gives them;
+// otherwise the night comes from the time and the site's longitude (the
+// header's when no site is settled), and stays empty without both.
 Sequence_frame
 describe_frame(const std::string &path, const Header &header, long width,
     long height, const Dialect_table &table, const Observatory &obs)
@@ -113,6 +125,9 @@ describe_frame(const std::string &path, const Header &header, long width,
     return f;
 }
 
+// Groups the light frames by key, sorts each group by mid-exposure time
+// (frames without one last, ties by path), and counts frames with suspect or
+// no timing and each distinct warning.
 std::vector<Sequence>
 build_sequences(std::vector<Sequence_frame> frames, int &skipped)
 {
