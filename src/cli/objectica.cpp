@@ -65,6 +65,8 @@
 #include "ades.hpp"
 #include "ades_check.hpp"
 #include "report.hpp"
+#include "sha256.hpp"
+#include "submit.hpp"
 #include "eop_file.hpp"
 #include "parallel.hpp"
 #include "psf_field.hpp"
@@ -3665,6 +3667,38 @@ read_whole_file(const std::string &path)
     return text.str();
 }
 
+// The MPC's lists of valid values: the shipped ones, with the lists
+// fetched from the MPC's API in their place where the data folder holds
+// them.
+objectica::Ades_values
+values_with_fetched_lists(const std::string &values_option,
+    const std::string &dir)
+{
+    using namespace objectica;
+    Ades_values values = load_ades_values(find_ades_values(values_option));
+    std::string texts[3];
+    const char *k_names[] = {"mag-band.json", "catalog-codes.json",
+        "obscodes.json"};
+    std::string newest;
+    for (int k = 0; k < 3; ++k) {
+        const std::string path = data_path(dir, k_names[k]);
+        if (readable(path)) {
+            texts[k] = read_whole_file(path);
+            const File_status status =
+                file_status(dir, {k_names[k], "", "", ""});
+            newest = std::max(newest, status.fetched.substr(0,
+                std::min<std::size_t>(10, status.fetched.size())));
+        }
+    }
+    if (!texts[0].empty() || !texts[1].empty() || !texts[2].empty()) {
+        take_mpc_lists(values, texts[0], texts[1], texts[2]);
+        if (!newest.empty()) {
+            values.generated = newest + " (fetched from its API)";
+        }
+    }
+    return values;
+}
+
 // Both layers of checking, printed. Returns how many errors there were.
 // An empty schema path means layer 1 is not run.
 long
@@ -3817,32 +3851,8 @@ cmd_report(int argc, char **argv)
     if (!obs_path.empty()) {
         obs = load_observatory(obs_path);
     }
-    Ades_values values = load_ades_values(find_ades_values(values_option));
-    {
-        // The lists fetched from the MPC's API, where the data folder
-        // holds them, take the place of the shipped ones.
-        const std::string dir = find_data_dir("", obs.data.dir);
-        std::string texts[3];
-        const char *k_names[] = {"mag-band.json", "catalog-codes.json",
-            "obscodes.json"};
-        std::string newest;
-        for (int k = 0; k < 3; ++k) {
-            const std::string path = data_path(dir, k_names[k]);
-            if (readable(path)) {
-                texts[k] = read_whole_file(path);
-                const File_status status =
-                    file_status(dir, {k_names[k], "", "", ""});
-                newest = std::max(newest, status.fetched.substr(0,
-                    std::min<std::size_t>(10, status.fetched.size())));
-            }
-        }
-        if (!texts[0].empty() || !texts[1].empty() || !texts[2].empty()) {
-            take_mpc_lists(values, texts[0], texts[1], texts[2]);
-            if (!newest.empty()) {
-                values.generated = newest + " (fetched from its API)";
-            }
-        }
-    }
+    const Ades_values values = values_with_fetched_lists(values_option,
+        find_data_dir("", obs.data.dir));
     std::string schema_path;
     if (!no_schema) {
         schema_path = !schema_option.empty() ? schema_option :
@@ -3979,7 +3989,8 @@ cmd_report(int argc, char **argv)
     std::printf("%-22s%s.xml and %s.psv%s\n", "written", stem.c_str(),
         stem.c_str(), valid ? "" : errors > 0 ? " (drafts; NOT VALID)" :
         " (drafts; the schema was not checked)");
-    std::printf("%-22snothing; Objectica does not submit yet\n", "sent");
+    std::printf("%-22snothing; 'objectica submit' posts a report to the MPC's "
+        "test endpoint\n", "sent");
     return errors > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
@@ -3997,6 +4008,9 @@ cmd_targets(int argc, char **argv)
     std::string observatory_option;
     std::string output;
     double sun_limit = -12.0;
+    double moon_limit = 30.0;       // degrees kept from the Moon while up
+    double seeing = 3.0;            // arcseconds, for the exposure
+    double trail_widths = 1.0;
     bool screen_only = false;
     Plan_options options;
     for (int i = 0; i < argc; ++i) {
@@ -4009,10 +4023,12 @@ cmd_targets(int argc, char **argv)
                 "on the night that\nbegins on that date: those of V 16 to "
                 "18 that stand 30 degrees or more above\nthe horizon for "
                 "an hour or more while the Sun is 12 degrees or more "
-                "below it.\nThe Moon, the horizon's obstructions and how "
-                "crowded a field is are not\nconsidered. Places are "
-                "refined by integrating each orbit when JPL's files\nare "
-                "installed.\n\n"
+                "below it.\nWith JPL's files installed, places are refined "
+                "by integrating each orbit,\nand an object within 30 "
+                "degrees of the Moon while the Moon is up is left out.\n"
+                "The horizon's obstructions and how crowded a field is "
+                "are not considered.\nexp is the longest exposure in "
+                "which the object trails no more than 1 star\nwidth.\n\n"
                 "  --site <name>       a site of the observatory file, "
                 "when it has several\n"
                 "  --faintest <V>      faintest predicted V (18)\n"
@@ -4023,6 +4039,13 @@ cmd_targets(int argc, char **argv)
                 "(1)\n"
                 "  --sun <deg>         the Sun's altitude below which it "
                 "is dark (-12)\n"
+                "  --moon <deg>        least angle from the Moon while it "
+                "is up (30; 0 for\n"
+                "                      none)\n"
+                "  --seeing <arcsec>   the stars' width, for the exposure "
+                "(3)\n"
+                "  --trail <widths>    the trail allowed, in star widths "
+                "(1)\n"
                 "  --all-orbits        not only near-Earth asteroids\n"
                 "  --unnumbered        not only numbered objects\n"
                 "  --screen            screening places only; integrate "
@@ -4048,6 +4071,12 @@ cmd_targets(int argc, char **argv)
             options.least_hours = std::atof(argv[++i]);
         } else if (arg == "--sun" && has_value) {
             sun_limit = std::atof(argv[++i]);
+        } else if (arg == "--moon" && has_value) {
+            moon_limit = std::atof(argv[++i]);
+        } else if (arg == "--seeing" && has_value) {
+            seeing = std::atof(argv[++i]);
+        } else if (arg == "--trail" && has_value) {
+            trail_widths = std::atof(argv[++i]);
         } else if (arg == "--all-orbits") {
             options.near_earth_only = false;
         } else if (arg == "--unnumbered") {
@@ -4079,11 +4108,13 @@ cmd_targets(int argc, char **argv)
         !(options.least_altitude_deg >= 0.0) ||
         !(options.least_altitude_deg < 90.0) ||
         !(options.least_hours >= 0.0) || !(sun_limit < 0.0) ||
-        !(sun_limit > -60.0)) {
+        !(sun_limit > -60.0) || !(moon_limit >= 0.0) ||
+        !(moon_limit < 180.0) || !(seeing > 0.0) || !(trail_widths > 0.0)) {
         std::cerr << "objectica targets: the faintest magnitude must be "
                      "above the brightest, the altitude from 0 to under "
-                     "90, the hours not negative, and the Sun's limit "
-                     "below 0\n";
+                     "90, the hours not negative, the Sun's limit below "
+                     "0, the Moon's angle from 0 to under 180, and the "
+                     "seeing and the trail above 0\n";
         return EXIT_FAILURE;
     }
     Observatory obs;
@@ -4157,8 +4188,15 @@ cmd_targets(int argc, char **argv)
         double rate = std::nan("");
         double pa = std::nan("");
         bool done = false;
+        // The Moon when the object stands highest: its angle from the
+        // object and its altitude. Not-a-number without JPL's files.
+        double moon_angle = std::nan("");
+        double moon_altitude = std::nan("");
+        bool by_the_moon = false;   // left out for it
     };
     std::vector<Refined> refined(targets.size());
+    bool have_moon = false;
+    long by_the_moon = 0;
     std::string places = "screening places (two-body motion): good to "
         "arcminutes, and to no better than a degree for an object passing "
         "close";
@@ -4171,6 +4209,20 @@ cmd_targets(int argc, char **argv)
             open_assist_ephemeris(planets, asteroids);
         const Earth_orientation rotation;
         long done = 0;
+        // The Moon over the dark hours, by the half hour.
+        {
+            double up_hours = 0.0;
+            const Moon_at middle = moon_from(*jpl, site,
+                add_seconds(dark.start, 1800.0 * dark.hours), leap);
+            for (double h = 0.25; h < dark.hours; h += 0.5) {
+                up_hours += moon_from(*jpl, site, add_seconds(dark.start,
+                    3600.0 * h), leap).altitude_deg > 0.0 ? 0.5 : 0.0;
+            }
+            std::printf("%-22s%.0f%% lit, above the horizon for %.1f of "
+                "the %.1f dark hours\n", "Moon", 100.0 * middle.lit,
+                std::min(up_hours, dark.hours), dark.hours);
+        }
+        have_moon = true;
         for (std::size_t i = 0; i < targets.size(); ++i) {
             const Orbit_record &record = catalog.records[
                 static_cast<std::size_t>(targets[i].index)];
@@ -4195,6 +4247,16 @@ cmd_targets(int argc, char **argv)
                 // An orbit the integration cannot follow keeps its
                 // screening place.
             }
+            const Sky_prediction &place = refined[i].done ? refined[i].at :
+                targets[i].at;
+            const Moon_at moon =
+                moon_from(*jpl, site, targets[i].best, leap);
+            refined[i].moon_angle = sky_separation_deg(place.ra_deg,
+                place.dec_deg, moon.ra_deg, moon.dec_deg);
+            refined[i].moon_altitude = moon.altitude_deg;
+            refined[i].by_the_moon = moon.altitude_deg > 0.0 &&
+                refined[i].moon_angle < moon_limit;
+            by_the_moon += refined[i].by_the_moon ? 1 : 0;
         }
         places = std::to_string(done) + " of " +
             std::to_string(targets.size()) + " places from integrated "
@@ -4205,7 +4267,15 @@ cmd_targets(int argc, char **argv)
             "jpl') they are refined";
     }
     std::printf("%-22s%s\n", "places", places.c_str());
-    if (targets.empty()) {
+    if (!have_moon) {
+        std::printf("%-22snot considered: its place comes from JPL's "
+            "files\n", "Moon");
+    } else if (by_the_moon > 0) {
+        std::printf("%-22s%ld of the %zu left out: within %.0f degrees of "
+            "the Moon while it is up\n", "", by_the_moon, targets.size(),
+            moon_limit);
+    }
+    if (static_cast<long>(targets.size()) == by_the_moon) {
         return EXIT_SUCCESS;
     }
     std::FILE *file = nullptr;
@@ -4218,46 +4288,305 @@ cmd_targets(int argc, char **argv)
         }
         std::fprintf(file, "packed\tname\tV\tbest_utc\taltitude_deg\t"
             "hours_up\tra_deg\tdec_deg\trate_arcsec_per_min\tpa_deg\t"
-            "delta_au\tU\tplace\n");
+            "delta_au\tU\texposure_s\tmoon_angle_deg\tmoon_altitude_deg\t"
+            "place\n");
     }
-    std::printf("\n%-10s %5s  %-19s %4s %5s %10s %10s %7s %4s %7s %1s\n",
-        "object", "V", "best (UTC)", "alt", "hours", "RA", "Dec", "\"/min",
-        "PA", "au", "U");
+    std::printf("\n%-10s %5s  %-19s %4s %5s %10s %10s %7s %4s %5s %5s %7s "
+        "%1s\n", "object", "V", "best (UTC)", "alt", "hours", "RA", "Dec",
+        "\"/min", "PA", "exp", "moon", "au", "U");
     for (std::size_t i = 0; i < targets.size(); ++i) {
         const Target &t = targets[i];
+        if (refined[i].by_the_moon) {
+            continue;
+        }
         const Orbit_record &record =
             catalog.records[static_cast<std::size_t>(t.index)];
         const Sky_prediction &at = refined[i].done ? refined[i].at : t.at;
         const double rate = refined[i].done ? refined[i].rate :
             t.rate_arcsec_per_min;
         const double pa = refined[i].done ? refined[i].pa : t.pa_deg;
+        // The longest exposure that trails the object 1 star width (or
+        // what was asked), in whole seconds; "-" for 1 over a quarter
+        // hour, which no single frame here would be.
+        const double exposure =
+            exposure_for_trail(rate, seeing, trail_widths);
+        char exposure_text[16];
+        if (exposure < 900.0) {
+            std::snprintf(exposure_text, sizeof exposure_text, "%.0f",
+                std::max(1.0, std::floor(exposure)));
+        } else {
+            std::snprintf(exposure_text, sizeof exposure_text, "-");
+        }
+        // The Moon's angle from the object; "down" when it is below the
+        // horizon and its angle does not matter.
+        char moon_text[16] = "";
+        if (std::isfinite(refined[i].moon_angle)) {
+            if (refined[i].moon_altitude > 0.0) {
+                std::snprintf(moon_text, sizeof moon_text, "%.0f",
+                    refined[i].moon_angle);
+            } else {
+                std::snprintf(moon_text, sizeof moon_text, "down");
+            }
+        }
         std::printf("%-10s %5.1f  %-19s %4.0f %5.1f %10.4f %+10.4f %7.2f "
-            "%4.0f %7.3f %c%s\n", readable_designation(record).c_str(),
+            "%4.0f %5s %5s %7.3f %c%s\n",
+            readable_designation(record).c_str(),
             at.v_mag, format_utc(t.best, 0).c_str(), t.altitude_deg,
-            t.hours, at.ra_deg, at.dec_deg, rate, pa, at.delta_au,
+            t.hours, at.ra_deg, at.dec_deg, rate, pa, exposure_text,
+            moon_text, at.delta_au,
             record.uncertainty == '\0' ? ' ' : record.uncertainty,
             refined[i].done ? "" : "  screening place");
         if (file != nullptr) {
             std::fprintf(file, "%s\t%s\t%.2f\t%s\t%.1f\t%.2f\t%.5f\t%.5f\t"
-                "%.3f\t%.1f\t%.4f\t%c\t%s\n", record.packed,
+                "%.3f\t%.1f\t%.4f\t%c\t%.0f\t%.1f\t%.1f\t%s\n",
+                record.packed,
                 readable_designation(record).c_str(), at.v_mag,
                 format_utc(t.best, 0).c_str(), t.altitude_deg, t.hours,
                 at.ra_deg, at.dec_deg, rate, pa, at.delta_au,
                 record.uncertainty == '\0' ? ' ' : record.uncertainty,
+                exposure, refined[i].moon_angle, refined[i].moon_altitude,
                 refined[i].done ? "integrated" : "screening");
         }
     }
     std::printf("\nbest: when the object stands highest in the dark hours; "
         "alt: its altitude then,\nwith no refraction; hours: time above "
         "%.0f degrees in the dark; RA, Dec, the rate\nand its position "
-        "angle are for that time, from the site; U: the MPC's uncertainty"
-        "\nparameter, 0 the best. The Moon is not considered.\n",
-        options.least_altitude_deg);
+        "angle are for that time, from the site; exp: the longest\n"
+        "exposure, seconds, that trails the object %.3g star width%s of "
+        "%.3g arcseconds\n('-' for a quarter hour or more); moon: its "
+        "angle from the object, degrees, or\n'down'; U: the MPC's "
+        "uncertainty parameter, 0 the best.\n",
+        options.least_altitude_deg, trail_widths,
+        trail_widths == 1.0 ? "" : "s", seeing);
     if (file != nullptr) {
         std::fclose(file);
         std::printf("%-22s%s\n", "list written", output.c_str());
     }
     return EXIT_SUCCESS;
+}
+
+// Posts a report to the Minor Planet Center's test endpoint, or rehearses
+// doing so. Nothing leaves without --send, and nothing can go to the live
+// endpoints: they are not in the program.
+int
+cmd_submit(int argc, char **argv)
+{
+    using namespace objectica;
+    std::string path;
+    std::string message;
+    std::string object_type;
+    std::string schema_option;
+    std::string values_option;
+    std::string observatory_option;
+    bool send = false;
+    bool list = false;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "-h" || arg == "--help") {
+            std::cout <<
+                "Usage: objectica submit <report.xml | report.psv> "
+                "[--send]\n"
+                "       objectica submit --list\n\n"
+                "Posts a report to the Minor Planet Center's TEST endpoint, "
+                "which the MPC\nprovides for trying out a submission. "
+                "Without --send it is a rehearsal:\nthe report is checked "
+                "and what would be sent is shown, and nothing leaves.\nA "
+                "report that fails the MPC's schema or rules is not sent. "
+                "The live\nendpoints are not in this program.\n\n"
+                "The MPC requires an address to acknowledge to. It comes "
+                "from the\nenvironment variable OBJECTICA_MPC_CONTACT or "
+                "the observatory file's\nmpc.contact, goes to the MPC with "
+                "the report, and is never printed or kept\nin the record. "
+                "Every post is recorded in the data folder, with the text\n"
+                "sent; --list shows the record.\n\n"
+                "  --send              post it\n"
+                "  --message <words>   the acknowledgment message the MPC "
+                "echoes back\n"
+                "  --object-type <t>   unclassified, neocp, 'neo "
+                "candidate', neo, 'new comet',\n"
+                "                      comet, tno or artsat; none is sent "
+                "unless given\n"
+                "  --schema <xsd>      the MPC's schema, when not in the "
+                "data folder\n"
+                "  --values <json>     the MPC's lists of valid values\n"
+                "  --observatory <file>\n";
+            return EXIT_SUCCESS;
+        }
+        if (arg == "--send") {
+            send = true;
+        } else if (arg == "--list") {
+            list = true;
+        } else if (arg == "--message" && has_value) {
+            message = argv[++i];
+        } else if (arg == "--object-type" && has_value) {
+            object_type = argv[++i];
+        } else if (arg == "--schema" && has_value) {
+            schema_option = argv[++i];
+        } else if (arg == "--values" && has_value) {
+            values_option = argv[++i];
+        } else if (arg == "--observatory" && has_value) {
+            observatory_option = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica submit: unknown option '" << arg
+                      << "'\n";
+            return EXIT_FAILURE;
+        } else if (path.empty()) {
+            path = arg;
+        } else {
+            std::cerr << "objectica submit: 1 report at a time\n";
+            return EXIT_FAILURE;
+        }
+    }
+    Observatory obs;
+    const std::string obs_path = find_observatory(observatory_option);
+    if (!obs_path.empty()) {
+        obs = load_observatory(obs_path);
+    }
+    const std::string data_dir = find_data_dir("", obs.data.dir);
+    const std::string record_dir = data_dir + "/submissions";
+    if (list) {
+        const std::vector<Submit_record> records =
+            read_submissions(record_dir);
+        std::printf("%-22s%s\n", "record", record_dir.c_str());
+        if (records.empty()) {
+            std::printf("%-22snothing has been posted\n", "");
+        }
+        for (const Submit_record &r : records) {
+            std::printf("\n%s  %s\n  %s, %lld bytes, %ld observations, "
+                "SHA-256 %s\n  %s\n", r.when_utc.c_str(), r.url.c_str(),
+                r.file.c_str(), r.bytes, r.observations,
+                r.sha256.substr(0, 16).c_str(), r.error.empty() ?
+                ("status " + std::to_string(r.status) + ": " +
+                r.answer.substr(0, 300)).c_str() : r.error.c_str());
+        }
+        return EXIT_SUCCESS;
+    }
+    if (path.empty()) {
+        std::cerr << "objectica submit: name a report; see 'objectica "
+                     "submit --help'\n";
+        return EXIT_FAILURE;
+    }
+
+    // The report must pass both layers of checking before it may leave.
+    const std::string text = read_whole_file(path);
+    const bool is_xml = text.find("<ades") != std::string::npos;
+    Ades_file file;
+    try {
+        file = is_xml ? read_ades_xml(text) : read_ades_psv(text);
+    } catch (const std::runtime_error &e) {
+        std::cerr << "objectica submit: " << path << ": " << e.what()
+                  << "\n";
+        return EXIT_FAILURE;
+    }
+    const std::string schema_path = !schema_option.empty() ? schema_option :
+        data_path(data_dir, "submit.xsd");
+    if (!readable(schema_path)) {
+        std::cerr << "objectica submit: the MPC's schema is not at "
+                  << schema_path << ", and a report is not sent "
+                     "unchecked\nfetch it with 'objectica data fetch "
+                     "ades' or name it with --schema\n";
+        return EXIT_FAILURE;
+    }
+    const Ades_values values =
+        values_with_fetched_lists(values_option, data_dir);
+    long observations = 0;
+    for (const Ades_block &block : file.blocks) {
+        observations += static_cast<long>(block.records.size());
+    }
+    const std::string digest = sha256_of(text);
+    std::printf("%-22s%s (%s), %ld observations, %zu bytes\n", "report",
+        path.c_str(), is_xml ? "XML" : "PSV", observations, text.size());
+    std::printf("%-22s%s\n", "SHA-256", digest.c_str());
+    const long errors = print_ades_checks(file, is_xml ? text :
+        write_ades_xml(file), schema_path, values, {});
+    if (errors > 0) {
+        std::printf("%-22snothing: the report is not valid\n", "sent");
+        return EXIT_FAILURE;
+    }
+
+    Submit_request request;
+    request.content = text;
+    request.form = is_xml ? Report_form::Xml : Report_form::Psv;
+    request.message = !message.empty() ? message : "Objectica "
+        OBJECTICA_VERSION " test: " +
+        std::filesystem::path(path).filename().string();
+    request.object_type = object_type;
+    request.test_root = obs.mpc.submit_test_root;
+    const char *from_env = std::getenv("OBJECTICA_MPC_CONTACT");
+    request.contact = from_env != nullptr && *from_env != '\0' ? from_env :
+        obs.mpc.contact;
+    const std::vector<std::string> &types = mpc_object_types();
+    if (!object_type.empty() && std::find(types.begin(), types.end(),
+        object_type) == types.end()) {
+        std::cerr << "objectica submit: '" << object_type << "' is not an "
+                     "object type of the MPC's form; see 'objectica "
+                     "submit --help'\n";
+        return EXIT_FAILURE;
+    }
+    const std::string url =
+        test_submit_url(request.form, request.test_root);
+    std::printf("%-22s%s (the MPC's test endpoint%s)\n", "to", url.c_str(),
+        request.test_root.empty() ? "" : ", at the root the observatory "
+        "file sets");
+    std::printf("%-22s%s\n", "message", request.message.c_str());
+    std::printf("%-22s%s\n", "object type", object_type.empty() ?
+        "none sent" : object_type.c_str());
+    std::printf("%-22s%s\n", "acknowledged to", request.contact.empty() ?
+        "no address is set (OBJECTICA_MPC_CONTACT, or mpc.contact in the "
+        "observatory file)" : "the address set; it goes to the MPC with "
+        "the report and is not shown");
+    if (!send) {
+        std::printf("%-22snothing: a rehearsal. --send posts it\n", "sent");
+        return EXIT_SUCCESS;
+    }
+    if (request.contact.empty()) {
+        std::cerr << "objectica submit: the MPC requires an address to "
+                     "acknowledge to, and none is set\n";
+        return EXIT_FAILURE;
+    }
+    Curl_http http;
+    const Submit_result result = submit_to_test(http, request);
+    Submit_record record;
+    {
+        const std::time_t now = std::time(nullptr);
+        char when[32];
+        std::strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ",
+            std::gmtime(&now));
+        record.when_utc = when;
+    }
+    record.url = result.url;
+    record.file = std::filesystem::path(path).filename().string();
+    record.bytes = static_cast<long long>(text.size());
+    record.sha256 = digest;
+    record.observations = observations;
+    record.message = request.message;
+    record.object_type = object_type;
+    record.status = result.status;
+    record.answer = result.answer;
+    record.error = result.error;
+    record_submission(record_dir, record, text, request.form);
+    if (!result.sent) {
+        std::printf("%-22snothing arrived: %s\n", "sent",
+            result.error.c_str());
+        std::printf("%-22s%s\n", "recorded in", record_dir.c_str());
+        return EXIT_FAILURE;
+    }
+    std::printf("%-22s%s at %s\n", "sent", record.file.c_str(),
+        record.when_utc.c_str());
+    std::printf("%-22sHTTP status %ld\n", "the MPC answered", result.status);
+    std::istringstream lines(result.answer.substr(0, 4000));
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (line.find_first_not_of(" \t\r") != std::string::npos) {
+            std::printf("  %s\n", line.c_str());
+        }
+    }
+    std::printf("%-22s%s\n", "recorded in", record_dir.c_str());
+    std::printf("%-22san answer is a receipt, not a verdict: the MPC "
+        "gives a submission ID\n%-22seven to text that is no report\n", "",
+        "");
+    return result.status == 200 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 int
@@ -6130,6 +6459,8 @@ const Command k_commands[] = {
         "night", cmd_targets},
     {"report", "write measured positions as a report for the Minor Planet "
         "Center (ADES) and check it", cmd_report},
+    {"submit", "post a report to the Minor Planet Center's test endpoint, "
+        "or rehearse it", cmd_submit},
     {"data", "list, fetch or check the outside data files (orbits, "
         "planets, Earth rotation)", cmd_data},
     {"solve", "match a frame's sources to reference stars and fit the "

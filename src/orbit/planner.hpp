@@ -7,7 +7,7 @@
 //                high enough for long enough.
 // Created:       2026-12-12
 // Last Modified: 2026-12-12
-// Version:       0.1.0
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 //
@@ -33,8 +33,16 @@
 // horizon the apparent one is up to half a degree higher. UT1 - UTC is
 // taken as 0, which moves an altitude by under 0.004 degree.
 //
-// Not considered: the Moon, twilight beyond the Sun's altitude, the
-// horizon's obstructions, weather, and how crowded the star field is.
+// The Moon comes from JPL's files through the Ephemeris interface
+// (moon_from), so it is there only when they are: its place from the
+// site, how high it stands, and how much of its disc is lit, which is
+// geometry alone ((1 + cos i) / 2 for the angle i at the Moon between
+// the Sun and the observer). How much it brightens the sky is not
+// modeled; the command keeps targets a stated angle from it while it is
+// up, and no more.
+//
+// Not considered: twilight beyond the Sun's altitude, the horizon's
+// obstructions, weather, and how crowded the star field is.
 //
 // Units: angles in degrees unless a name says radians; times UTC.
 #pragma once
@@ -42,6 +50,7 @@
 #include <vector>
 
 #include "orbit_file.hpp"
+#include "precise.hpp"
 #include "screening.hpp"
 #include "site_position.hpp"
 #include "time_scales.hpp"
@@ -79,6 +88,27 @@ struct Dark_hours {
 // the whole 24 hours.
 Dark_hours dark_hours(const Geodetic &site, Utc_time noon,
     double sun_limit_deg, const Leap_table &leap_seconds);
+
+// The Moon as a site sees it at an instant. Its place is geometric (no
+// light-time, 1.3 seconds, in which it moves 0.7 arcsecond).
+struct Moon_at {
+    double ra_deg = 0.0;
+    double dec_deg = 0.0;
+    double altitude_deg = 0.0;      // true, no refraction
+    double lit = 0.0;               // fraction of the disc, 0 to 1
+    double distance_au = 0.0;       // from the site
+};
+
+Moon_at moon_from(const Ephemeris &ephemeris, const Geodetic &site,
+    Utc_time utc, const Leap_table &leap_seconds);
+
+// The longest exposure in which an object moving at that rate trails no
+// more than `widths` star widths: 60 x widths x seeing / rate seconds.
+// Beyond about 1 width a longer exposure spreads the object's light
+// along the trail and gains it nothing against the sky. Infinite for an
+// object that does not move.
+double exposure_for_trail(double rate_arcsec_per_min, double seeing_arcsec,
+    double widths);
 
 struct Plan_options {
     double brightest_v = 16.0;      // objects brighter are left out

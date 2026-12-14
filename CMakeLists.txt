@@ -258,11 +258,12 @@ target_link_libraries(obj_data PUBLIC obj_core obj_orbit obj_catalog
 add_library(obj_report STATIC
     src/report/ades.cpp
     src/report/ades_check.cpp
-    src/report/report.cpp)
+    src/report/report.cpp
+    src/report/submit.cpp)
 target_include_directories(obj_report PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/report)
 target_link_libraries(obj_report PUBLIC obj_core obj_frame obj_orbit
-    PRIVATE obj_json PkgConfig::LIBXML2)
+    obj_catalog PRIVATE obj_json PkgConfig::LIBXML2)
 
 # ---- Command-line program ----
 add_executable(objectica src/cli/objectica.cpp)
@@ -324,7 +325,7 @@ if(OBJ_BUILD_TESTS)
     endforeach()
     # The report library. The tests of the MPC's schema run only when
     # OBJ_TEST_ADES_XSD names submit.xsd, which is not in the repository.
-    foreach(name ades ades_check report)
+    foreach(name ades ades_check report submit)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/tests)

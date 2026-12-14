@@ -137,6 +137,14 @@ struct Mpc_config {
     std::string url;                    // the API's root; empty for the MPC's
     std::optional<double> orbit_max_age_days;   // a cached orbit older than
                                         // this is fetched again; 30
+    // The address the MPC acknowledges a report to, which its upload form
+    // requires. It is sent to the MPC only, with a report the observer
+    // asks to be sent, and is never printed. Empty unless entered here.
+    std::string contact;
+    // Where a test submission goes, in place of the MPC's test endpoint
+    // with the report's form (.../submit_xml_test or .../submit_psv_test
+    // is added). For a stand-in server; empty for the MPC's.
+    std::string submit_test_root;
 };
 
 // Who and what a report names. All of it comes from the observer's own

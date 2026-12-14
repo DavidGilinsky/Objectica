@@ -147,6 +147,9 @@ parse_observatory(const std::string &json_text)
             obs.mpc.url = m.value("url", std::string());
             obs.mpc.orbit_max_age_days =
                 optional_number(m, "orbit_max_age_days");
+            obs.mpc.contact = m.value("contact", std::string());
+            obs.mpc.submit_test_root =
+                m.value("submit_test_root", std::string());
             if (obs.mpc.orbit_max_age_days &&
                 !(*obs.mpc.orbit_max_age_days >= 0.0)) {
                 throw std::runtime_error(

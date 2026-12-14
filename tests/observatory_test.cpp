@@ -262,8 +262,9 @@ main()
         test::check(example.data.jpl_contact.empty() &&
             example.data.dir.empty() && example.data.sources.empty(),
             "the example enters no contact address and no data folder");
-        test::check(!example.mpc.online,
-            "the example leaves the MPC's API turned off");
+        test::check(!example.mpc.online && example.mpc.contact.empty(),
+            "the example leaves the MPC's API turned off and enters no "
+            "contact address");
         test::check(example.report.mpc_code.empty() &&
             example.report.submitter == "E. X. Ample" &&
             example.report.measurers.size() == 1 &&
@@ -284,6 +285,12 @@ main()
     const Observatory with_mpc = parse_observatory("{\"mpc\": {\"online\": "
         "true, \"url\": \"http://127.0.0.1:1/api\", "
         "\"orbit_max_age_days\": 7}}");
+    test::check(with_mpc.mpc.contact.empty() &&
+        with_mpc.mpc.submit_test_root.empty() &&
+        parse_observatory("{\"mpc\": {\"contact\": \"someone@example.org\","
+        " \"submit_test_root\": \"http://127.0.0.1:1\"}}").mpc.contact ==
+        "someone@example.org", "the contact address is empty unless "
+        "entered");
     test::check(with_mpc.mpc.online &&
         with_mpc.mpc.url == "http://127.0.0.1:1/api" &&
         with_mpc.mpc.orbit_max_age_days.value_or(0.0) == 7.0,

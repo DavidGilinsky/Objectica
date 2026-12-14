@@ -98,6 +98,12 @@ public:
         return body(OBJ_EPHEM_EARTH, t);
     }
 
+    State
+    moon(double t) const override
+    {
+        return body(OBJ_EPHEM_MOON, t);
+    }
+
     std::vector<State>
     propagate(const State &start, double t0,
         const std::vector<double> &times) const override

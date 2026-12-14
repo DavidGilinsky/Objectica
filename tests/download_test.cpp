@@ -66,6 +66,36 @@ main(int argc, char **argv)
             }
             response.set_content(content, "application/octet-stream");
         });
+    // A form posted as the MPC takes a report, and a request with a JSON
+    // body on a GET, as the MPC's API takes one: the server here writes
+    // down what arrives.
+    std::string form_ack;
+    std::string form_ac2;
+    std::string form_source;
+    std::string form_type;
+    int form_files = -1;
+    server.Post("/submit_psv_test",
+        [&](const httplib::Request &request, httplib::Response &response) {
+            const std::lock_guard<std::mutex> lock(guard);
+            form_type = request.get_header_value("Content-Type");
+            form_files = static_cast<int>(request.files.size());
+            form_ack = request.get_file_value("ack").content;
+            form_ac2 = request.get_file_value("ac2").content;
+            form_source = request.get_file_value("source").content;
+            response.set_content("received\n", "text/plain");
+        });
+    std::string json_body;
+    std::string json_type;
+    server.Get("/api/get-orb",
+        [&](const httplib::Request &request, httplib::Response &response) {
+            const std::lock_guard<std::mutex> lock(guard);
+            // This server does not read a body that comes with a GET;
+            // the length the client declared for it is what shows it was
+            // sent.
+            json_body = request.get_header_value("Content-Length");
+            json_type = request.get_header_value("Content-Type");
+            response.set_content("[{}, 200]", "application/json");
+        });
     const int port = server.bind_to_any_port("127.0.0.1");
     test::check(port > 0, "the test's server has a port");
     std::thread serving([&server] {
@@ -184,6 +214,34 @@ main(int argc, char **argv)
         absent, nullptr);
     test::check(!missing.ok && !std::filesystem::exists(absent),
         "a failed download leaves no empty file");
+
+    // The 2 kinds of request the MPC takes, through libcurl to the
+    // server above.
+    {
+        Curl_http http;
+        const std::string report =
+            "# version=2022\npermID|stn\n433   |XXX\n";
+        const Http_response posted = http.post_multipart(
+            base + "/submit_psv_test", {{"ack", "a test & more"},
+            {"ac2", "someone@example.org"}, {"source", report}}, 20.0);
+        test::check(posted.status == 200 && posted.body == "received\n",
+            "a multipart form is posted and answered");
+        test::check(form_type.compare(0, 19, "multipart/form-data") == 0 &&
+            form_files == 3, "as multipart/form-data with 3 parts");
+        test::check(form_ack == "a test & more" &&
+            form_ac2 == "someone@example.org" && form_source == report,
+            "each field arrives as it was given, the report whole");
+        const Http_response asked = http.send_json("GET",
+            base + "/api/get-orb", "{\"desig\":\"433\"}", 20.0);
+        test::check(asked.status == 200 && asked.body == "[{}, 200]",
+            "a GET with a JSON body is answered");
+        test::check(json_body == "15" && json_type == "application/json",
+            "the GET declares its 15-byte JSON body and its type");
+        const Http_response nowhere = http.post_multipart(
+            "http://127.0.0.1:1/submit_psv_test", {{"ack", "x"}}, 5.0);
+        test::check(nowhere.status == 0 && !nowhere.error.empty(),
+            "a server that is not there gives status 0 and a reason");
+    }
 
     server.stop();
     serving.join();

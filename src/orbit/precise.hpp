@@ -55,6 +55,7 @@ public:
     // Throw std::out_of_range for a time the source does not cover.
     virtual State sun(double t) const = 0;
     virtual State earth(double t) const = 0;
+    virtual State moon(double t) const = 0;
     // A massless body carried from its state at t0 to each time, in the
     // order given, forward or back. Throws std::runtime_error when the
     // motion cannot be followed.
