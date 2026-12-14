@@ -124,16 +124,19 @@ test_password(const std::string &work)
     std::remove(path.c_str());
 }
 
-// Drops every table of the test database.
+// Drops every table of the test database, whatever order their links to
+// each other would otherwise ask for.
 void
 empty_database(Database &db)
 {
+    db.execute("SET FOREIGN_KEY_CHECKS = 0");
     const Db_rows tables = db.query(
         "SELECT table_name FROM information_schema.tables"
         " WHERE table_schema = DATABASE()");
     for (const auto &row : tables.rows) {
         db.execute("DROP TABLE `" + *row.at(0) + "`");
     }
+    db.execute("SET FOREIGN_KEY_CHECKS = 1");
 }
 
 // A wrong password fails with a message that names the server and user and
@@ -269,8 +272,42 @@ test_migrate(Database &db)
     test::check(!state.current() && !state.newer(),
         "migrate: empty is neither current nor newer");
 
+    // A command about to use the tables is told to make them first.
+    std::string said;
+    try {
+        require_current(db);
+    } catch (const Db_error &e) {
+        said = e.what();
+    }
+    test::check(said.find("objectica db init") != std::string::npos,
+        "require: an empty database is refused, with what to run");
+
     std::vector<int> done = migrate(db);
     test::check_eq(done.size(), steps.size(), "migrate: every step applied");
+    require_current(db);
+    test::check(true, "require: a current database is accepted");
+    // One step behind, then one step ahead of the program.
+    db.execute("DELETE FROM schema_version WHERE number = ?",
+        {std::to_string(known)});
+    if (known > 1) {
+        test::check(throws<Db_error>([&db] {
+            require_current(db);
+        }), "require: tables a step behind are refused");
+    }
+    db.execute("INSERT INTO schema_version VALUES (?, 'x',"
+        " UTC_TIMESTAMP(), 'test')", {std::to_string(known)});
+    db.execute("INSERT INTO schema_version VALUES (?, 'from the future',"
+        " UTC_TIMESTAMP(), 'test')", {std::to_string(known + 1)});
+    said.clear();
+    try {
+        require_current(db);
+    } catch (const Db_error &e) {
+        said = e.what();
+    }
+    test::check(said.find("newer Objectica") != std::string::npos,
+        "require: a newer program's database is refused");
+    db.execute("DELETE FROM schema_version WHERE number = ?",
+        {std::to_string(known + 1)});
     state = schema_state(db);
     test::check(state.has_table && state.current(),
         "migrate: current afterward");

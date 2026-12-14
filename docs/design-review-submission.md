@@ -8,7 +8,7 @@
                  the order of building.
   Created:       2026-12-14
   Last Modified: 2026-12-14
-  Version:       0.3 (draft; decisions made, step 1 of 9 built)
+  Version:       0.4 (draft; decisions made, steps 1 and 2 of 9 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -456,6 +456,82 @@ passes with the request removed). The request stays, for a client library
 whose default is narrower.
 
 Not built in this step: every table but `setting` and `audit`.
+
+### As built (step 2, 2026-12-14)
+
+Migration step 2, `src/store/night_store.cpp`, `objectica night`, and
+`src/core/run_program.cpp`.
+
+- **5 tables**: `frame_set`, `frame`, `solution`, `known_position` and
+  `track`. `known_position` holds the `KNOWN` table's 43 columns under
+  their own names in lower case. Everything hangs on its `frame_set` row
+  and goes with it when that is removed.
+- **What is recorded is read from files the pipeline already writes.** A
+  solved table's primary header is the frame's own header with the plate
+  solution and brightness scale added, so 1 file gives the frame's rig,
+  night, field, filter and time and the solution's summary. The `KNOWN`
+  table gives the rows, and its header the night's summary.
+- **`track`** is summed from the rows: how often an object was predicted,
+  found and kept, and the mean and scatter (about that mean) of its kept
+  residuals along and across the motion.
+- **Recording again replaces**, in 1 transaction. A failure leaves the
+  earlier record whole.
+- **`objectica night <tables>`** records tables as they are, with
+  `--known` for the night's `KNOWN` table and `--frames` for where the
+  frames are. All must belong to 1 sequence.
+- **`objectica night --run <folder>`** solves every frame of a folder and
+  measures the known objects first. Each solve is a run of the program
+  itself (8 at once unless `--jobs` says otherwise, each held to its share
+  of the cores), with what it printed kept beside its table. A frame that
+  is refused is recorded with the reason solve gave. Tables and logs go
+  under the data folder's `work/<label>/`.
+- **`objectica night --list`** shows what is on record.
+- **`objectica night --check`** compares every recorded file with the
+  file on disk, a table or `KNOWN` table by SHA-256 and a frame by its
+  size, and names each that is gone, changed, or recorded with no
+  checksum. This is what the recorded checksums are for (section 4.1).
+- **`objectica night --forget <label>`** removes a night's record and
+  everything that hangs on it. The files are not touched.
+
+Measured on real frames (derived from 2 runs on 2026-12-14, against the
+throwaway database): recording a night of 16 solved tables and a `KNOWN`
+table of 144 rows took 0.34 s. `night --run` on 4 frames of 61 megapixels
+solved 3, recorded the fourth as refused for doubled stars, measured 3
+known objects and recorded all of it in 11.0 s.
+
+Differences from sections 4 and 12:
+
+- **A frame is named by path, size and time of last change, not by
+  SHA-256.** A night's frames are about 9 GB on a network share, and they
+  are never rewritten. Tables and the `KNOWN` file, which are small and are
+  rewritten, carry their SHA-256.
+- **The calibration store is not imported yet.** It stays in its JSON
+  file; the import is a step of its own (2a) and nothing in steps 3 to 5
+  needs it.
+- **`night --run` solves the frames as they are.** It does not calibrate
+  them first. Whether a frame had masters applied by Objectica is
+  recorded.
+- The settings hash of section 4.2 is not recorded yet.
+
+Tests: `tests/night_store_test.cpp` (reading, always; recording, with
+`OBJ_TEST_DB`), `tests/run_program_test.cpp`, and the workflow test, which
+with `OBJ_TEST_DB` records its solved table and runs `night --run` on a
+folder holding its frame. The 3 tests that use the database hold a lock so
+they never run together.
+
+Fault injection (`evidence/m4/night/`): the first pass, of 28 faults,
+caught 21, missed 6 and 1 did not compile. 5 of the 6 misses were checks
+that lived in the command where no test reached them. They moved into the
+library with tests of their own (`require_current`, `one_sequence`), the
+recorded checksums gained a reader (`night --check`), recording now says
+how many frames it found on disk, and a test holds recorded numbers to
+every digit. The sixth, a failed solve whose table is still taken, cannot
+be told apart: the table is removed before each solve, and a solve that
+fails writes none. The second pass, of 33 faults, caught 29; 2 of the
+rest were the command no longer calling those library checks, and 1 did
+not compile. The workflow test now meets tables not yet made and tables
+of 2 nights, and a rerun of those 3 caught all 3
+(`fault_injection_rerun.txt`). Of 33 faults 32 are caught.
 
 ## 13. Open questions
 

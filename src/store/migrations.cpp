@@ -92,6 +92,149 @@ migrations()
             " KEY audit_at (at)"
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         }},
+        // A night's results: the sequence, its frames, each frame's plate
+        // solution in summary, each known object's place in each frame
+        // (the KNOWN table's columns, lower case), and 1 row per object
+        // for the night. Files are named by path with a checksum or, for
+        // frames, their size and time of last change.
+        {2, "a night: frame sets, frames, solutions, known objects", {
+            "CREATE TABLE IF NOT EXISTS frame_set ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " label VARCHAR(250) NOT NULL,"
+            " field VARCHAR(120) NOT NULL,"
+            " rig VARCHAR(120) NOT NULL,"
+            " night VARCHAR(10) NOT NULL,"
+            " filter VARCHAR(60) NOT NULL,"
+            " exposure_s DOUBLE NULL,"
+            " frames INT NOT NULL,"
+            " solved INT NOT NULL,"
+            " known_path TEXT NULL,"
+            " known_sha256 CHAR(64) NULL,"
+            " objects INT NULL,"
+            " positions INT NULL,"
+            " scatter_ratio DOUBLE NULL,"
+            " clock_s DOUBLE NULL,"
+            " clock_sigma_s DOUBLE NULL,"
+            " recorded_at DATETIME NOT NULL,"
+            " program VARCHAR(40) NOT NULL,"
+            " UNIQUE KEY frame_set_label (label)"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS frame ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " frame_set_id BIGINT NOT NULL,"
+            " name VARCHAR(250) NOT NULL,"
+            " path TEXT NULL,"
+            " size_bytes BIGINT NULL,"
+            " modified_at DATETIME NULL,"
+            " mid_utc VARCHAR(40) NULL,"
+            " exposure_s DOUBLE NULL,"
+            " time_rule VARCHAR(120) NULL,"
+            " timing_suspect TINYINT NOT NULL,"
+            " calibrated TINYINT NOT NULL,"
+            " UNIQUE KEY frame_name (frame_set_id, name),"
+            " CONSTRAINT frame_set_fk FOREIGN KEY (frame_set_id)"
+            "  REFERENCES frame_set (id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS solution ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " frame_id BIGINT NOT NULL,"
+            " solved TINYINT NOT NULL,"
+            " reason TEXT NULL,"
+            " table_path TEXT NULL,"
+            " table_sha256 CHAR(64) NULL,"
+            " ra_deg DOUBLE NULL,"
+            " dec_deg DOUBLE NULL,"
+            " scale_arcsec DOUBLE NULL,"
+            " rotation_deg DOUBLE NULL,"
+            " rms_ra_arcsec DOUBLE NULL,"
+            " rms_dec_arcsec DOUBLE NULL,"
+            " distortion_order INT NULL,"
+            " sources INT NULL,"
+            " stars_matched INT NULL,"
+            " stars_fitted INT NULL,"
+            " fwhm_px DOUBLE NULL,"
+            " catalog VARCHAR(40) NULL,"
+            " zero_point DOUBLE NULL,"
+            " limiting_mag DOUBLE NULL,"
+            " position_factor DOUBLE NULL,"
+            " position_floor_arcsec DOUBLE NULL,"
+            " UNIQUE KEY solution_frame (frame_id),"
+            " CONSTRAINT solution_frame_fk FOREIGN KEY (frame_id)"
+            "  REFERENCES frame (id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS known_position ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " frame_set_id BIGINT NOT NULL,"
+            " frame_id BIGINT NULL,"
+            " `object` VARCHAR(20) NOT NULL,"
+            " `name` VARCHAR(80) NULL,"
+            " `frame` VARCHAR(250) NOT NULL,"
+            " `utc` VARCHAR(40) NULL,"
+            " `outcome` VARCHAR(40) NULL,"
+            " `rig` VARCHAR(120) NULL,"
+            " `catalog` VARCHAR(40) NULL,"
+            " `band` VARCHAR(40) NULL,"
+            " `orbit` VARCHAR(80) NULL,"
+            " `mjd` DOUBLE NULL,"
+            " `pred_ra` DOUBLE NULL,"
+            " `pred_dec` DOUBLE NULL,"
+            " `pred_x` DOUBLE NULL,"
+            " `pred_y` DOUBLE NULL,"
+            " `rate` DOUBLE NULL,"
+            " `pa` DOUBLE NULL,"
+            " `pred_v` DOUBLE NULL,"
+            " `delta` DOUBLE NULL,"
+            " `r` DOUBLE NULL,"
+            " `phase` DOUBLE NULL,"
+            " `inside` DOUBLE NULL,"
+            " `row` DOUBLE NULL,"
+            " `ra` DOUBLE NULL,"
+            " `dec` DOUBLE NULL,"
+            " `sigma_ra` DOUBLE NULL,"
+            " `sigma_dec` DOUBLE NULL,"
+            " `res_ra` DOUBLE NULL,"
+            " `res_dec` DOUBLE NULL,"
+            " `res_along` DOUBLE NULL,"
+            " `res_across` DOUBLE NULL,"
+            " `mag` DOUBLE NULL,"
+            " `sigma_mag` DOUBLE NULL,"
+            " `kept` DOUBLE NULL,"
+            " `judged` DOUBLE NULL,"
+            " `exptime` DOUBLE NULL,"
+            " `rmsfit` DOUBLE NULL,"
+            " `nstars` DOUBLE NULL,"
+            " `neo` DOUBLE NULL,"
+            " `numbered` DOUBLE NULL,"
+            " `timesus` DOUBLE NULL,"
+            " `trailed` DOUBLE NULL,"
+            " `trail` DOUBLE NULL,"
+            " `seeing` DOUBLE NULL,"
+            " KEY known_object (frame_set_id, `object`),"
+            " CONSTRAINT known_set_fk FOREIGN KEY (frame_set_id)"
+            "  REFERENCES frame_set (id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS track ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " frame_set_id BIGINT NOT NULL,"
+            " `object` VARCHAR(20) NOT NULL,"
+            " `name` VARCHAR(80) NULL,"
+            " predicted INT NOT NULL,"
+            " found INT NOT NULL,"
+            " kept INT NOT NULL,"
+            " judged TINYINT NOT NULL,"
+            " pred_v DOUBLE NULL,"
+            " rate DOUBLE NULL,"
+            " mean_along DOUBLE NULL,"
+            " mean_across DOUBLE NULL,"
+            " rms_along DOUBLE NULL,"
+            " rms_across DOUBLE NULL,"
+            " neo TINYINT NOT NULL,"
+            " numbered TINYINT NOT NULL,"
+            " UNIQUE KEY track_object (frame_set_id, `object`),"
+            " CONSTRAINT track_set_fk FOREIGN KEY (frame_set_id)"
+            "  REFERENCES frame_set (id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        }},
     };
     return steps;
 }
@@ -184,6 +327,22 @@ std::vector<int>
 migrate(Database &db)
 {
     return migrate(db, migrations());
+}
+
+// Refuses a database that is newer than the program or not yet made or
+// brought up to date.
+void
+require_current(Database &db)
+{
+    const Schema_state state = schema_state(db);
+    if (state.newer()) {
+        throw Db_error("the database '" + db.name() + "' was made by a "
+            "newer Objectica; this program will not use it");
+    }
+    if (!state.current()) {
+        throw Db_error("the tables of the database '" + db.name() +
+            "' are not up to date; run 'objectica db init'");
+    }
 }
 
 }  // namespace objectica

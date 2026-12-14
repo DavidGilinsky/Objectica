@@ -210,6 +210,17 @@ tables: never edit a released step, add a new one, and write every
 statement so it can run again (`IF NOT EXISTS`). `db_settings.cpp` finds
 the password outside the observatory file (`OBJECTICA_DB_PASSWORD` or a
 file only its owner can reach). `objectica db status` and `db init`.
+Step 2: `night_store.cpp` reads a night from the files the pipeline
+writes (a solved table's primary header is the frame's header plus the
+solution; the `KNOWN` table gives the rows) and records it in 1
+transaction, replacing an earlier record of the same sequence; `objectica
+night <tables>`, `night --run <folder>` (solves and measures first, each
+solve a child run of the program through `run_program` in `src/core/`)
+`night --list`, `night --check` (recorded files against the disk) and
+`night --forget <label>`. A test that records a night forgets it again.
+`require_current` in `migrations.cpp` is what a command calls before it
+uses the tables. The 3 tests that use the test database share the
+`test_database` resource lock; give any new one the same.
 `tests/store_test.cpp` runs its server tests only when `OBJ_TEST_DB`
 names a database ending in `_test`, which it empties; never point it at a
 database in use. On this machine use a throwaway MariaDB instance in a
