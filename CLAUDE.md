@@ -219,7 +219,12 @@ solve a child run of the program through `run_program` in `src/core/`)
 `night --list`, `night --check` (recorded files against the disk) and
 `night --forget <label>`. A test that records a night forgets it again.
 `require_current` in `migrations.cpp` is what a command calls before it
-uses the tables. The 3 tests that use the test database share the
+uses the tables. Step 3: `obj_api` (`src/api/`): `api_queries.cpp` makes
+the JSON (numbers as numbers, NULL as null) and `review_server.cpp` is
+the cpp-httplib server, read-only so far; `objectica serve` (port 8765).
+It binds only a loopback address and refuses a request whose Host header
+is not this machine's loopback name; keep both when adding paths, and
+give every new path a test in `tests/api_test.cpp`. The 3 tests that use the test database share the
 `test_database` resource lock; give any new one the same.
 `tests/store_test.cpp` runs its server tests only when `OBJ_TEST_DB`
 names a database ending in `_test`, which it empties; never point it at a
@@ -357,6 +362,8 @@ src/report/   the report to the Minor Planet Center: ADES as XML and PSV,
 src/store/    the MariaDB database: the connection, the numbered steps
               that make its tables, and where the password comes from
               (milestone 4, growing)
+src/api/      the review server: JSON answers about what is on record,
+              to this machine only (milestone 4, growing)
 src/data/     the outside data files: registry, state on disk, fetching
               with checks, the leap second table from fetched files
 src/cli/      the objectica program; one row in k_commands per subcommand

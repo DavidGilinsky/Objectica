@@ -304,7 +304,7 @@ the MPC's live endpoints.
 | 1 | Reading frames, rigs and sites, sequences, master frames, calibration | Done |
 | 2 | Source extraction, star catalog, plate solving, photometry, checked uncertainties | Done |
 | 3 | Known objects: predict, measure, report, plan targets | Done. Stacking along an object's motion moved to milestone 6 and comets to milestone 9 |
-| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database and the recording of a night (steps 1 and 2 of 9) are built; the review pages, approval and live submission are not |
+| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database, the recording of a night and a read-only review server (steps 1 to 3 of 9) are built; the review pages, approval and live submission are not |
 | 5 | Finding unknown moving objects, single-night orbits | Not started |
 | 6 | Stacking (along a known object's motion too) and GPU synthetic tracking; reprocessing the archive | Not started |
 | 7 | Daemon, NightWatcher2 tab, ingest hook, Debian package | Not started |
@@ -645,8 +645,15 @@ seconds. The files stay where they are; the database keeps their paths and
 checksums. `night --list` shows what is on record, and `night --check`
 compares every recorded file with the file on disk and names any that is
 gone or changed. `night --forget` removes a night's record and leaves its
-files alone. Nothing else reads these records yet; the review pages
-that will are the next steps.
+files alone.
+
+The `objectica serve` command runs the review server until interrupted.
+So far it answers, as JSON, what is on record: the nights, a night's
+frames and plate solutions and objects, and an object's place in every
+frame of a night. It changes nothing, and only the machine it runs on can
+reach it: it binds a loopback address, refuses any other, and refuses a
+request that came under another host name. The pages a person will review
+on are not built yet.
 
 The `objectica orbits` command reads the MPC's orbit file and shows what
 it holds, or 1 object's orbit.

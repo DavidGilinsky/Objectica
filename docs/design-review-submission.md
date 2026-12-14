@@ -8,7 +8,7 @@
                  the order of building.
   Created:       2026-12-14
   Last Modified: 2026-12-14
-  Version:       0.4 (draft; decisions made, steps 1 and 2 of 9 built)
+  Version:       0.5 (draft; decisions made, steps 1 to 3 of 9 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -532,6 +532,48 @@ rest were the command no longer calling those library checks, and 1 did
 not compile. The workflow test now meets tables not yet made and tables
 of 2 nights, and a rerun of those 3 caught all 3
 (`fault_injection_rerun.txt`). Of 33 faults 32 are caught.
+
+### As built (step 3, 2026-12-14)
+
+`obj_api` (`src/api/`) and `objectica serve`. Read-only: every path is a
+GET and nothing changes the database, so there is no login yet.
+
+- **Paths**: `/api/health`, `/api/nights`, `/api/nights/<id>` (the
+  night's frames with their solutions, and its objects) and
+  `/api/tracks/<id>` (an object's row in every frame). The rest of
+  section 5's paths come with the steps that need them.
+- **JSON**: a column the database holds as a number is a number, a NULL
+  is null, everything else a string. A packed designation made of digits
+  stays a string.
+- **Who can reach it**: the server binds only a loopback address and
+  refuses any other. A request whose `Host` header is not this machine's
+  loopback name with the server's port is refused with 403, which stops a
+  page in a local browser from being steered at the server through a name
+  that points at 127.0.0.1. No header that would let another site read an
+  answer is sent, and answers are marked not to be kept.
+- **A second server on the same port fails to start.** The vendored
+  library's default would have let 2 programs listen on 1 port; a test
+  found it.
+- **The default port is 8765** (`--port`). 8642, first thought of, is in
+  use on the author's machine.
+- **A connection for each request**: a MariaDB connection is not shared
+  between the server's threads.
+
+Tried on a real night (16 frames, 9 objects, 144 rows) through `curl`:
+each path answered, an unknown id and an unknown path gave 404, and a
+request under another host name gave 403.
+
+Tests: `tests/api_test.cpp` starts the server inside the test on a port
+the system picks. Without a database it tests who may ask, the 503 of a
+database that cannot be opened, the 404s and the headers; with
+`OBJ_TEST_DB` the JSON made from recorded nights, directly and through
+the server.
+
+Fault injection (`evidence/m4/serve/`): of 21 faults, 20 are caught (18
+in the first pass, and 2 that had not compiled once rewritten). The 1 not
+caught, an id of any length accepted, changes nothing: an id too long to
+hold becomes the largest whole number, which is on no record, and the
+answer is 404 either way.
 
 ## 13. Open questions
 

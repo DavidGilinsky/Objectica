@@ -1222,6 +1222,20 @@ else()
     run(fail "no database layer" ${OBJECTICA} night --list)
 endif()
 
+# The review server's argument checks; none starts a server.
+run(0 "/api/nights" ${OBJECTICA} serve --help)
+run(fail "serving to other machines is not built" ${OBJECTICA} serve
+    --bind 0.0.0.0)
+run(fail "serving to other machines is not built" ${OBJECTICA} serve
+    --bind 192.168.1.20)
+run(fail "--port takes a number" ${OBJECTICA} serve --port 70000)
+run(fail "unknown argument" ${OBJECTICA} serve now)
+if(WITH_DB)
+    run(fail "has no 'database' section" ${OBJECTICA} serve)
+else()
+    run(fail "no database layer" ${OBJECTICA} serve)
+endif()
+
 # Recording a night. The argument checks reach no server.
 run(0 "objectica night --run" ${OBJECTICA} night --help)
 run(fail "give solved tables, or --run" ${OBJECTICA} night)
