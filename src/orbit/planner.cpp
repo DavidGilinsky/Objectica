@@ -16,6 +16,7 @@
 #include <limits>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 
 #include "parallel.hpp"
 #include "two_body.hpp"
@@ -239,6 +240,11 @@ plan_targets(const Orbit_catalog &catalog, const Geodetic &site,
         for (long i = begin; i < end; ++i) {
             const Orbit_record &record =
                 catalog.records[static_cast<std::size_t>(i)];
+            if (!options.only.empty() && std::find(options.only.begin(),
+                options.only.end(), std::string(record.packed)) ==
+                options.only.end()) {
+                continue;
+            }
             if ((options.near_earth_only && !record.is_near_earth()) ||
                 (options.numbered_only && !record.is_numbered()) ||
                 !std::isfinite(record.h) || !(record.eccentricity < 1.0)) {

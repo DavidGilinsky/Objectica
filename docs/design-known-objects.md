@@ -1189,6 +1189,29 @@ another planner or with JPL Horizons; the precise places rest on step
 5's comparison with Horizons. Without JPL's files the places are
 screening places, which the command says.
 
+#### A dry run of the application, and what it added (2026-12-13)
+
+The archive holds no set of 10 near-Earth asteroids on 2 nights, so it
+cannot make a real application. Its 2 M1 nights, measured with the
+frames, were put through `report --application` to see what the path
+refuses (`evidence/m3/ades/dry_application_2026-12-13.txt`): the MPC's
+schema and rules pass, and the application's rules refuse all 22
+objects as no near-Earth asteroids and 21 of them as on 1 night, so 0
+of the 10 needed qualify and nothing is written.
+
+2 things the dry run showed were missing, now built:
+
+- **Where each object stands.** In application mode `report` prints a
+  line for each object (whether it is a near-Earth asteroid, its
+  predicted V, its positions on each night, and whether it qualifies,
+  needs a second night, or does not qualify) and how many of the 10
+  qualify. The application's rules are reported apart from the MPC's
+  rules for any report.
+- **The second night.** The objects that have 1 good night and need
+  another are named in a ready command, `objectica targets --date
+  <night> --only <list>`, and `targets --only` plans for those alone,
+  under the same limits of brightness, altitude and Moon.
+
 ### 7.5 Posting to the MPC's test endpoint (as built)
 
 This belongs to milestone 4 and was brought forward, because nothing

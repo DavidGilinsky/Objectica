@@ -510,7 +510,8 @@ build_ades(const std::vector<Report_position> &kept,
 
 std::vector<Ades_finding>
 check_application(const Ades_file &file,
-    const std::vector<Report_position> &kept)
+    const std::vector<Report_position> &kept,
+    std::vector<Application_object> *progress)
 {
     std::vector<Ades_finding> out;
     const auto error = [&](const std::string &text) {
@@ -623,6 +624,31 @@ check_application(const Ades_file &file,
         if (good) {
             ++qualifying;
         }
+        if (progress != nullptr) {
+            Application_object entry_out;
+            entry_out.packed = entry.first;
+            entry_out.numbered = o.numbered;
+            entry_out.near_earth = o.near_earth;
+            entry_out.predicted_v = o.brightest_v;
+            bool nights_good = true;
+            for (const auto &night : o.nights) {
+                entry_out.positions.push_back(night.second.positions);
+                nights_good = nights_good && night.second.positions >= 3 &&
+                    night.second.magnitudes >= 1;
+            }
+            entry_out.qualifies = good;
+            entry_out.needs_a_night = !good && o.numbered && o.near_earth &&
+                o.brightest_v > 16.0 && o.nights.size() == 1 && nights_good;
+            progress->push_back(entry_out);
+        }
+    }
+    if (progress != nullptr) {
+        // In the order the positions list the objects.
+        std::stable_sort(progress->begin(), progress->end(),
+            [](const Application_object &a, const Application_object &b) {
+                return object_before(a.packed, b.packed) &&
+                    a.packed != b.packed;
+            });
     }
     if (qualifying < 10) {
         error(std::to_string(qualifying) + (qualifying == 1 ? " object "

@@ -990,6 +990,25 @@ run(0 "positions reported    60 of 10 objects, as observatory code XXX"
     ${MADE} --application -o ${WORK}/application10 ${WORK}/made10.fits)
 run(0 "checked as an observatory code application" ${MADE} --application
     -o ${WORK}/application10 ${WORK}/made10.fits)
+run(0 "application           10 of the 10 objects needed qualify; 0 more have 1 good night"
+    ${MADE} --application -o ${WORK}/application10 ${WORK}/made10.fits)
+run(0 "1000          yes   17.2  3+3        qualifies" ${MADE} --application
+    -o ${WORK}/application10 ${WORK}/made10.fits)
+run(0 "application rules     passed" ${MADE} --application
+    -o ${WORK}/application10 ${WORK}/made10.fits)
+# After 1 night of 10 near-Earth asteroids: none qualifies yet, and all 10
+# are named as needing their second night.
+run(0 "" ${PLANT_KNOWN} known ${WORK}/made_night1.fits 10 1 3 1)
+run(fail "0 of the 10 objects needed qualify; 10 more have 1 good night and need a second"
+    ${MADE} --application -o ${WORK}/night1 ${WORK}/made_night1.fits)
+run(fail "1009          yes   17.2  3          needs a second night" ${MADE}
+    --application -o ${WORK}/night1 ${WORK}/made_night1.fits)
+run(fail "application rules     BROKEN" ${MADE} --application
+    -o ${WORK}/night1 ${WORK}/made_night1.fits)
+run(fail "for their second night: objectica targets --date <night> --only 1000,1001,1002,1003,1004,1005,1006,1007,1008,1009"
+    ${MADE} --application -o ${WORK}/night1 ${WORK}/made_night1.fits)
+run(fail "the MPC's other rules passed" ${MADE} --application
+    -o ${WORK}/night1 ${WORK}/made_night1.fits)
 run(0 "result                valid" ${MADE} --application
     -o ${WORK}/application10 ${WORK}/made10.fits)
 file(STRINGS ${WORK}/application10.psv app_line
@@ -1153,6 +1172,16 @@ file(WRITE ${WORK}/obs_north.json "${obs_north}")
 run(0 "none: the Sun does not get 12 degrees below the horizon"
     ${OBJECTICA} targets --observatory ${WORK}/obs_north.json
     --orbits ${WORK}/orbits.dat --screen --date 2026-06-21)
+# Only the objects named: object 7 when it is named, nothing when another
+# is, and a name that is no designation is refused.
+run(0 "(7)         10.1  2026-11-04T12:49:23   58" ${TARGETS}
+    --date 2026-11-03 --all-orbits --brightest 5 --faintest 12 --only 123,7)
+run(0 "considered            2 named with --only" ${TARGETS}
+    --date 2026-11-03 --all-orbits --brightest 5 --faintest 12 --only 123,7)
+run(0 "0 of V 5.0 to 12.0 stand 30 degrees up" ${TARGETS}
+    --date 2026-11-03 --all-orbits --brightest 5 --faintest 12 --only 123)
+run(fail "'seven' is not a designation of a minor planet" ${TARGETS}
+    --date 2026-11-03 --only seven)
 run(fail "give the night as --date" ${TARGETS})
 run(fail "give the night as --date" ${TARGETS} --date tonight)
 run(fail "the observatory file has 0 sites" ${OBJECTICA} targets
