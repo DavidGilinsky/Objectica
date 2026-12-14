@@ -1216,8 +1216,149 @@ if(WITH_DB)
     file(WRITE ${WORK}/observatory.json "{\"database\": {\"port\": 70000}}")
     run(fail "port must be from 0 to 65535" ${OBJECTICA} db status)
     file(WRITE ${WORK}/observatory.json "{}")
+    run(fail "has no 'database' section" ${OBJECTICA} night --list)
 else()
     run(fail "no database layer" ${OBJECTICA} db status)
+    run(fail "no database layer" ${OBJECTICA} night --list)
+endif()
+
+# Recording a night. The argument checks reach no server.
+run(0 "objectica night --run" ${OBJECTICA} night --help)
+run(fail "give solved tables, or --run" ${OBJECTICA} night)
+run(fail "give solved tables, or --run" ${OBJECTICA} night --list
+    ${WORK}/field.sky.fits)
+run(fail "go with --run" ${OBJECTICA} night --solve-only
+    ${WORK}/field.sky.fits)
+run(fail "go with tables, not with --run" ${OBJECTICA} night --run ${WORK}
+    --known ${WORK}/known.fits)
+run(fail "--jobs takes a number" ${OBJECTICA} night --run ${WORK} --jobs 0)
+run(fail "unknown option" ${OBJECTICA} night --replace)
+
+# With a test database (OBJ_TEST_DB names one ending in _test, which the
+# store's own tests empty; the tests hold a lock so they never overlap):
+# the tables are made, the workflow's solved table is recorded, and a
+# folder holding its frame is solved and recorded by --run.
+if(WITH_DB AND DEFINED ENV{OBJ_TEST_DB})
+    set(spec "$ENV{OBJ_TEST_DB}")
+    set(db_json "\"database\": {")
+    foreach(key socket host database user)
+        string(REGEX MATCH "(^|;)${key}=([^;]*)" found "${spec}")
+        if(found)
+            if(key STREQUAL "database")
+                string(APPEND db_json "\"name\": \"${CMAKE_MATCH_2}\", ")
+            else()
+                string(APPEND db_json
+                    "\"${key}\": \"${CMAKE_MATCH_2}\", ")
+            endif()
+        endif()
+    endforeach()
+    string(REGEX MATCH "(^|;)port=([^;]*)" found "${spec}")
+    if(found)
+        string(APPEND db_json "\"port\": ${CMAKE_MATCH_2}, ")
+    endif()
+    string(APPEND db_json "\"password_file\": \"\"}")
+    string(REGEX MATCH "(^|;)password=([^;]*)" found "${spec}")
+    set(ENV{OBJECTICA_DB_PASSWORD} "${CMAKE_MATCH_2}")
+    file(WRITE ${WORK}/observatory.json "{${db_json}}")
+    # The labels this test records under. An earlier run that was stopped
+    # may have left them on record with their files gone; they are
+    # forgotten before and after.
+    set(night_labels "RA80.0+25.0__-_unknown-rig"
+        "RA80.0+25.0_2026-03-04_-_rig-w")
+
+    # When the store's tests ran first (they do in a full run, and leave
+    # the database empty), nothing is made yet, and a command that needs
+    # the tables says what to run.
+    execute_process(COMMAND ${OBJECTICA} db status
+        OUTPUT_VARIABLE db_state ERROR_VARIABLE db_state_err)
+    if(db_state MATCHES "not made")
+        run(fail "run 'objectica db init'" ${OBJECTICA} night --list)
+        run(fail "run 'objectica db init'" ${OBJECTICA} night
+            ${WORK}/field.sky.fits)
+    endif()
+    run(0 "tables                at step" ${OBJECTICA} db init)
+    run(0 "tables                at step" ${OBJECTICA} db status)
+    foreach(label ${night_labels})
+        execute_process(COMMAND ${OBJECTICA} night --forget ${label}
+            OUTPUT_QUIET ERROR_QUIET)
+    endforeach()
+    run(fail "no night is on record as" ${OBJECTICA} night --forget
+        "RA80.0+25.0__-_unknown-rig")
+    run(0 "frames                1, 1 with a plate solution" ${OBJECTICA}
+        night --frames ${WORK} ${WORK}/field.sky.fits)
+    run(0 "known objects         not measured" ${OBJECTICA}
+        night --frames ${WORK} ${WORK}/field.sky.fits)
+    run(0 "frames found on disk  1 of 1" ${OBJECTICA}
+        night --frames ${WORK} ${WORK}/field.sky.fits)
+    # Other nights may be on record in a database that is used by hand
+    # too, so only this night's files are looked for in what is said.
+    execute_process(COMMAND ${OBJECTICA} night --check
+        OUTPUT_VARIABLE checked ERROR_VARIABLE checked_err)
+    if(NOT checked MATCHES "files on record +[0-9]+ tables")
+        message(FATAL_ERROR "night --check said nothing of tables:\n"
+            "${checked}${checked_err}")
+    endif()
+    if(checked MATCHES "workflow_test")
+        message(FATAL_ERROR "night --check found a fault in a file just "
+            "recorded:\n${checked}")
+    endif()
+    # The table edited after recording is noticed, and put back.
+    file(COPY ${WORK}/field.sky.fits DESTINATION ${WORK}/keep)
+    file(APPEND ${WORK}/field.sky.fits "x")
+    run(fail "table       changed: ${WORK}/field.sky.fits" ${OBJECTICA}
+        night --check)
+    file(COPY ${WORK}/keep/field.sky.fits DESTINATION ${WORK})
+    run(0 "(replacing its earlier record)" ${OBJECTICA}
+        night ${WORK}/field.sky.fits)
+    run(0 "frames found on disk  0 of 1" ${OBJECTICA}
+        night ${WORK}/field.sky.fits)
+    run(0 "     1      1       -" ${OBJECTICA} night --list)
+    run(fail "could not open" ${OBJECTICA} night
+        ${WORK}/no_such_table.sky.fits)
+
+    # Tables of 2 nights are 2 sequences and are refused together. With a
+    # site that every frame is taken to be at, a frame's night follows from
+    # its time; the same table 3 days later belongs to another night.
+    file(WRITE ${WORK}/observatory.json "{${db_json}, \"sites\": [{\"name\": \"Invented Hill\", \"latitude_deg\": 25.0, \"longitude_deg\": -100.0, \"elevation_m\": 500.0, \"match_tolerance_deg\": 0.05}], \"rigs\": [{\"name\": \"rig-w\", \"site\": \"Invented Hill\", \"match\": {\"focal_min_mm\": 1, \"focal_max_mm\": 100000}, \"time\": {\"source\": \"start_plus_half\", \"delay_s\": 0.0, \"clock\": \"unknown\"}}]}")
+    run(0 "" ${PLANT_KNOWN} retime ${WORK}/field.sky.fits
+        ${WORK}/later.sky.fits 259200)
+    run(0 "recorded" ${OBJECTICA} night ${WORK}/later.sky.fits)
+    run(fail "the frames belong to 2 sequences" ${OBJECTICA} night
+        ${WORK}/field.sky.fits ${WORK}/later.sky.fits)
+    file(WRITE ${WORK}/observatory.json "{${db_json}}")
+
+    # --run: the folder's frame is solved by a run of this program, with
+    # the options handed through, and recorded.
+    file(MAKE_DIRECTORY ${WORK}/run_frames)
+    file(COPY ${WORK}/field.fits DESTINATION ${WORK}/run_frames)
+    set(night_solve --solve-option --cache --solve-option ${FIELD_CACHE}
+        --solve-option --search --solve-option 0.1
+        --solve-option --gain --solve-option 0.25)
+    run(0 "solved                1 of 1 frames" ${OBJECTICA} night
+        --run ${WORK}/run_frames --work ${WORK}/run_work --solve-only
+        --jobs 2 ${night_solve})
+    if(NOT EXISTS ${WORK}/run_work/tables/field.sky.fits)
+        message(FATAL_ERROR "night --run wrote no table")
+    endif()
+    if(NOT EXISTS ${WORK}/run_work/logs/field.txt)
+        message(FATAL_ERROR "night --run kept no log")
+    endif()
+    # Without the options the solve has no catalog to use: the frame is
+    # recorded as not solved, with the reason solve gave.
+    run(0 "not solved          field.fits: objectica solve: " ${OBJECTICA}
+        night --run ${WORK}/run_frames --work ${WORK}/run_work
+        --solve-only)
+    run(fail "no .fits or .fit frame" ${OBJECTICA} night
+        --run ${WORK}/run_work/logs)
+    run(0 "its files were not touched" ${OBJECTICA} night --forget
+        "RA80.0+25.0__-_unknown-rig")
+    run(0 "forgotten" ${OBJECTICA} night --forget
+        "RA80.0+25.0_2026-03-04_-_rig-w")
+    if(NOT EXISTS ${WORK}/field.sky.fits)
+        message(FATAL_ERROR "night --forget removed a file")
+    endif()
+    unset(ENV{OBJECTICA_DB_PASSWORD})
+    file(WRITE ${WORK}/observatory.json "{}")
 endif()
 
 file(REMOVE_RECURSE ${WORK})

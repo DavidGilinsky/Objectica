@@ -75,6 +75,7 @@ add_library(obj_core STATIC
     src/core/build_info.cpp
     src/core/error_model.cpp
     src/core/parallel.cpp
+    src/core/run_program.cpp
     src/core/sha256.cpp)
 target_include_directories(obj_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core
@@ -279,7 +280,8 @@ if(OBJ_WITH_DB)
     add_library(obj_store STATIC
         src/store/database.cpp
         src/store/migrations.cpp
-        src/store/db_settings.cpp)
+        src/store/db_settings.cpp
+        src/store/night_store.cpp)
     target_include_directories(obj_store PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src/store)
     target_link_libraries(obj_store PUBLIC obj_core obj_frame
@@ -360,6 +362,12 @@ if(OBJ_BUILD_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/config/ades_values.json
             ${CMAKE_CURRENT_BINARY_DIR})
     endforeach()
+    add_executable(run_program_test tests/run_program_test.cpp)
+    target_include_directories(run_program_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(run_program_test PRIVATE obj_core)
+    add_test(NAME run_program_test COMMAND run_program_test
+        ${CMAKE_CURRENT_BINARY_DIR})
     # The database layer. Its server tests run only when OBJ_TEST_DB names
     # a database whose name ends in _test, which they empty.
     if(OBJ_WITH_DB)
@@ -369,6 +377,15 @@ if(OBJ_BUILD_TESTS)
         target_link_libraries(store_test PRIVATE obj_store)
         add_test(NAME store_test COMMAND store_test
             ${CMAKE_CURRENT_BINARY_DIR})
+        add_executable(night_store_test tests/night_store_test.cpp)
+        target_include_directories(night_store_test PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+        target_link_libraries(night_store_test PRIVATE obj_store)
+        add_test(NAME night_store_test COMMAND night_store_test
+            ${CMAKE_CURRENT_BINARY_DIR})
+        # These empty the same database, so they must not run together.
+        set_tests_properties(store_test night_store_test PROPERTIES
+            RESOURCE_LOCK test_database)
     endif()
     # The downloader against a web server inside the test, on loopback.
     add_executable(download_test tests/download_test.cpp)
@@ -453,6 +470,16 @@ if(OBJ_BUILD_TESTS)
             -DWITH_ASSIST=${OBJ_WITH_ASSIST}
             -DWITH_DB=${OBJ_WITH_DB}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selection_workflow.cmake)
+    # It records a night in the test database, which the store's tests
+    # empty, so it must not run beside them.
+    set_tests_properties(cli_selection_workflow PROPERTIES
+        RESOURCE_LOCK test_database)
+    if(OBJ_WITH_DB)
+        # After the store's tests, which leave the test database empty, so
+        # that the workflow meets tables not yet made.
+        set_tests_properties(cli_selection_workflow PROPERTIES
+            DEPENDS "store_test;night_store_test")
+    endif()
     # Every function has a comment directly before it. Needs only a
     # Python 3 interpreter; without one the check is left out.
     find_package(Python3 COMPONENTS Interpreter)

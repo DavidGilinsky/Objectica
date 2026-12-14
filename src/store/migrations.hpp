@@ -70,4 +70,8 @@ std::vector<int> migrate(Database &db, const std::vector<Migration> &steps,
 // The same with the program's own steps.
 std::vector<int> migrate(Database &db);
 
+// Throws Db_error, saying what to do, unless the database's tables are at
+// the step this program knows: for a command that is about to use them.
+void require_current(Database &db);
+
 }  // namespace objectica

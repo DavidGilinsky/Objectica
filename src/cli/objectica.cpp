@@ -8,6 +8,7 @@
 // Version:       0.9.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -74,9 +75,11 @@
 #include "sequence.hpp"
 #include "utc_time.hpp"
 #include "wbpp_log.hpp"
+#include "run_program.hpp"
 #ifdef OBJ_WITH_DB
 #include "db_settings.hpp"
 #include "migrations.hpp"
+#include "night_store.hpp"
 #endif
 
 namespace {
@@ -6595,6 +6598,582 @@ cmd_known(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+#ifdef OBJ_WITH_DB
+// Opens the database the observatory file names, with its tables at the
+// step this program knows. Throws std::runtime_error saying what to do when
+// no database is named or its tables are not current.
+std::unique_ptr<objectica::Database>
+open_store(const objectica::Observatory &obs, const std::string &obs_path)
+{
+    using namespace objectica;
+    if (!obs.database.present) {
+        throw std::runtime_error((obs_path.empty() ?
+            std::string("no observatory file") : obs_path) +
+            " has no 'database' section");
+    }
+    auto db = std::make_unique<Database>(db_config_from(obs.database,
+        std::getenv("OBJECTICA_DB_PASSWORD")));
+    require_current(*db);
+    return db;
+}
+
+// A file's name without its folders.
+std::string
+file_name_of(const std::string &path)
+{
+    const std::size_t slash = path.find_last_of('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+// A table's or frame's name with its ending taken off: ".sky.fits",
+// ".sources.fits", ".fits" or ".fit", the first that fits.
+std::string
+stem_of(const std::string &name)
+{
+    for (const char *ending : {".sky.fits", ".sources.fits", ".fits",
+        ".fit"}) {
+        const std::string e = ending;
+        if (name.size() > e.size() &&
+            name.compare(name.size() - e.size(), e.size(), e) == 0) {
+            return name.substr(0, name.size() - e.size());
+        }
+    }
+    return name;
+}
+
+// One frame of a night as the night command gathers it: the frame, when it
+// was found, and its solved table, when there is one, with the reason when
+// there is none.
+struct Night_entry {
+    std::string frame_path;
+    std::string table_path;
+    std::string reason;
+};
+
+// Builds the night to record from its entries: reads each table's header
+// (or the frame's, for a frame with no table), names the rig, field, night
+// and filter by the observatory file's rules, and reads the KNOWN table
+// when one is given. Throws std::runtime_error when the entries do not all
+// belong to 1 sequence, or a file cannot be read.
+objectica::Night
+gather_night(const std::vector<Night_entry> &entries,
+    const std::string &known_path, const objectica::Dialect_table &dialects,
+    const objectica::Observatory &obs)
+{
+    using namespace objectica;
+    Night night;
+    night.program = std::string("objectica ") + build_info().version;
+    std::vector<std::string> labels;
+    for (const Night_entry &e : entries) {
+        const bool has_table = !e.table_path.empty();
+        // A table's primary header is the frame's own header with the
+        // solution added, and holds the frame's size on 2 cards.
+        Header header;
+        long width = 0;
+        long height = 0;
+        if (has_table) {
+            read_fits_table(e.table_path, "SOURCES", header);
+            width = static_cast<long>(
+                header.number("OBJWIDTH").value_or(0.0));
+            height = static_cast<long>(
+                header.number("OBJHEIGH").value_or(0.0));
+        } else {
+            const Fits_frame file = read_fits(e.frame_path, false);
+            header = file.header;
+            width = file.image.width;
+            height = file.image.height;
+        }
+        const Sequence_frame seen = describe_frame(
+            e.frame_path.empty() ? e.table_path : e.frame_path, header,
+            width, height, dialects, obs);
+        const std::string label = night_label(seen.field, seen.night,
+            seen.filter, seen.rig.name.empty() ? "unknown-rig" :
+            seen.rig.name);
+        labels.push_back(label);
+        if (night.label.empty()) {
+            night.label = label;
+            night.field = seen.field;
+            night.night = seen.night;
+            night.filter = seen.filter;
+            night.rig = seen.rig.name.empty() ? "unknown-rig" :
+                seen.rig.name;
+            night.exposure_s = seen.meta.exposure_s.value_or(
+                k_not_a_number);
+        }
+        Night_frame f;
+        f.table_name = has_table ? file_name_of(e.table_path) : "";
+        f.name = e.frame_path.empty() ? stem_of(f.table_name) + ".fits" :
+            file_name_of(e.frame_path);
+        f.path = e.frame_path;
+        if (!e.frame_path.empty()) {
+            std::error_code ec;
+            const auto size = std::filesystem::file_size(e.frame_path, ec);
+            if (!ec) {
+                f.size_bytes = static_cast<long long>(size);
+            }
+            struct stat info;
+            if (stat(e.frame_path.c_str(), &info) == 0) {
+                char text[32];
+                std::tm parts;
+                gmtime_r(&info.st_mtime, &parts);
+                std::strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S",
+                    &parts);
+                f.modified_at = text;
+            }
+        }
+        if (seen.timing.mid_exposure) {
+            f.mid_utc = format_utc(*seen.timing.mid_exposure, 3);
+        }
+        f.exposure_s = seen.meta.exposure_s.value_or(k_not_a_number);
+        f.time_rule = seen.timing.rule;
+        f.timing_suspect = seen.timing.suspect;
+        f.reason = e.reason;
+        if (has_table) {
+            f.table_path = e.table_path;
+            f.table_sha256 = sha256_of_file(e.table_path);
+            f.solution = solution_from_header(header);
+            if (!f.solution.solved && f.reason.empty()) {
+                f.reason = "the table holds no plate solution";
+            }
+        }
+        night.frames.push_back(std::move(f));
+    }
+    one_sequence(labels);
+    if (!known_path.empty()) {
+        Header primary;
+        const Fits_table table = read_fits_table(known_path, "KNOWN",
+            primary);
+        night.known = known_rows(table);
+        night.known_path = known_path;
+        night.known_sha256 = sha256_of_file(known_path);
+        night.scatter_ratio =
+            primary.number("OBJKRATI").value_or(k_not_a_number);
+        night.clock_s = primary.number("OBJKCLOK").value_or(k_not_a_number);
+        night.clock_sigma_s =
+            primary.number("OBJKCLSG").value_or(k_not_a_number);
+    }
+    return night;
+}
+
+// The last line of a file that is not blank, for a refusal's reason, with
+// each run of blanks made 1 (the commands pad their labels into columns);
+// empty when the file cannot be read.
+std::string
+last_line_of(const std::string &path)
+{
+    std::ifstream in(path);
+    std::string line;
+    std::string last;
+    while (std::getline(in, line)) {
+        if (line.find_first_not_of(" \t\r") != std::string::npos) {
+            last = line;
+        }
+    }
+    std::string out;
+    for (const char c : last) {
+        const bool blank = c == ' ' || c == '\t' || c == '\r';
+        if (!blank) {
+            out += c;
+        } else if (!out.empty() && out.back() != ' ') {
+            out += ' ';
+        }
+    }
+    while (!out.empty() && out.back() == ' ') {
+        out.pop_back();
+    }
+    return out;
+}
+#endif
+
+// 'objectica night' records a night in the database. Given solved tables
+// it records them as they are; with --run it first solves every frame of a
+// folder and measures the known objects in them, each as a run of this
+// program, and then records the result. --list shows what is recorded.
+int
+cmd_night(int argc, char **argv)
+{
+    using namespace objectica;
+    std::vector<std::string> tables;
+    std::vector<std::string> frame_dirs;
+    std::string run_folder;
+    std::string known_option;
+    std::string grappa_option;
+    std::string work_option;
+    std::string observatory_option;
+    std::string dialects_option;
+    std::vector<std::string> solve_options;
+    std::string forget_label;
+    bool list = false;
+    bool check = false;
+    bool solve_only = false;
+    long jobs = 0;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "-h" || arg == "--help") {
+            std::cout <<
+                "Usage: objectica night [--frames <folder>]... "
+                "[--known <known.fits>]\n"
+                "                       <solved table>...\n"
+                "       objectica night --run <folder of light frames> "
+                "[--solve-only]\n"
+                "       objectica night --list\n"
+                "       objectica night --check\n"
+                "       objectica night --forget <label>\n\n"
+                "Records a night in Objectica's database: the sequence, "
+                "its frames, each\nframe's plate solution in summary, and "
+                "the known objects measured. The\nfiles stay where they "
+                "are; the database keeps their paths and checksums.\n"
+                "Recording a night again replaces its earlier record.\n\n"
+                "Given solved tables (from 'solve -o') it records them, "
+                "with the KNOWN table\n'known --measure -o' wrote when "
+                "--known names it. All must belong to 1\nsequence: 1 "
+                "field, rig, night and filter.\n\n"
+                "With --run it does the work first: every frame of the "
+                "folder is solved and\nthe known objects are measured from "
+                "the frames, each as a run of this\nprogram, with what "
+                "each printed kept beside its table. The tables go under\n"
+                "the data folder's work/ unless --work names a place.\n\n"
+                "  --frames <folder>   where the tables' frames are "
+                "(repeatable)\n"
+                "  --known <file>      the night's KNOWN table\n"
+                "  --run <folder>      solve and measure this folder's "
+                "frames, then record\n"
+                "  --solve-only        with --run: do not measure known "
+                "objects\n"
+                "  --grappa <dir>      with --run: the GRAPPA3E catalog, "
+                "passed to solve\n"
+                "  --solve-option <a>  with --run: 1 more argument for each "
+                "solve, as it is\n"
+                "                      (repeat it for an option and its "
+                "value)\n"
+                "  --jobs <n>          with --run: frames solved at once "
+                "[8]\n"
+                "  --work <dir>        with --run: where tables and logs "
+                "go\n"
+                "  --list              show the nights on record\n"
+                "  --forget <label>    remove a night's record (its label is "
+                "shown when it is\n"
+                "                      recorded); the files are not "
+                "touched\n"
+                "  --check             compare every recorded file with "
+                "the file on disk:\n"
+                "                      tables by checksum, frames by "
+                "size\n"
+                "  --observatory <file>, --dialects <table>\n";
+            return EXIT_SUCCESS;
+        }
+        if (arg == "--list") {
+            list = true;
+        } else if (arg == "--check") {
+            check = true;
+        } else if (arg == "--forget" && has_value) {
+            forget_label = argv[++i];
+        } else if (arg == "--solve-only") {
+            solve_only = true;
+        } else if (arg == "--frames" && has_value) {
+            frame_dirs.push_back(argv[++i]);
+        } else if (arg == "--known" && has_value) {
+            known_option = argv[++i];
+        } else if (arg == "--run" && has_value) {
+            run_folder = argv[++i];
+        } else if (arg == "--grappa" && has_value) {
+            grappa_option = argv[++i];
+        } else if (arg == "--solve-option" && has_value) {
+            solve_options.push_back(argv[++i]);
+        } else if (arg == "--work" && has_value) {
+            work_option = argv[++i];
+        } else if (arg == "--jobs" && has_value) {
+            char *rest = nullptr;
+            jobs = std::strtol(argv[++i], &rest, 10);
+            if (*rest != '\0' || jobs < 1 || jobs > 256) {
+                std::cerr << "objectica night: --jobs takes a number from "
+                    "1 to 256\n";
+                return EXIT_FAILURE;
+            }
+        } else if (arg == "--observatory" && has_value) {
+            observatory_option = argv[++i];
+        } else if (arg == "--dialects" && has_value) {
+            dialects_option = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica night: unknown option '" << arg
+                << "'\n";
+            return EXIT_FAILURE;
+        } else {
+            tables.push_back(arg);
+        }
+    }
+    const int modes = (list ? 1 : 0) + (check ? 1 : 0) +
+        (forget_label.empty() ? 0 : 1) + (run_folder.empty() ? 0 : 1) +
+        (tables.empty() ? 0 : 1);
+    if (modes != 1) {
+        std::cerr << "objectica night: give solved tables, or --run "
+            "<folder>, or --list, --check or --forget (objectica night "
+            "--help)\n";
+        return EXIT_FAILURE;
+    }
+    if (run_folder.empty() && (solve_only || jobs != 0 ||
+        !grappa_option.empty() || !work_option.empty() ||
+        !solve_options.empty())) {
+        std::cerr << "objectica night: --solve-only, --jobs, --grappa, "
+            "--solve-option and --work go with --run\n";
+        return EXIT_FAILURE;
+    }
+    if (!run_folder.empty() && (!known_option.empty() ||
+        !frame_dirs.empty())) {
+        std::cerr << "objectica night: --known and --frames go with "
+            "tables, not with --run\n";
+        return EXIT_FAILURE;
+    }
+#ifndef OBJ_WITH_DB
+    std::cerr << "objectica night: this build has no database layer; it "
+        "was configured with -DOBJ_WITH_DB=OFF\n";
+    return EXIT_FAILURE;
+#else
+    try {
+        const std::string obs_path = find_observatory(observatory_option);
+        const Observatory obs =
+            obs_path.empty() ? Observatory() : load_observatory(obs_path);
+        std::unique_ptr<Database> db = open_store(obs, obs_path);
+
+        if (list) {
+            const std::vector<Night_listed> nights = list_nights(*db);
+            if (nights.empty()) {
+                std::printf("no night is on record\n");
+                return EXIT_SUCCESS;
+            }
+            std::printf("%-10s  %-16s %-20s %-8s %6s %6s %7s %9s %6s\n",
+                "night", "field", "rig", "filter", "frames", "solved",
+                "objects", "positions", "ratio");
+            for (const Night_listed &n : nights) {
+                char objects[16] = "-";
+                char ratio[16] = "-";
+                if (n.objects >= 0) {
+                    std::snprintf(objects, sizeof objects, "%d", n.objects);
+                }
+                if (std::isfinite(n.scatter_ratio)) {
+                    std::snprintf(ratio, sizeof ratio, "%.2f",
+                        n.scatter_ratio);
+                }
+                std::printf("%-10s  %-16s %-20s %-8s %6d %6d %7s %9d %6s\n",
+                    n.night.c_str(), n.field.c_str(), n.rig.c_str(),
+                    n.filter.c_str(), n.frames, n.solved, objects,
+                    n.positions, ratio);
+            }
+            std::printf("\nratio is scatter over claimed uncertainty; 1 "
+                "means the claims are right.\n");
+            return EXIT_SUCCESS;
+        }
+
+        if (!forget_label.empty()) {
+            if (!forget_night(*db, forget_label)) {
+                std::cerr << "objectica night: no night is on record as '"
+                    << forget_label << "'\n";
+                return EXIT_FAILURE;
+            }
+            std::printf("%-22s%s; its files were not touched\n",
+                "forgotten", forget_label.c_str());
+            return EXIT_SUCCESS;
+        }
+        if (check) {
+            const Files_checked found = check_recorded_files(*db);
+            std::printf("%-22s%d tables, %d KNOWN tables, %d frames\n",
+                "files on record", found.tables, found.known, found.frames);
+            if (found.problems.empty()) {
+                std::printf("%-22severy one is as it was recorded\n", "");
+                return EXIT_SUCCESS;
+            }
+            for (const File_problem &p : found.problems) {
+                std::printf("  %-12s%s: %s (%s)\n", p.kind.c_str(),
+                    p.problem.c_str(), p.path.c_str(), p.night.c_str());
+            }
+            std::printf("%-22s%zu not as recorded\n", "",
+                found.problems.size());
+            return EXIT_FAILURE;
+        }
+
+        const Dialect_table dialects =
+            load_dialect_table(find_dialect_table(dialects_option));
+        std::vector<Night_entry> entries;
+        std::string known_path = known_option;
+
+        if (!run_folder.empty()) {
+            // The folder's frames, in name order.
+            std::vector<std::string> frames;
+            for (const auto &item :
+                std::filesystem::directory_iterator(run_folder)) {
+                const std::string name = item.path().filename().string();
+                const std::string ext = item.path().extension().string();
+                if (item.is_regular_file() &&
+                    (ext == ".fits" || ext == ".fit") &&
+                    name.find(".sky.") == std::string::npos) {
+                    frames.push_back(item.path().string());
+                }
+            }
+            std::sort(frames.begin(), frames.end());
+            if (frames.empty()) {
+                std::cerr << "objectica night: no .fits or .fit frame in "
+                    << run_folder << "\n";
+                return EXIT_FAILURE;
+            }
+            // Where the tables go: named for the sequence the first frame
+            // belongs to.
+            const Fits_frame first = read_fits(frames.front(), false);
+            const Sequence_frame seen = describe_frame(frames.front(),
+                first.header, first.image.width, first.image.height,
+                dialects, obs);
+            const std::string label = night_label(seen.field, seen.night,
+                seen.filter, seen.rig.name.empty() ? "unknown-rig" :
+                seen.rig.name);
+            const std::string work = !work_option.empty() ? work_option :
+                find_data_dir("", obs.data.dir) + "/work/" + label;
+            std::filesystem::create_directories(work + "/tables");
+            std::filesystem::create_directories(work + "/logs");
+            std::printf("%-22s%s, %zu frames\n", "night", label.c_str(),
+                frames.size());
+            std::printf("%-22s%s\n", "work folder", work.c_str());
+
+            const std::string self = own_program_path();
+            std::vector<std::string> reasons(frames.size());
+            std::vector<std::string> made(frames.size());
+            std::atomic<long> done{0};
+            // Several frames at once, each a run of this program held to a
+            // share of the cores: 1 solve alone leaves most of them idle.
+            const long at_once = std::min<long>(
+                jobs > 0 ? jobs : 8, static_cast<long>(frames.size()));
+            const unsigned each = std::max<unsigned>(1,
+                thread_limit() / static_cast<unsigned>(at_once));
+            parallel_chunks(static_cast<long>(frames.size()),
+                static_cast<unsigned>(at_once), 1,
+                [&](long begin, long end) {
+                for (long i = begin; i < end; ++i) {
+                    const std::size_t k = static_cast<std::size_t>(i);
+                    const std::string stem =
+                        stem_of(file_name_of(frames[k]));
+                    const std::string table =
+                        work + "/tables/" + stem + ".sky.fits";
+                    const std::string log = work + "/logs/" + stem + ".txt";
+                    std::vector<std::string> command = {self, "--threads",
+                        std::to_string(each), "solve"};
+                    if (!observatory_option.empty()) {
+                        command.push_back("--observatory");
+                        command.push_back(observatory_option);
+                    }
+                    if (!grappa_option.empty()) {
+                        command.push_back("--grappa");
+                        command.push_back(grappa_option);
+                    }
+                    command.insert(command.end(), solve_options.begin(),
+                        solve_options.end());
+                    command.push_back("-o");
+                    command.push_back(table);
+                    command.push_back(frames[k]);
+                    std::error_code ec;
+                    std::filesystem::remove(table, ec);
+                    int status = 1;
+                    try {
+                        status = run_program(command, log);
+                    } catch (const std::exception &e) {
+                        reasons[k] = e.what();
+                    }
+                    if (status == 0 && readable(table)) {
+                        made[k] = table;
+                    } else if (reasons[k].empty()) {
+                        reasons[k] = last_line_of(log);
+                        if (reasons[k].empty()) {
+                            reasons[k] = "solve ended with status " +
+                                std::to_string(status);
+                        }
+                    }
+                    ++done;
+                }
+            });
+            std::vector<std::string> solved_tables;
+            for (std::size_t k = 0; k < frames.size(); ++k) {
+                entries.push_back({frames[k], made[k], reasons[k]});
+                if (!made[k].empty()) {
+                    solved_tables.push_back(made[k]);
+                }
+            }
+            std::printf("%-22s%zu of %zu frames\n", "solved",
+                solved_tables.size(), frames.size());
+
+            if (!solve_only && !solved_tables.empty()) {
+                const std::string known = work + "/known.fits";
+                std::vector<std::string> command = {self, "known",
+                    "--measure", "--frames", run_folder, "-o", known};
+                if (!observatory_option.empty()) {
+                    command.push_back("--observatory");
+                    command.push_back(observatory_option);
+                }
+                command.insert(command.end(), solved_tables.begin(),
+                    solved_tables.end());
+                std::error_code ec;
+                std::filesystem::remove(known, ec);
+                const std::string log = work + "/logs/known.txt";
+                const int status = run_program(command, log);
+                if (status == 0 && readable(known)) {
+                    known_path = known;
+                    std::printf("%-22smeasured; see %s\n", "known objects",
+                        log.c_str());
+                } else {
+                    std::printf("%-22snot measured: %s\n", "known objects",
+                        last_line_of(log).c_str());
+                }
+            }
+        } else {
+            for (const std::string &table : tables) {
+                // The frame of a table: the table's name with its ending
+                // taken off, in 1 of the folders given.
+                const std::string stem = stem_of(file_name_of(table));
+                std::string frame_path;
+                for (const std::string &dir : frame_dirs) {
+                    for (const char *ending : {".fits", ".fit"}) {
+                        const std::string candidate =
+                            dir + "/" + stem + ending;
+                        if (frame_path.empty() && candidate != table &&
+                            readable(candidate)) {
+                            frame_path = candidate;
+                        }
+                    }
+                }
+                entries.push_back({frame_path, table, ""});
+            }
+        }
+
+        const Night night =
+            gather_night(entries, known_path, dialects, obs);
+        const Night_recorded did = record_night(*db, night);
+        std::printf("%-22s%s%s\n", "recorded", night.label.c_str(),
+            did.replaced ? " (replacing its earlier record)" : "");
+        std::printf("%-22s%d, %d with a plate solution\n", "frames",
+            did.frames, did.solved);
+        int on_disk = 0;
+        for (const Night_frame &f : night.frames) {
+            on_disk += f.path.empty() ? 0 : 1;
+        }
+        std::printf("%-22s%d of %d\n", "frames found on disk", on_disk,
+            did.frames);
+        if (night.known_path.empty()) {
+            std::printf("%-22snot measured\n", "known objects");
+        } else {
+            std::printf("%-22s%d objects in %d rows\n", "known objects",
+                did.tracks, did.positions);
+        }
+        for (const Night_frame &f : night.frames) {
+            if (!f.solution.solved) {
+                std::printf("  %-20s%s: %s\n", "not solved", f.name.c_str(),
+                    f.reason.c_str());
+            }
+        }
+        return EXIT_SUCCESS;
+    } catch (const std::exception &e) {
+        std::cerr << "objectica night: " << e.what() << "\n";
+        return EXIT_FAILURE;
+    }
+#endif
+}
+
 // 'objectica db status' says whether the database can be reached and which
 // step its tables are at; 'objectica db init' makes or updates the tables.
 // The database is named in the observatory file's database section, and
@@ -6736,6 +7315,8 @@ const Command k_commands[] = {
         "planets, Earth rotation)", cmd_data},
     {"db", "show the state of Objectica's database, or make its tables",
         cmd_db},
+    {"night", "record a night's results in the database, after solving "
+        "and measuring it if asked", cmd_night},
     {"solve", "match a frame's sources to reference stars and fit the "
         "plate solution", cmd_solve},
     {"calibrate", "apply the chosen master dark and flat to a light frame",

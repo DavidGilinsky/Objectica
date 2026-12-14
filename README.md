@@ -304,7 +304,7 @@ the MPC's live endpoints.
 | 1 | Reading frames, rigs and sites, sequences, master frames, calibration | Done |
 | 2 | Source extraction, star catalog, plate solving, photometry, checked uncertainties | Done |
 | 3 | Known objects: predict, measure, report, plan targets | Done. Stacking along an object's motion moved to milestone 6 and comets to milestone 9 |
-| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint and the database's first step (step 1 of 9) are built; the rest is not |
+| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database and the recording of a night (steps 1 and 2 of 9) are built; the review pages, approval and live submission are not |
 | 5 | Finding unknown moving objects, single-night orbits | Not started |
 | 6 | Stacking (along a known object's motion too) and GPU synthetic tracking; reprocessing the archive | Not started |
 | 7 | Daemon, NightWatcher2 tab, ingest hook, Debian package | Not started |
@@ -632,7 +632,21 @@ the tables of Objectica's own MariaDB database, named in the observatory
 file's `database` section, and `db status` says whether it can be reached
 and which step its tables are at. The password is never in that file: it
 comes from the environment variable `OBJECTICA_DB_PASSWORD` or from a file
-only you can read. Nothing else uses the database yet.
+only you can read.
+
+The `objectica night` command records a night in that database: the
+sequence, its frames, each frame's plate solution in summary, and every
+known object's place in every frame. Given solved tables it records them
+as they are. With `--run <folder>` it does the work first: every frame is
+solved and the known objects are measured, each as a run of the program
+itself with its output kept in a log, and a frame that cannot be solved is
+recorded with the reason. On 4 real frames of 61 megapixels that took 11
+seconds. The files stay where they are; the database keeps their paths and
+checksums. `night --list` shows what is on record, and `night --check`
+compares every recorded file with the file on disk and names any that is
+gone or changed. `night --forget` removes a night's record and leaves its
+files alone. Nothing else reads these records yet; the review pages
+that will are the next steps.
 
 The `objectica orbits` command reads the MPC's orbit file and shows what
 it holds, or 1 object's orbit.
