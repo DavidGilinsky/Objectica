@@ -3,7 +3,7 @@
 // File:          match_test.cpp
 // Purpose:       Tests the triangle matching of 2 lists of points.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -22,6 +22,8 @@ namespace {
 
 const double k_rad = 3.14159265358979323846 / 180.0;
 
+// `count` points placed uniformly in a square from -half_width to half_width
+// on each axis.
 std::vector<Match_point>
 scatter(std::mt19937 &rng, int count, double half_width)
 {
@@ -56,6 +58,8 @@ transformed(std::mt19937 &rng, const std::vector<Match_point> &first,
     return out;
 }
 
+// Matching options for a true scale of `scale`: 3% either way, and triangle
+// sides from 100 to 1200 times the scale.
 Match_options
 options_for(double scale)
 {
@@ -67,6 +71,7 @@ options_for(double scale)
     return o;
 }
 
+// The size of the angle between 2 directions in degrees, 0 to 180.
 double
 turn_between(double a, double b)
 {
@@ -79,6 +84,10 @@ turn_between(double a, double b)
     return std::fabs(d);
 }
 
+// 40 points and their copy at scale 1.2, turned by `rotation` degrees,
+// flipped or not, shifted, jittered and mixed with 60 unrelated points: the
+// first candidate must give the orientation, scale, rotation and shift back,
+// with at least 100 votes and the next candidate far behind.
 void
 test_recovers(bool flipped, double rotation, unsigned seed)
 {
@@ -112,6 +121,8 @@ test_recovers(bool flipped, double rotation, unsigned seed)
         label + ": the next best is far behind");
 }
 
+// 2 lists with nothing in common must form triangles and still give no
+// candidate of 20 votes or more.
 void
 test_unrelated()
 {
@@ -125,6 +136,10 @@ test_unrelated()
         "unrelated lists agree on nothing");
 }
 
+// A scale range that leaves the true scale out, or the wrong orientation
+// required, must find nothing, and the right orientation must find the
+// match. 2 points or no scale range give no candidate, and the same input
+// gives the same answer twice.
 void
 test_limits()
 {
@@ -167,6 +182,8 @@ test_limits()
 
 }  // namespace
 
+// Runs the matching tests: 4 transformations recovered, unrelated lists, and
+// the limits.
 int
 main()
 {

@@ -5,7 +5,7 @@
 //                on disk, and, when the observer has turned it on, from a
 //                Gaia query service over the network.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -49,8 +49,14 @@ public:
     // must outlive the catalog.
     Gaia_catalog(Gaia_settings settings, Http *http);
 
+    // The field from the cache if a stored one holds it, otherwise fetched
+    // from the service (wider and fainter than asked, by the settings) and
+    // stored. Throws std::runtime_error for a radius outside 0 to 10
+    // degrees, when the field is not cached and the service may not be
+    // asked, or when the service fails.
     Cone_result cone(const Cone &request) override;
 
+    // The MPC's name for Gaia DR3.
     std::string
     mpc_name() const override
     {
@@ -58,6 +64,9 @@ public:
     }
 
 private:
+    // Every catalog row in `field` from the service. Throws
+    // std::runtime_error when the service fails or returns a different
+    // number of rows than it counted.
     std::vector<Catalog_row> fetch(const Cone &field);
 
     Gaia_settings settings_;

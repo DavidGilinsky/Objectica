@@ -4,7 +4,7 @@
 // Purpose:       A UTC instant with nanosecond resolution, parsed from and
 //                written to the ISO 8601 form FITS headers and ADES use.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -24,6 +24,7 @@ struct Utc_time {
     std::int64_t ns = 0;
 };
 
+// True when both are the same instant, to the nanosecond.
 inline bool
 operator==(Utc_time a, Utc_time b)
 {
@@ -39,6 +40,8 @@ std::optional<Utc_time> parse_utc(const std::string &text);
 // with no trailing Z; callers that need one append it.
 std::string format_utc(Utc_time t, int digits);
 
+// The instant `seconds` after `t` (before it if negative), rounded to a whole
+// nanosecond.
 Utc_time add_seconds(Utc_time t, double seconds);
 
 // b minus a, in seconds.

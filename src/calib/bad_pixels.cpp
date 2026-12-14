@@ -3,7 +3,7 @@
 // File:          src/calib/bad_pixels.cpp
 // Purpose:       Implementation of bad pixel detection and repair.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -23,6 +23,8 @@ namespace {
 
 constexpr long k_tile = 64;
 
+// The median of `v`, the mean of the middle 2 for an even count. The values
+// are reordered. `v` must not be empty.
 double
 median_of(std::vector<float> &v)
 {
@@ -57,6 +59,8 @@ gather(const Image &image, long x0, long y0, long x1, long y1, long step,
     }
 }
 
+// Throws std::runtime_error naming `what` unless the image has a positive size
+// and a pixel for every position.
 void
 require_pixels(const Image &image, const char *what)
 {
@@ -70,6 +74,8 @@ require_pixels(const Image &image, const char *what)
 
 }  // namespace
 
+// Marks hot pixels from the dark and pixels of abnormal response from the
+// flat, each judged against the median of its 64 x 64 tile, and counts them.
 Bad_pixel_map
 find_bad_pixels(const Image *dark, double dark_adu_scale, const Image *flat,
     const Bad_pixel_options &options)
@@ -183,6 +189,8 @@ find_bad_pixels(const Image *dark, double dark_adu_scale, const Image *flat,
     return map;
 }
 
+// Replaces each marked pixel by the median of its good neighbors, and marks as
+// unrepaired any that has fewer than 3 within 2 rings.
 Repair_result
 repair_bad_pixels(Image &image, Bad_pixel_map &map,
     const Bad_pixel_options &options)

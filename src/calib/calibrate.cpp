@@ -3,7 +3,7 @@
 // File:          src/calib/calibrate.cpp
 // Purpose:       Implementation of calibrate().
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -19,6 +19,9 @@ namespace objectica {
 
 namespace {
 
+// Throws std::runtime_error naming `what` ("dark") if the master's size
+// differs from the light's or it holds no pixels. A master with no image
+// passes.
 void
 require_same_size(const Image &light, const Master &master, const char *what)
 {
@@ -41,6 +44,8 @@ require_same_size(const Image &light, const Master &master, const char *what)
 
 }  // namespace
 
+// Numbers the 4 cell positions from 0 in order of first appearance, positions
+// of the same letter sharing a number: "RGGB" gives 0, 1, 1, 2.
 std::array<int, 4>
 cfa_groups(const char cell[4])
 {
@@ -59,6 +64,9 @@ cfa_groups(const char cell[4])
     return group;
 }
 
+// Subtracts the dark (or, with no dark, the bias) scaled to camera units, then
+// divides by the flat over its group mean. Throws std::runtime_error for a
+// master of the wrong size or a flat with a group mean that is not above 0.
 Calibration_result
 calibrate(const Image &light, const Master &bias, const Master &dark,
     const Master &flat, const Calibration_options &options)

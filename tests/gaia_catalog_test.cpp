@@ -6,7 +6,7 @@
 //                off-by-default rule, and refusal of a cut-short table. No
 //                network is used and every star is invented.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -29,6 +29,9 @@ namespace {
 // keeps what it was sent.
 class Fake_service : public Http {
 public:
+    // Records the address and the form, then answers with the status set: a
+    // count for a COUNT(*) query, the table for any other, and an error with no
+    // body when the status is 0.
     Http_response
     post_form(const std::string &url, const Form_fields &fields,
         double) override
@@ -62,6 +65,8 @@ public:
     std::vector<Form_fields> sent;
 };
 
+// The value of the form field of that name, or an empty text when there is
+// none.
 std::string
 field_value(const Form_fields &fields, const std::string &name)
 {
@@ -73,6 +78,8 @@ field_value(const Form_fields &fields, const std::string &name)
     return "";
 }
 
+// 4 invented stars at right ascension 120 degrees, with G of 15, 12, 18.5 and
+// 13 and both colors.
 std::vector<Catalog_row>
 invented_field()
 {
@@ -92,6 +99,8 @@ invented_field()
     return rows;
 }
 
+// The field every test asks for: half a degree about (120, +30), to magnitude
+// 17, at 2026.9.
 Cone
 request()
 {
@@ -104,6 +113,8 @@ request()
     return c;
 }
 
+// True when the catalog refuses that field with a message that holds expect. A
+// refusal in other words is printed and counts as false.
 bool
 refused(Gaia_catalog &catalog, const std::string &expect)
 {
@@ -119,6 +130,8 @@ refused(Gaia_catalog &catalog, const std::string &expect)
     return false;
 }
 
+// gaia_cone_query names the table, the cone, the magnitude limit and the
+// columns, and its count form opens with SELECT COUNT(*).
 void
 test_query()
 {
@@ -135,6 +148,8 @@ test_query()
         "SELECT COUNT(*) AS stars FROM t WHERE", 0) == 0, "the count");
 }
 
+// With settings as they come, a field not in the cache is refused and nothing
+// is sent. The same holds with online set and no service to ask.
 void
 test_off_by_default()
 {
@@ -155,6 +170,11 @@ test_off_by_default()
     test::check(refused(no_door, "turned off"), "nor with no way out");
 }
 
+// A first request sends 2 queries (the count, then the table, in a form of 4
+// fields) for a cone wider and deeper than asked, stores the field, and returns
+// the 2 stars inside and bright enough, brightest first. The same field and a
+// nearby one then come from the cache with nothing sent, also with the service
+// turned off.
 void
 test_fetch_then_cache()
 {
@@ -224,6 +244,10 @@ test_fetch_then_cache()
     std::filesystem::remove_all(dir);
 }
 
+// A table shorter than the count, a service that gives up (408), fails (500) or
+// cannot be reached, and an answer that is not a table are each refused with
+// the reason and nothing is stored. A field of radius 0 is refused before
+// anything is sent.
 void
 test_refusals()
 {
@@ -282,6 +306,8 @@ test_refusals()
 
 }  // namespace
 
+// Runs the Gaia catalog tests against a stand-in service and a cache in
+// temporary folders. Takes no arguments.
 int
 main()
 {

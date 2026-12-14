@@ -4,7 +4,7 @@
 // Purpose:       Implementation of read_xisf: the binary preamble, the XML
 //                header through libxml2, and the pixel attachment.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -26,6 +26,7 @@ namespace objectica {
 
 namespace {
 
+// Throws std::runtime_error of the path and the reason.
 [[noreturn]] void
 fail(const std::string &path, const std::string &why)
 {
@@ -35,6 +36,7 @@ fail(const std::string &path, const std::string &why)
 struct Doc_guard {
     xmlDocPtr doc = nullptr;
 
+    // Frees the document if one is held.
     ~Doc_guard()
     {
         if (doc != nullptr) {
@@ -43,6 +45,7 @@ struct Doc_guard {
     }
 };
 
+// The node's attribute of this name, or an empty string if it has none.
 std::string
 attr(xmlNodePtr node, const char *name)
 {
@@ -55,6 +58,7 @@ attr(xmlNodePtr node, const char *name)
     return out;
 }
 
+// True when the node is an element of this name.
 bool
 named(xmlNodePtr node, const char *name)
 {
@@ -78,6 +82,8 @@ find_element(xmlNodePtr node, const char *name)
     return nullptr;
 }
 
+// Splits the text at every `sep`. Empty pieces are kept, so an empty text
+// gives 1 empty piece.
 std::vector<std::string>
 split(const std::string &s, char sep)
 {
@@ -95,6 +101,7 @@ split(const std::string &s, char sep)
     return out;
 }
 
+// The text without the spaces at either end.
 std::string
 trim(const std::string &s)
 {
@@ -125,6 +132,9 @@ convert(const std::vector<char> &raw, std::vector<float> &out)
 
 }  // namespace
 
+// Reads the header and, when `with_pixels` is true, the pixels of the first
+// image of a monolithic XISF file. Throws std::runtime_error naming the file
+// for anything malformed or unsupported.
 Fits_frame
 read_xisf(const std::string &path, bool with_pixels)
 {

@@ -4,7 +4,7 @@
 // Purpose:       Tests of the frame quality judgment: a frame whose stars
 //                are doubled is told from one whose stars are not.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -63,6 +63,8 @@ doubled(std::vector<Source> sources, unsigned seed, double dx, double dy,
     return sources;
 }
 
+// 5000 scattered sources are judged and not doubled, with few of the 400 looked
+// at sharing a step by chance.
 void
 test_clean()
 {
@@ -75,6 +77,10 @@ test_clean()
         std::to_string(got.with_partner));
 }
 
+// A frame with every source doubled is recognized and its step found within 0.3
+// pixel: equal images, a second image a tenth as bright in the other direction
+// (the step given one way round), and a step along x. A step of 400 pixels is
+// past the default reach and within a reach of 500.
 void
 test_doubled()
 {
@@ -151,6 +157,7 @@ test_edges()
 
 }  // namespace
 
+// Runs the frame quality tests on invented source lists. Takes no arguments.
 int
 main()
 {

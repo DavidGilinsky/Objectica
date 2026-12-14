@@ -4,7 +4,7 @@
 // Purpose:       Implementation of Header, read_fits and write_fits_float
 //                over CFITSIO, and the reader dispatch by file name.
 // Created:       2026-12-10
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -24,6 +24,7 @@ namespace objectica {
 
 namespace {
 
+// The text without the spaces and tabs at either end.
 std::string
 trim(const std::string &s)
 {
@@ -52,6 +53,7 @@ unquote(const std::string &raw)
     return trim(out);
 }
 
+// Throws std::runtime_error of the path and CFITSIO's words for `status`.
 [[noreturn]] void
 fail(const std::string &path, int status)
 {
@@ -64,6 +66,7 @@ fail(const std::string &path, int status)
 struct File_guard {
     fitsfile *file = nullptr;
 
+    // Closes the file if one is held.
     ~File_guard()
     {
         if (file != nullptr) {
@@ -75,18 +78,21 @@ struct File_guard {
 
 }  // namespace
 
+// Appends a card.
 void
 Header::add(Card card)
 {
     cards_.push_back(std::move(card));
 }
 
+// Every card, in the order added.
 const std::vector<Card> &
 Header::cards() const
 {
     return cards_;
 }
 
+// The first card whose keyword is `key`, or null.
 const Card *
 Header::find(const std::string &key) const
 {
@@ -98,12 +104,14 @@ Header::find(const std::string &key) const
     return nullptr;
 }
 
+// True when a card with this keyword is present.
 bool
 Header::has(const std::string &key) const
 {
     return find(key) != nullptr;
 }
 
+// The card's value as text; nothing if the card is absent or its value empty.
 std::optional<std::string>
 Header::text(const std::string &key) const
 {
@@ -114,6 +122,8 @@ Header::text(const std::string &key) const
     return c->value;
 }
 
+// The card's value as a number; nothing if absent, empty or not a number
+// through to its end.
 std::optional<double>
 Header::number(const std::string &key) const
 {
@@ -214,6 +224,9 @@ open_image(const std::string &path, File_guard &guard, long &width,
     height = naxes[1];
 }
 
+// Reads `count` rows starting at `first_row` (from 0) as floats into `out`,
+// which must hold width * count values. Throws std::runtime_error with
+// CFITSIO's reason.
 void
 read_image_rows(const std::string &path, fitsfile *f, long width,
     long first_row, long count, float *out)
@@ -230,6 +243,8 @@ read_image_rows(const std::string &path, fitsfile *f, long width,
 
 }  // namespace
 
+// Reads the header of the first 2-dimensional image and, when `with_pixels` is
+// true, its pixels as floats.
 Fits_frame
 read_fits(const std::string &path, bool with_pixels)
 {
@@ -246,6 +261,8 @@ read_fits(const std::string &path, bool with_pixels)
     return frame;
 }
 
+// Opens the file at its first 2-dimensional image, reads the header and keeps
+// the file open.
 Fits_rows::Fits_rows(const std::string &path) : path_(path)
 {
     File_guard guard;
@@ -254,6 +271,7 @@ Fits_rows::Fits_rows(const std::string &path) : path_(path)
     guard.file = nullptr;
 }
 
+// Closes the file.
 Fits_rows::~Fits_rows()
 {
     if (file_ != nullptr) {
@@ -262,18 +280,22 @@ Fits_rows::~Fits_rows()
     }
 }
 
+// Width of the image in pixels.
 long
 Fits_rows::width() const
 {
     return width_;
 }
 
+// Height of the image in rows.
 long
 Fits_rows::height() const
 {
     return height_;
 }
 
+// Reads rows [first_row, first_row + count) into `out`. Throws
+// std::runtime_error if the rows fall outside the image.
 void
 Fits_rows::read_rows(long first_row, long count, float *out)
 {
@@ -285,24 +307,29 @@ Fits_rows::read_rows(long first_row, long count, float *out)
         count, out);
 }
 
+// The image's header, read when the file was opened.
 const Header &
 Fits_rows::header() const
 {
     return header_;
 }
 
+// The file name the object was opened with.
 const std::string &
 Fits_rows::path() const
 {
     return path_;
 }
 
+// True when CFITSIO says it was built reentrant.
 bool
 fits_reading_is_thread_safe()
 {
     return fits_is_reentrant() != 0;
 }
 
+// Reads the file as XISF when its name ends ".xisf" (in lower case), as FITS
+// otherwise.
 Fits_frame
 read_frame(const std::string &path, bool with_pixels)
 {
@@ -331,6 +358,11 @@ is_structural(const std::string &key)
     return false;
 }
 
+// Writes one card to the header the file is positioned at. A card with `raw`
+// text goes out as it stood. HISTORY, COMMENT and keyless cards write their
+// comment text. Any other is set by keyword, replacing a card of the same
+// keyword: as a string, a whole number (digits and signs only), a double, or a
+// logical that is true for "T" alone. A CFITSIO error is left in `status`.
 void
 write_card(fitsfile *f, const Card &card, int *status)
 {
@@ -373,6 +405,9 @@ write_card(fitsfile *f, const Card &card, int *status)
 
 }  // namespace
 
+// Writes the image as 32-bit floats with the cards of `copy_from` (less those
+// of the pixel layout), then `extra`, then the history lines. A file already
+// at `path` is removed first.
 void
 write_fits_float(const std::string &path, const Image &image,
     const Header &copy_from, const std::vector<Card> &extra,
@@ -414,6 +449,9 @@ write_fits_float(const std::string &path, const Image &image,
     }
 }
 
+// Writes an 8-bit image with the cards and history lines, removing a file
+// already at `path`. Throws std::runtime_error if `bytes` does not hold width
+// * height values.
 void
 write_fits_bytes(const std::string &path, long width, long height,
     const std::vector<unsigned char> &bytes, const std::vector<Card> &cards,
@@ -452,6 +490,10 @@ write_fits_bytes(const std::string &path, long width, long height,
     }
 }
 
+// Writes an empty primary image carrying the cards, then 1 binary table:
+// columns of words as characters, integer columns as 32-bit integers (values
+// rounded), the rest as doubles. Throws std::runtime_error if the columns
+// differ in their number of rows.
 void
 write_fits_table(const std::string &path, const Header &copy_from,
     const std::vector<Card> &extra, const std::vector<std::string> &history,
@@ -547,6 +589,10 @@ write_fits_table(const std::string &path, const Header &copy_from,
     }
 }
 
+// Adds the cards of the first header to `primary`, then reads every column of
+// the binary table `name`: columns of words without their trailing spaces, the
+// rest as doubles, marked integer when the file stores them so. Throws
+// std::runtime_error if the file has no table of that name.
 Fits_table
 read_fits_table(const std::string &path, const std::string &name,
     Header &primary)
@@ -630,6 +676,9 @@ read_fits_table(const std::string &path, const std::string &name,
     return table;
 }
 
+// Edits the primary header where it stands: deletes the cards `remove` answers
+// true for (never those of the pixel layout; an empty `remove` deletes none),
+// then sets `cards` and appends the history lines.
 void
 update_fits_header(const std::string &path,
     const std::function<bool(const std::string &)> &remove,

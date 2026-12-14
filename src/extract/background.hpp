@@ -6,7 +6,7 @@
 //                (design, section 4.1). Every later uncertainty rests on
 //                the noise found here.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -55,6 +55,8 @@ struct Background {
     // sky continues the slope of the nearest 2 cells; the noise holds the
     // nearest cell's value.
     float sky_at(double x, double y) const;
+    // The noise at pixel (x, y), interpolated as described above and held
+    // at the nearest cell's value beyond the outermost centers.
     float noise_at(double x, double y) const;
 };
 

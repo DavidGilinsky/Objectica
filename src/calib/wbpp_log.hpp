@@ -4,7 +4,7 @@
 // Purpose:       Reading PixInsight WBPP logs to learn which master frames
 //                the observer's own processing used for each light frame.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -40,14 +40,18 @@ struct Master_choice {
     std::string log_path;    // the run this comes from: the latest one
     std::string run_time;
     int runs = 0;            // how many runs included the frame
-    // True when an earlier run used a different dark, flat or bias. The
-    // latest run still wins; this says the choice was not unanimous.
+    // True when the runs that included the frame did not all use the same
+    // dark, flat and bias. The latest run still wins; this says the choice
+    // was not unanimous.
     bool earlier_runs_differ = false;
 };
 
 // Every light frame named in a set of logs, with the masters chosen for it.
 class Wbpp_index {
 public:
+    // Adds one group's lights. A light seen in more than 1 group keeps the
+    // masters of the group with the latest run time; `runs` counts the groups
+    // and `earlier_runs_differ` records a disagreement among them.
     void add_group(const Wbpp_group &group);
     // Adds every log found under `root`: files ending ".log" inside a
     // directory named "logs". Returns how many logs were read. A log that
@@ -57,6 +61,7 @@ public:
 
     // Looks a light frame up by its path, exactly as the log wrote it.
     std::optional<Master_choice> find(const std::string &light_path) const;
+    // How many distinct light frames the index holds.
     std::size_t light_count() const;
 
 private:

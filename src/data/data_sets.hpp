@@ -10,7 +10,7 @@
 //                here runs unasked. Addresses and sizes were observed on
 //                2026-12-11 and are saved under evidence/m3/data/.
 // Created:       2026-12-11
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -49,6 +49,7 @@ struct Data_set {
     std::vector<Data_file> files;
 };
 
+// Every data set Objectica knows, with its files.
 const std::vector<Data_set> &data_sets();
 
 // Null when there is no set of that name.
@@ -83,6 +84,8 @@ struct Bulletin_c {
     Utc_time covers_until;
 };
 
+// Reads the statement from the bulletin's text. Throws std::runtime_error when
+// there is none, or it names a month other than June or December.
 Bulletin_c parse_bulletin_c(const std::string &text);
 
 // The leap second table from the data folder's tai-utc.dat, vouched for as

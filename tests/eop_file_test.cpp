@@ -7,7 +7,7 @@
 //                that must be refused. The real file is read when
 //                OBJ_TEST_FINALS names it.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -44,6 +44,9 @@ finals_line(int yymmdd, double mjd, char pole_flag, double x, double y,
     return text;
 }
 
+// 4 consecutive days in the file's layout, MJD 61375 to 61378, the first with
+// the real file's further columns after it. UT1 - UTC is predicted from the
+// third day and the pole on the fourth.
 std::string
 invented_file()
 {
@@ -59,6 +62,7 @@ invented_file()
     return text;
 }
 
+// The UTC instant of a Modified Julian Date.
 Utc_time
 at_mjd(double mjd)
 {
@@ -67,12 +71,16 @@ at_mjd(double mjd)
     return t;
 }
 
+// True when a and b differ by no more than the tolerance.
 bool
 near(double a, double b, double tolerance)
 {
     return std::fabs(a - b) <= tolerance;
 }
 
+// The fixture is in the file's columns, and from_finals reads 4 rows with the
+// first row's values, the pole's and UT1's predicted flags separately, and the
+// last day with a measured UT1 - UTC.
 void
 test_columns()
 {
@@ -121,6 +129,10 @@ test_full_width()
         1e-12) && only->predicted, "a file of 1 day serves that day");
 }
 
+// lookup gives a day's values on the day (the pole in radians) and a straight
+// line between days, marks a value that rests on a predicted day, and serves
+// the first and last instants and nothing beyond. mjd_of gives an instant's
+// date.
 void
 test_between_days()
 {
@@ -160,6 +172,8 @@ test_between_days()
         1e-9), "MJD 51544.5 is noon of 2000-01-01");
 }
 
+// Across a leap second, where UT1 - UTC jumps by 1 s, the value before follows
+// the old count and the value at and after it the new one.
 void
 test_leap_second()
 {
@@ -186,6 +200,9 @@ test_leap_second()
         1e-9), "and holds after it");
 }
 
+// A file with no usable row, a missing day and days out of order are refused.
+// Rows with no UT1 - UTC at the end are passed over, and a row with an unknown
+// flag is passed over too, which leaves a gap that is refused.
 void
 test_refusals()
 {
@@ -239,6 +256,8 @@ test_refusals()
         "a row with an unknown flag is passed over, leaving a gap");
 }
 
+// When OBJ_TEST_FINALS names the real file: over 100 days, some measured, and
+// every value of the usual size. Skipped otherwise.
 void
 test_real_file()
 {
@@ -263,6 +282,8 @@ test_real_file()
 
 }  // namespace
 
+// Runs the tests on invented files, and on the real file when OBJ_TEST_FINALS
+// names it.
 int
 main()
 {

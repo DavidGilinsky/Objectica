@@ -4,7 +4,7 @@
 // Purpose:       Reads the IERS finals2000A file by its fixed columns and
 //                interpolates between days. See eop_file.hpp.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -44,12 +44,17 @@ number_in(const std::string &line, int first, int last, double &out)
 
 }  // namespace
 
+// The Modified Julian Date of an instant, from its nanoseconds since
+// 1970-01-01.
 double
 mjd_of(Utc_time utc)
 {
     return k_mjd_unix_epoch + static_cast<double>(utc.ns) / 86400.0e9;
 }
 
+// Reads each line by its fixed columns, passing over lines that lack a value
+// or a flag of I or P. Throws std::runtime_error for days out of order, a
+// missing day, or no usable row.
 Eop_table
 Eop_table::from_finals(const std::string &text)
 {
@@ -95,6 +100,8 @@ Eop_table::from_finals(const std::string &text)
     return table;
 }
 
+// UT1 - UTC in seconds and the pole in radians at an instant, on a straight
+// line between the 2 rows around it. Empty outside the table.
 std::optional<Eop_value>
 Eop_table::lookup(Utc_time utc) const
 {
@@ -140,12 +147,14 @@ Eop_table::lookup(Utc_time utc) const
     return out;
 }
 
+// Every row read, in the file's order.
 const std::vector<Eop_row> &
 Eop_table::rows() const
 {
     return rows_;
 }
 
+// The date of the last row whose UT1 - UTC is not predicted; 0 when none.
 double
 Eop_table::last_measured_mjd() const
 {

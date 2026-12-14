@@ -4,7 +4,7 @@
 // Purpose:       Proper motion to the date of a frame, separations on the sky,
 //                and choosing the stars of a cone from catalog rows.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -24,6 +24,7 @@ constexpr double k_mas = k_deg / 3.6e6;     // radians in 1 mas
 
 }  // namespace
 
+// The haversine formula; arguments and result in degrees.
 double
 angular_separation_deg(double ra1_deg, double dec1_deg, double ra2_deg,
     double dec2_deg)
@@ -38,12 +39,16 @@ angular_separation_deg(double ra1_deg, double dec1_deg, double ra2_deg,
     return 2.0 * std::asin(std::sqrt(std::min(1.0, h))) / k_deg;
 }
 
+// 2000.0 at JD 2451545.0, with 365.25 days to a year.
 double
 julian_year(double jd)
 {
     return 2000.0 + (jd - 2451545.0) / 365.25;
 }
 
+// Sets the star's flags, moves it by its proper motion over the years
+// elapsed, and widens its uncertainties. A star with no proper motion
+// keeps its catalog position and is flagged.
 Reference_star
 propagate(const Catalog_row &row, double epoch_year)
 {
@@ -109,6 +114,9 @@ propagate(const Catalog_row &row, double epoch_year)
     return star;
 }
 
+// Keeps rows within the magnitude limit, carries each to the request's
+// date, keeps those inside the radius, and sorts by G magnitude (equal
+// magnitudes by source identifier).
 std::vector<Reference_star>
 select_cone(const std::vector<Catalog_row> &rows, const Cone &request)
 {

@@ -4,7 +4,7 @@
 // Purpose:       Schema validation of ADES with libxml2 and the MPC's rules
 //                beyond the schema. See ades_check.hpp.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -38,6 +38,10 @@ constexpr double k_night_gap_s = 12.0 * 3600.0;
 constexpr double k_duplicate_s = 5.0;
 constexpr double k_duplicate_arcsec = 2.0;
 
+// The list under that key of the JSON root as codes; "allowed" defaults to true
+// and "deprecated" to false. Throws std::runtime_error when the list is empty,
+// and the JSON library's exception when the key or an entry's "code" is
+// missing.
 std::vector<Ades_code>
 code_list(const Json &root, const char *key)
 {
@@ -56,6 +60,8 @@ code_list(const Json &root, const char *key)
     return out;
 }
 
+// Reads the whole text as a number into `value`. False when the text is empty,
+// has anything after the number, or the number is not finite.
 bool
 to_number(const std::string &text, double &value)
 {
@@ -95,6 +101,8 @@ struct Placed {
     bool has_track_name = false;
 };
 
+// The record's permID, provID, artSat or trkSub: the first of them it has, in
+// that order. "" when it has none.
 std::string
 identity_of(const Ades_record &record)
 {
@@ -108,6 +116,7 @@ identity_of(const Ades_record &record)
 
 }  // namespace
 
+// The entry of the list with that code, or null.
 const Ades_code *
 find_code(const std::vector<Ades_code> &list, const std::string &code)
 {
@@ -119,6 +128,9 @@ find_code(const std::vector<Ades_code> &list, const std::string &code)
     return nullptr;
 }
 
+// Reads the lists of modes, catalogs, bands and notes from JSON text, and the
+// last entry of tables_generated as the date when there is one. The JSON
+// library's errors are thrown again as std::runtime_error.
 Ades_values
 parse_ades_values(const std::string &json_text)
 {
@@ -140,6 +152,8 @@ parse_ades_values(const std::string &json_text)
     return values;
 }
 
+// Replaces the bands, the catalogs and the station codes in `values` from the
+// API's answers, each only when its text is not empty.
 void
 take_mpc_lists(Ades_values &values, const std::string &bands_json,
     const std::string &catalogs_json, const std::string &obscodes_json)
@@ -192,6 +206,9 @@ take_mpc_lists(Ades_values &values, const std::string &bands_json,
     }
 }
 
+// Reads the file and hands its text to parse_ades_values. Throws
+// std::runtime_error, the path leading the message, when the file cannot be
+// read or parsed.
 Ades_values
 load_ades_values(const std::string &path)
 {
@@ -208,6 +225,10 @@ load_ades_values(const std::string &path)
     }
 }
 
+// True for initials then surname. An initial is a part of 2 to 6 characters
+// ending in a period. False for a digit anywhere, a blank at either end, 2
+// blanks together, a period inside a surname part, or an initial after the
+// surname has begun.
 bool
 is_mpc_name(const std::string &name)
 {
@@ -246,6 +267,8 @@ is_mpc_name(const std::string &name)
     return initials >= 1 && surname >= 1;
 }
 
+// Sorts the times, starts a new tracklet at each gap over 12 hours, and gives
+// each time its tracklet number in the order the times were given.
 std::vector<int>
 tracklets_of(const std::vector<double> &seconds)
 {
@@ -267,6 +290,9 @@ tracklets_of(const std::vector<double> &seconds)
     return out;
 }
 
+// Runs the rules of layer 2 over each block: the header, each observation, then
+// each object's positions together. Findings come back in the order met, errors
+// and warnings mixed.
 std::vector<Ades_finding>
 check_ades_rules(const Ades_file &file, const Ades_values &values)
 {
@@ -582,6 +608,8 @@ check_ades_rules(const Ades_file &file, const Ades_values &values)
     return out;
 }
 
+// Validates the XML text against the schema file with libxml2 and returns its
+// messages. Text that is not well-formed XML gives 1 message and no throw.
 std::vector<std::string>
 check_ades_schema(const std::string &xml_text,
     const std::string &schema_path)

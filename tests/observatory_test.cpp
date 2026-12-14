@@ -5,7 +5,7 @@
 //                matching, the 2 time rules with delay, the suspect-timing
 //                checks, and site resolution. All places are invented.
 // Created:       2026-12-10
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -42,6 +42,9 @@ const char *k_obs = R"({
   ]
 })";
 
+// The header facts of an invented frame from the rig "Big": camera, 1295 mm
+// focal length, a 300 s exposure with DATE-AVG 0.55 s past its middle, and a
+// position at the site "Ridge".
 Frame_meta
 big_frame()
 {
@@ -57,6 +60,8 @@ big_frame()
     return m;
 }
 
+// True when parse_observatory refuses the text with a std::runtime_error
+// whose message contains expect_in_message.
 bool
 throws(const std::string &json, const std::string &expect_in_message)
 {
@@ -69,6 +74,7 @@ throws(const std::string &json, const std::string &expect_in_message)
     return false;
 }
 
+// True when any of the lines contains `part`.
 bool
 mentions(const std::vector<std::string> &lines, const std::string &part)
 {
@@ -82,6 +88,9 @@ mentions(const std::vector<std::string> &lines, const std::string &part)
 
 }  // namespace
 
+// Runs the observatory file tests: parsing and its errors, rig matching, the
+// time rules, the site, and the mpc, report, data and catalog sections. With
+// OBJ_TEST_OBSERVATORY naming the shipped example, that file is checked too.
 int
 main()
 {

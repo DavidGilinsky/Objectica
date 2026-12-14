@@ -4,7 +4,7 @@
 // Purpose:       Catalog fields kept on disk, so a field fetched once is not
 //                asked for again and solving can run with no network.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -46,6 +46,8 @@ std::vector<Cache_entry> list_cache(const std::string &dir);
 std::optional<Cache_entry> find_in_cache(const std::string &dir,
     const std::string &catalog, const Cone &request);
 
+// The rows of a stored field. Throws std::runtime_error, naming the file,
+// when it cannot be read or its table is malformed.
 std::vector<Catalog_row> read_cache_entry(const Cache_entry &entry);
 
 // Store a field. The folder is made if needed, and the file appears whole

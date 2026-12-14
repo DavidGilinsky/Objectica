@@ -6,7 +6,7 @@
 //                fitted from the reference stars the plate solution
 //                matched, and the frame's limiting magnitude.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -42,6 +42,7 @@ struct Scale_star {
     double g = 0.0;
 };
 
+// A printf format filled with up to 3 numbers, as a string.
 std::string
 text(const char *format, double a, double b = 0.0, double c = 0.0)
 {
@@ -100,6 +101,7 @@ unexplained_scatter(const std::vector<double> &residual,
     return 0.5 * (low + high);
 }
 
+// A card holding a number, written with 6 decimals.
 Card
 number_card(const std::string &key, double value, const std::string &comment)
 {
@@ -114,6 +116,10 @@ number_card(const std::string &key, double value, const std::string &comment)
 
 }  // namespace
 
+// Keeps the clean, bright matched stars with colors, fits the zero point
+// (and the color term when the stars span enough color) by weighted least
+// squares with outlying stars set aside, and finds the limiting magnitude
+// from the frame's faint sources.
 Zero_point
 fit_zero_point(const std::vector<Source> &sources,
     const std::vector<Reference_star> &stars,
@@ -319,6 +325,9 @@ fit_zero_point(const std::vector<Source> &sources,
     return out;
 }
 
+// Applies the zero point and color term to the flux (camera units).
+// `color` is BP - RP. Both results are not-a-number when the scale was
+// not fitted or the flux is not above 0.
 Magnitude
 magnitude_of(const Zero_point &zero, double flux, double sigma_flux,
     double color)
@@ -339,6 +348,8 @@ magnitude_of(const Zero_point &zero, double flux, double sigma_flux,
     return m;
 }
 
+// The OBJ keywords of the scale; none when it was not fitted. The limiting
+// magnitude's 2 cards are left out when it is not finite.
 std::vector<Card>
 zero_point_cards(const Zero_point &zero)
 {
@@ -379,6 +390,7 @@ zero_point_cards(const Zero_point &zero)
     return cards;
 }
 
+// True for 1 of the 11 keywords of the scale.
 bool
 is_zero_point_key(const std::string &key)
 {

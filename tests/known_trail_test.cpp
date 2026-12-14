@@ -6,7 +6,7 @@
 //                synthetic trails of known place, and the uncertainty on
 //                the sky.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -62,6 +62,10 @@ solution(double ra, double dec, double scale, double turn, bool mirrored)
     return wcs;
 }
 
+// trail_on_frame gives a motion's length in pixels and its angle from +x: east
+// toward -x on a plain frame and toward +x on a mirrored one, north toward +y,
+// and turned with a turned frame away from the reference pixel. No motion gives
+// no length and a negative length is refused.
 void
 test_geometry()
 {
@@ -102,6 +106,12 @@ test_geometry()
         "a negative length is refused");
 }
 
+// fit_on_sky turns a fit's pixel uncertainties into variances in right
+// ascension and declination in arcseconds: scaled on a plain frame, exchanged
+// by a quarter turn, with the correlation between x and y carried, and with
+// right ascension's still on the sky near the pole. exchange_fit_part swaps the
+// fit's part of a total and keeps the rest, taking a rest that would be
+// negative as 0.
 void
 test_on_sky()
 {
@@ -248,6 +258,11 @@ trial(double length, double angle, double fit_length, std::uint64_t seed)
     return out;
 }
 
+// Faint trails 11 pixels long fitted as trails of that length err along and
+// across the motion by what the fit claims, without bias. Fitted as stars they
+// err by over 1.4 times the claim along the motion, and fitted with twice the
+// length their positions are worse. Unmoving sources fitted with no trail err
+// as claimed.
 void
 test_fit()
 {
@@ -298,6 +313,8 @@ test_fit()
 
 }  // namespace
 
+// Runs the tests of a trail's geometry, of a fit's uncertainty on the sky, and
+// of the fit on synthetic frames. Takes no arguments.
 int
 main()
 {

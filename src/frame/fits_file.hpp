@@ -6,7 +6,7 @@
 //                optionally its pixels as 32-bit floats. Also the types every
 //                frame reader shares.
 // Created:       2026-12-10
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -33,11 +33,14 @@ struct Card {
 // dialect maps is still there to be read.
 class Header {
 public:
+    // Appends a card. Nothing is replaced, so a keyword may appear twice.
     void add(Card card);
+    // Every card, in the order added.
     const std::vector<Card> &cards() const;
 
     // First card with this keyword, or null.
     const Card *find(const std::string &key) const;
+    // True if a card with this keyword is present, whatever its value.
     bool has(const std::string &key) const;
 
     // The value as text, trimmed; nothing if absent or empty.
@@ -58,6 +61,8 @@ struct Image {
     // the bottom of the picture is the ROWORDER card's business.
     std::vector<float> pixels;
 
+    // The pixel at column x of stored row y, both counted from 0. The range is
+    // not checked.
     float
     at(long x, long y) const
     {
@@ -85,7 +90,9 @@ Fits_frame read_fits(const std::string &path, bool with_pixels);
 class Row_source {
 public:
     virtual ~Row_source() = default;
+    // Width of the image in pixels.
     virtual long width() const = 0;
+    // Height of the image in rows.
     virtual long height() const = 0;
     // Copies rows [first_row, first_row + count) into `out`, which must hold
     // count * width() floats. Values are as stored, scaled by BZERO and
@@ -101,14 +108,21 @@ public:
     // Opens the first 2-dimensional image, as read_fits does. Throws
     // std::runtime_error.
     explicit Fits_rows(const std::string &path);
+    // Closes the file.
     ~Fits_rows() override;
     Fits_rows(const Fits_rows &) = delete;
     Fits_rows &operator=(const Fits_rows &) = delete;
 
+    // Width of the image in pixels.
     long width() const override;
+    // Height of the image in rows.
     long height() const override;
+    // Reads rows as Row_source::read_rows describes. Throws std::runtime_error
+    // if the rows fall outside the image or CFITSIO fails.
     void read_rows(long first_row, long count, float *out) override;
+    // The header of the image, read when the file was opened.
     const Header &header() const;
+    // The file name the object was opened with.
     const std::string &path() const;
 
 private:
@@ -155,6 +169,7 @@ struct Table_column {
     bool is_text = false;
     std::vector<std::string> text;
 
+    // Number of rows: of `text` for a column of words, of `values` otherwise.
     std::size_t
     rows() const
     {

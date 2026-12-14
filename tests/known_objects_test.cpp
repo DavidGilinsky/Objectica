@@ -9,7 +9,7 @@
 //                predictions per frame against predict_precise called
 //                directly through a stand-in ephemeris.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -27,6 +27,8 @@ using namespace objectica;
 
 namespace {
 
+// A source at that place in degrees, with the same uncertainty in arcseconds on
+// both axes.
 Known_source
 source_at(double ra, double dec, double sigma)
 {
@@ -38,6 +40,7 @@ source_at(double ra, double dec, double sigma)
     return s;
 }
 
+// True when a and b differ by no more than limit.
 bool
 near(double a, double b, double limit)
 {
@@ -88,6 +91,12 @@ test_residual()
         "the along uncertainty at 30 degrees");
 }
 
+// match_known finds the 1 source inside a circle of 2 arcseconds at least,
+// widened by the source's and the orbit's uncertainty up to 6, with the
+// separation taken as an arc on the sky and across 0 hours. 2 inside is
+// crowded, a source on a star or blended is set aside, and one not measured
+// cannot answer. A place beside the pole or not a number, and a radius of 0,
+// are refused.
 void
 test_match()
 {
@@ -197,6 +206,9 @@ test_match()
     test::check(refused, "a radius of 0 is refused");
 }
 
+// A measurement at that many minutes of an object moving at rate arcseconds a
+// minute toward position angle pa_deg, with residuals ra and dec in arcseconds,
+// their parts along and across the motion, and sigma on both axes.
 Known_measurement
 measurement(double minutes, double rate, double ra, double dec, double sigma,
     double pa_deg)
@@ -239,6 +251,10 @@ test_chance()
     test::check(refused, "a frame with no area is refused");
 }
 
+// judge_track drops nothing from a track of 10 that agree, drops the 1
+// candidate planted 1.5 arcseconds off, and leaves a track whole when all share
+// an offset. A disagreement under the floor of 0.5 arcsecond drops nothing
+// however small the claims, and a track of 2 is not judged (-1) with both kept.
 void
 test_track()
 {
@@ -428,6 +444,11 @@ test_summary()
         std::isnan(none.clock_s), "an empty night");
 }
 
+// predict_for_frames gives a prediction for each of 3 frames given out of
+// order, within 1e-6 arcsecond and 1e-6 arcsecond a minute of predict_precise
+// and sky_motion from the epoch each time. Lists of unequal length are refused,
+// and a frame outside the ephemeris is marked not done while the others are
+// done.
 void
 test_predictions()
 {
@@ -504,6 +525,8 @@ test_predictions()
 
 }  // namespace
 
+// Runs the tests of residuals, matching, chance, tracks, summaries and
+// predictions, with a stand-in ephemeris. Takes no arguments.
 int
 main()
 {

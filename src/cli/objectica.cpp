@@ -4,7 +4,7 @@
 // Purpose:       The objectica command-line program. Each pipeline stage is a
 //                subcommand in the table below.
 // Created:       2026-12-10
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.9.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -86,6 +86,8 @@ struct Command {
     Command_fn run;
 };
 
+// Prints what this build is: version, compiler, build type, what computes
+// precise positions, and the thread limit in force. Takes no arguments.
 int
 cmd_info(int argc, char **argv)
 {
@@ -130,6 +132,7 @@ find_dialect_table(const std::string &from_option)
     return candidates[0];
 }
 
+// Whether the file can be opened for reading.
 bool
 readable(const std::string &path)
 {
@@ -173,6 +176,8 @@ find_observatory(const std::string &from_option)
     return "";
 }
 
+// Prints 1 line: the label, the value and, in brackets, where the frame's
+// metadata says `field` came from, when it says.
 void
 print_row(const char *label, const std::string &value,
     const objectica::Frame_meta &meta, const char *field)
@@ -185,6 +190,7 @@ print_row(const char *label, const std::string &value,
     std::printf("\n");
 }
 
+// A number in fixed notation with that many decimals.
 std::string
 number_text(double v, int decimals)
 {
@@ -193,6 +199,7 @@ number_text(double v, int decimals)
     return buf;
 }
 
+// A row for a number that may be absent, which prints as "-".
 void
 print_number(const char *label, const std::optional<double> &v, int decimals,
     const objectica::Frame_meta &meta, const char *field)
@@ -200,6 +207,7 @@ print_number(const char *label, const std::optional<double> &v, int decimals,
     print_row(label, v ? number_text(*v, decimals) : "-", meta, field);
 }
 
+// A row for text that may be absent, which prints as "-".
 void
 print_text(const char *label, const std::optional<std::string> &v,
     const objectica::Frame_meta &meta, const char *field)
@@ -392,6 +400,7 @@ cmd_frame(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+// Whether the name ends in .fits, .fit or .fts, in either case.
 bool
 is_fits_name(const std::filesystem::path &p)
 {
@@ -402,6 +411,7 @@ is_fits_name(const std::filesystem::path &p)
     return ext == ".fits" || ext == ".fit" || ext == ".fts";
 }
 
+// A number in the shortest form printf's %g gives, with no trailing zeros.
 std::string
 trimmed_number(double v)
 {
@@ -410,6 +420,7 @@ trimmed_number(double v)
     return buf;
 }
 
+// The path, or the word "none" when it is empty.
 std::string
 or_none(const std::string &path)
 {
@@ -467,6 +478,7 @@ find_store(const std::string &from_option)
     return "calibration.json";
 }
 
+// The time now in UTC, as 2026-11-03T06:00:00, to the second.
 std::string
 now_utc()
 {
@@ -515,6 +527,8 @@ load_sequences(const std::vector<std::string> &inputs,
     return build_sequences(std::move(readable), skipped);
 }
 
+// A sequence's key on 1 line: rig, night, field, filter and exposure in
+// seconds.
 std::string
 sequence_label(const objectica::Sequence_key &k)
 {
@@ -524,6 +538,8 @@ sequence_label(const objectica::Sequence_key &k)
     return buf;
 }
 
+// The word for a kind of master: dark, flat or bias, and "?" for any
+// other frame type.
 const char *
 master_kind_name(objectica::Frame_type kind)
 {
@@ -533,6 +549,7 @@ master_kind_name(objectica::Frame_type kind)
         kind == Frame_type::MasterBias ? "bias" : "?";
 }
 
+// A number in its shortest form, or "-" when there is none.
 std::string
 optional_text(const std::optional<double> &v)
 {
@@ -639,6 +656,8 @@ cmd_masters(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+// Whether a rig default is one of the words match, none and unset, or an
+// absolute path.
 bool
 valid_default(const std::string &v)
 {
@@ -1673,6 +1692,10 @@ struct Prepared_frame {
     objectica::Background background;
 };
 
+// Reads a frame and makes its detection image, sky and noise. The bad
+// pixel map is optional (an empty path); a `saturation_option` above 0
+// replaces the level the frame states. Throws std::runtime_error for a
+// color mosaic pattern that cannot be used or a map of another size.
 Prepared_frame
 prepare_frame(const std::string &path, const std::string &dialects_option,
     const std::string &mask_path, double saturation_option,
@@ -1725,6 +1748,8 @@ prepare_frame(const std::string &path, const std::string &dialects_option,
     return out;
 }
 
+// Prints what prepare_frame found: sizes, the pixels used, the mesh (cells
+// of `cell` pixels), sky, noise and how many pixels are saturated.
 void
 print_prepared(const std::string &path, const Prepared_frame &p, int cell)
 {
@@ -1837,6 +1862,11 @@ struct Extraction {
     double gain = 0.0;                  // electrons per unit, 0 if unknown
 };
 
+// Runs the extraction of 1 frame. `profile` is "moffat", and anything
+// else means Gaussian; a `gain_option` above 0, in electrons per camera
+// unit, replaces the frame's. When the stars prove more than 20% off the
+// width assumed, the sources are found once more with the measured width.
+// With `measure_all` false it stops after the star shape.
 Extraction
 run_extraction(const std::string &path, const std::string &dialects_option,
     const std::string &mask_path, double saturation, double gain_option,
@@ -1924,6 +1954,8 @@ extraction_cards(const Extraction &e)
     return cards;
 }
 
+// The history lines a source table carries: the frame, the bad pixel map,
+// and what the flags and positions mean.
 std::vector<std::string>
 extraction_history(const std::string &path, const std::string &mask_path)
 {
@@ -1936,6 +1968,8 @@ extraction_history(const std::string &path, const std::string &mask_path)
         "stored pixel"};
 }
 
+// Finds and measures the sources of 1 frame and prints a summary; -o
+// writes the SOURCES table and --list a text list.
 int
 cmd_extract(int argc, char **argv)
 {
@@ -2193,6 +2227,9 @@ find_catalog_cache(const std::string &from_option,
     return "objectica-catalog";
 }
 
+// The Gaia client's settings: its own defaults, with what the observatory
+// file's catalog section names in their place, and the cache folder from
+// find_catalog_cache.
 objectica::Gaia_settings
 gaia_settings_from(const objectica::Catalog_config &config,
     const std::string &cache_option)
@@ -2220,6 +2257,7 @@ wants_grappa(const std::string &option,
     return !option.empty() || config.source == "grappa3e";
 }
 
+// The GRAPPA3E folder: the command line's, else the observatory file's.
 std::string
 grappa_dir_from(const std::string &option,
     const objectica::Catalog_config &config)
@@ -2271,6 +2309,9 @@ find_unpacker()
     return "";
 }
 
+// Lists the archives GRAPPA3E comes in, each with its declination range
+// in degrees and whether `dir` holds it. An empty `dir` lists them with
+// no state. Always succeeds.
 int
 grappa_bands_report(const std::string &dir)
 {
@@ -2406,6 +2447,9 @@ grappa_fetch(const std::string &dir, double dec_deg, bool keep_archive)
     return EXIT_SUCCESS;
 }
 
+// Lists the reference stars of a frame's field or of a named field, moved
+// to the date; also lists what the cache holds, and lists or fetches the
+// GRAPPA3E archives.
 int
 cmd_catalog(int argc, char **argv)
 {
@@ -2657,6 +2701,9 @@ cmd_catalog(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+// Matches the sources of a frame or of a source table to reference stars,
+// fits the plate solution and the brightness scale, prints them, and
+// writes them when asked.
 int
 cmd_solve(int argc, char **argv)
 {
@@ -3219,6 +3266,8 @@ cmd_solve(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+// Prints a frame's star profile: the stars used and why others failed,
+// width, elongation, and the shape at the center and the 4 corners.
 void
 print_psf(const objectica::Psf_field &f)
 {
@@ -3449,6 +3498,9 @@ readable_designation(const objectica::Orbit_record &record)
     return record.is_numbered() ? "(" + text + ")" : text;
 }
 
+// Reads the MPC's orbit file and prints what it holds; --find shows 1
+// object's orbit, --copy reads through a binary copy of the file, --dump
+// writes every record as text.
 int
 cmd_orbits(int argc, char **argv)
 {
@@ -3603,6 +3655,8 @@ find_orbit_file(const std::string &from_option, const std::string &data_dir,
     return "";
 }
 
+// A byte count as KB under 1 MB and as MB above, in powers of 1000 with 1
+// decimal; "-" for a negative count.
 std::string
 megabytes(long long bytes)
 {
@@ -3618,6 +3672,7 @@ megabytes(long long bytes)
     return text;
 }
 
+// The word printed for a data file's state.
 const char *
 file_state_name(objectica::File_state state)
 {
@@ -3666,6 +3721,8 @@ find_ades_values(const std::string &from_option)
     return candidates[0];
 }
 
+// The whole file as bytes. Throws std::runtime_error when it cannot be
+// opened.
 std::string
 read_whole_file(const std::string &path)
 {
@@ -3752,6 +3809,9 @@ print_ades_checks(const objectica::Ades_file &file,
     return errors;
 }
 
+// Writes the positions of KNOWN tables as an ADES report, <name>.xml and
+// <name>.psv, when both layers of checking pass (or with --draft), or
+// checks an existing ADES file with --check. Nothing is sent.
 int
 cmd_report(int argc, char **argv)
 {
@@ -4678,6 +4738,8 @@ cmd_submit(int argc, char **argv)
     return result.status == 200 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+// Lists the outside data sets and their state on disk, fetches the sets
+// named, or checks what is on disk.
 int
 cmd_data(int argc, char **argv)
 {
@@ -4856,6 +4918,9 @@ cmd_data(int argc, char **argv)
     return all_ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+// The words for where screening put an object. `solved` says the frame
+// has a plate solution; an object in the screening field is then said to
+// be near the frame.
 const char *
 screen_status_name(objectica::Screen_status status, bool solved)
 {
@@ -5866,6 +5931,9 @@ known_measure(const Measure_request &request,
     return EXIT_SUCCESS;
 }
 
+// Lists the catalogued minor planets predicted in a field (screening,
+// then precise places unless --screen); with --measure or more than 1
+// table, looks for them among a night's solved source tables.
 int
 cmd_known(int argc, char **argv)
 {
@@ -6558,6 +6626,7 @@ const Command k_commands[] = {
         cmd_calibrate},
 };
 
+// Writes the usage text and the list of commands to `out`.
 void
 print_help(std::ostream &out)
 {
@@ -6579,6 +6648,9 @@ print_help(std::ostream &out)
 
 }  // namespace
 
+// Checks the thread limit (the environment variable, then --threads
+// before the command), then runs the command named. An exception a
+// command throws is printed and becomes a failure exit status.
 int
 main(int argc, char **argv)
 {

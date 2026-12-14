@@ -4,7 +4,7 @@
 // Purpose:       Choosing and printing measured positions as an ADES file,
 //                and the rules of a code application. See report.hpp.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -28,6 +28,7 @@ constexpr double k_deg = 3.14159265358979323846 / 180.0;
 constexpr double k_least_sigma_arcsec = 0.001;
 constexpr const char *k_no_code = "XXX";
 
+// The time's count of nanoseconds as seconds.
 double
 seconds_of(Utc_time when)
 {
@@ -49,6 +50,8 @@ object_before(const std::string &a, const std::string &b)
     return a < b;
 }
 
+// The value with at most that many decimals, trailing zeros and a bare point
+// removed: "0.25" and "2", not "0.250" and "2.000".
 std::string
 plain_number(double value, int most_decimals)
 {
@@ -79,6 +82,10 @@ sexagesimal(double degrees)
 
 }  // namespace
 
+// Reads the rows whose OUTCOME is "found" and whose KEPT and JUDGED are 1.
+// `path` is used in messages only. Throws std::runtime_error for a missing
+// column, a time that cannot be read, or a row without a finite position and
+// uncertainties above 0.
 std::vector<Report_position>
 positions_from_known(const Fits_table &table, const std::string &path)
 {
@@ -155,6 +162,9 @@ positions_from_known(const Fits_table &table, const std::string &path)
     return out;
 }
 
+// True when the trail is at least half the stars' width, or at least 1
+// arcsecond when the width is unknown. False when the trail's length is
+// unknown.
 bool
 is_trailed_image(const Report_position &position)
 {
@@ -166,6 +176,10 @@ is_trailed_image(const Report_position &position)
     return position.trail_arcsec >= limit;
 }
 
+// Removes star fits of trailed images and suspect times unless the options keep
+// them, numbers the nights, and sorts by object and time. An object's night is
+// kept when it has least_per_night positions, thinned to most_per_night; each
+// removal adds a note.
 Report_selection
 select_positions(std::vector<Report_position> positions,
     const Report_options &options)
@@ -264,6 +278,7 @@ select_positions(std::vector<Report_position> positions,
     return out;
 }
 
+// "G" for "Gaia G". Throws std::runtime_error for any other scale.
 std::string
 mpc_band(const std::string &scale)
 {
@@ -274,6 +289,9 @@ mpc_band(const std::string &scale)
         "MPC band code that Objectica knows");
 }
 
+// The line from the site's longitude (east, 0 to 360), latitude and elevation
+// rounded to 1 m, with `source` as its last words. Throws std::runtime_error
+// when `source` is empty.
 std::string
 application_comment(const Site &site, const std::string &source)
 {
@@ -295,6 +313,9 @@ application_comment(const Site &site, const std::string &source)
         "m, " + source;
 }
 
+// Builds 1 block a rig, in the order the rigs first appear in `kept`: the
+// header from the observatory file, then 1 record a position. An object here on
+// more than 1 night gets a trkSub for each night.
 Ades_file
 build_ades(const std::vector<Report_position> &kept,
     const Observatory &observatory, const Report_options &options,
@@ -508,6 +529,9 @@ build_ades(const std::vector<Report_position> &kept,
     return file;
 }
 
+// Checks each block's code and comment line, then each object's nights, then
+// that at least 10 objects meet every rule. Errors and warnings come back
+// together.
 std::vector<Ades_finding>
 check_application(const Ades_file &file,
     const std::vector<Report_position> &kept,

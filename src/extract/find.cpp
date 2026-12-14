@@ -4,7 +4,7 @@
 // Purpose:       Smooths the detection image, marks what stands above the
 //                noise, and divides it into sources.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -31,6 +31,9 @@ struct Kernel {
     std::vector<double> sum_sq;
 };
 
+// The weights of a Gaussian of standard deviation `sigma` pixels, not
+// normalized, out to 3 sigma (1 pixel at least). The edge sums are left
+// empty.
 Kernel
 make_kernel(double sigma)
 {
@@ -43,6 +46,9 @@ make_kernel(double sigma)
     return k;
 }
 
+// For each position along an axis of `length` pixels, the sum of the
+// kernel's weights that fall inside the image and the sum of their
+// squares.
 void
 edge_sums(const Kernel &k, long length, std::vector<double> &sum,
     std::vector<double> &sum_sq)
@@ -70,6 +76,8 @@ struct Peak {
     bool blended = false;
 };
 
+// The peak that stands for the set peak `i` belongs to, found by following
+// `parent`. Paths are shortened on the way.
 std::int32_t
 root_of(std::vector<Peak> &peaks, std::int32_t i)
 {
@@ -105,6 +113,11 @@ parabola_offset(double before, double at, double after)
 
 }  // namespace
 
+// Smooths the sky-subtracted detection image with a Gaussian of the
+// expected star width, floods downward from the highest pixels above the
+// grow threshold, and divides or merges peaks by the dip between them.
+// Throws also when the width or a threshold is not positive, or the grow
+// threshold is above the threshold.
 Find_result
 find_sources(const Detection_image &detection, const Background &background,
     const Find_options &options)

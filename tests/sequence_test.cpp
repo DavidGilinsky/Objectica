@@ -6,7 +6,7 @@
 //                working out the observing night, and grouping frames into
 //                sequences. All names and places are invented.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -46,6 +46,7 @@ const char *k_table = R"({
   "dialects": []
 })";
 
+// Adds a text card with the key and value given to the header.
 void
 put(Header &h, const std::string &key, const std::string &value)
 {
@@ -56,6 +57,8 @@ put(Header &h, const std::string &key, const std::string &value)
     h.add(c);
 }
 
+// The header of a light frame at the invented site with DATE-OBS and EXPTIME
+// as given, and GAIN and OBJECT when they are not empty.
 Header
 light(const std::string &date_obs, const std::string &exposure,
     const std::string &gain, const std::string &object)
@@ -75,6 +78,7 @@ light(const std::string &date_obs, const std::string &exposure,
     return h;
 }
 
+// True when any of the lines contains `part`.
 bool
 mentions(const std::vector<std::string> &lines, const std::string &part)
 {
@@ -88,6 +92,8 @@ mentions(const std::vector<std::string> &lines, const std::string &part)
 
 }  // namespace
 
+// Runs the sequence tests: archive paths, rig identity, the observing night,
+// field labels, and describing and grouping frames.
 int
 main()
 {

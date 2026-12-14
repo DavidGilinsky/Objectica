@@ -5,7 +5,7 @@
 //                description's rules, and the XML and PSV writers and
 //                readers against text written out by hand.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -26,6 +26,7 @@ using namespace objectica;
 
 namespace {
 
+// True when calling f throws a std::exception.
 template <typename F>
 bool
 throws(F &&f)
@@ -38,6 +39,9 @@ throws(F &&f)
     return false;
 }
 
+// A file of 1 block: 5 header groups (1 with a value that needs escaping in
+// XML) and 2 observations with different sets of fields. k_small_xml and
+// k_small_psv below are this file written by hand.
 Ades_file
 small_file()
 {
@@ -140,6 +144,8 @@ const char *k_small_psv =
     "      |2014 AA360|trk0001|CMO |XXX|2026-01-02T03:14:05.67Z|9.5      "
     "|5        |     |      |Gaia3 |     |      |    |       |a < b\n";
 
+// True when 2 files have the same version, blocks, header groups and fields, in
+// the same order.
 bool
 same(const Ades_file &a, const Ades_file &b)
 {
@@ -169,6 +175,10 @@ same(const Ades_file &a, const Ades_file &b)
     return true;
 }
 
+// Number printing: an uncertainty to 2 significant figures with no exponent,
+// the decimals a value takes from its uncertainty, fixed printing with no
+// negative zero, and the counting of significant figures and decimals in a
+// text. Values of 0 or less are refused.
 void
 test_numbers()
 {
@@ -226,6 +236,8 @@ test_numbers()
     test::check_eq(decimals_of("12"), 0, "no decimals");
 }
 
+// ades_time rounds to the decimals asked for, carrying into the next year,
+// writes no point with 0 decimals, and refuses more than 6.
 void
 test_time()
 {
@@ -241,6 +253,8 @@ test_time()
         "more than 6 decimals is refused");
 }
 
+// The small file is written as XML and as PSV character for character as the
+// hand-typed texts.
 void
 test_write()
 {
@@ -250,6 +264,9 @@ test_write()
         "the PSV, character for character");
 }
 
+// The hand-typed XML and PSV read back as the small file. A PSV of another
+// layout (other padding and column order, Windows line ends, 2 blocks) is read,
+// malformed PSV and XML are refused, and blanks about an XML value are dropped.
 void
 test_read()
 {
@@ -330,6 +347,8 @@ test_read()
         "blanks about a value are dropped and the rest kept");
 }
 
+// PSV columns follow the schema's order with unknown fields last, and
+// ades_optical_order holds the fields in the order checked here.
 void
 test_order()
 {
@@ -360,6 +379,8 @@ test_order()
 
 }  // namespace
 
+// Runs the tests of number and time printing, writing, reading and field order.
+// Takes no arguments.
 int
 main()
 {

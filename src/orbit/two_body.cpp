@@ -5,7 +5,7 @@
 //                the position on the ellipse turned to ICRF axes. See
 //                two_body.hpp for sources and measured accuracy.
 // Created:       2026-12-11
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -25,6 +25,7 @@ constexpr double k_arcsec = k_pi / (180.0 * 3600.0);
 
 }  // namespace
 
+// The record's epoch and elements, copied unchanged.
 Elements
 elements_of(const Orbit_record &record)
 {
@@ -40,6 +41,9 @@ elements_of(const Orbit_record &record)
     return e;
 }
 
+// Solves Kepler's equation by Newton's method kept inside a bracket, in at
+// most 80 steps. Radians. Throws std::domain_error unless the eccentricity is
+// 0 or more and under 1 and the mean anomaly is finite.
 double
 eccentric_anomaly(double mean_anomaly, double eccentricity)
 {
@@ -80,6 +84,7 @@ eccentric_anomaly(double mean_anomaly, double eccentricity)
     return signed_e + turns * 2.0 * k_pi;
 }
 
+// The vector turned about the x axis by k_obliquity_iau76_arcsec.
 Vec3
 ecliptic_to_equatorial(const Vec3 &ecliptic)
 {
@@ -111,6 +116,8 @@ plane_to_equatorial(const Elements &el, double xp, double yp)
     return ecliptic_to_equatorial(ecliptic);
 }
 
+// Throws std::domain_error naming `who` unless the semimajor axis is above 0
+// and the eccentricity is 0 or more and under 1.
 void
 require_ellipse(const Elements &el, const char *who)
 {
@@ -122,6 +129,8 @@ require_ellipse(const Elements &el, const char *who)
 
 }  // namespace
 
+// The place on the ellipse at jd_tt, with the mean anomaly advanced from the
+// epoch by the elements' mean motion.
 Vec3
 heliocentric_position(const Elements &el, double jd_tt)
 {
@@ -136,6 +145,8 @@ heliocentric_position(const Elements &el, double jd_tt)
     return plane_to_equatorial(el, xp, yp);
 }
 
+// The place as heliocentric_position gives it, and the velocity from the rate
+// of the eccentric anomaly that the semimajor axis and k_gauss give.
 State
 heliocentric_state(const Elements &el, double jd_tt)
 {

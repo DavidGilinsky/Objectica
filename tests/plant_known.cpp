@@ -12,7 +12,7 @@
 //                that measuring from the frames is tested.
 //                Not part of the program.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.4.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -114,6 +114,9 @@ invented_known(int objects, int nights, int each, bool near_earth,
 
 }  // namespace
 
+// Does what the first argument names (retime, plant, crop, draw, known or
+// expect) with the arguments the usage text lists, and fails with that text
+// for anything else.
 int
 main(int argc, char **argv)
 {

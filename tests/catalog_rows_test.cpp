@@ -4,7 +4,7 @@
 // Purpose:       Tests reading a catalog table as a query service returns it
 //                and writing it back. Every value is invented.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -20,6 +20,8 @@ using namespace objectica;
 
 namespace {
 
+// True when parse_catalog_csv refuses the text with a message that holds
+// expect.
 bool
 throws(const std::string &text, const std::string &expect)
 {
@@ -31,6 +33,9 @@ throws(const std::string &text, const std::string &expect)
     return false;
 }
 
+// A table with columns in another order, an extra column, empty and null fields
+// and a Windows line end parses into 2 stars with the right values, and rows
+// written and read back keep every digit.
 void
 test_parse()
 {
@@ -81,6 +86,9 @@ test_parse()
         "every digit kept");
 }
 
+// An empty answer, a table lacking columns, an error page, a field that is not
+// a number, a short row and a star with no position are each refused with a
+// message saying so. Column names alone give no stars.
 void
 test_refusals()
 {
@@ -103,6 +111,8 @@ test_refusals()
 
 }  // namespace
 
+// Runs the tests of reading and writing catalog rows as CSV. Takes no
+// arguments.
 int
 main()
 {

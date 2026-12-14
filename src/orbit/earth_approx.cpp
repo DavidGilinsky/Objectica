@@ -4,7 +4,7 @@
 // Purpose:       JPL's approximate elements of the Earth-Moon barycenter and
 //                their rates, evaluated as an ellipse. See earth_approx.hpp.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -43,6 +43,8 @@ constexpr double k_jd_2060 = 2473459.5;
 
 }  // namespace
 
+// The elements above advanced to the date and evaluated as an ellipse: au from
+// the Sun on ICRF axes. Throws std::domain_error outside 1800 to 2060.
 Vec3
 approximate_earth(double jd_tt)
 {

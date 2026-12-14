@@ -5,7 +5,7 @@
 //                sources: a frame in which the telescope moved during the
 //                exposure shows every star twice, the same step apart.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -48,6 +48,11 @@ struct Frame_quality {
     std::string verdict;
 };
 
+// Looks for 1 step, in pixels, that separates many pairs of the brightest
+// sources, which is the sign of a frame whose stars are doubled. Sources
+// that were not measured or have no positive flux are left out. With too
+// few sources (under twice `doubled_least`) the result has `judged`
+// false.
 Frame_quality judge_frame(const std::vector<Source> &sources,
     const Quality_options &options);
 

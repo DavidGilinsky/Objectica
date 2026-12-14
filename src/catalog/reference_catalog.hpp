@@ -5,7 +5,7 @@
 //                position is carried to the date of a frame, and the one
 //                interface every catalog source is reached through.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -94,6 +94,8 @@ struct Cone_result {
 class Reference_catalog {
 public:
     virtual ~Reference_catalog() = default;
+    // Every star of the request's cone at its date, brightest first.
+    // Throws std::runtime_error when the whole field cannot be given.
     virtual Cone_result cone(const Cone &request) = 0;
     // The name the Minor Planet Center lists for this catalog, which goes
     // into every report made with it.

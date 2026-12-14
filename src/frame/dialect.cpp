@@ -4,7 +4,7 @@
 // Purpose:       Loading the dialect table and resolving a header through
 //                it.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -25,6 +25,7 @@ namespace {
 
 using Json = nlohmann::json;
 
+// The text with its letters in lower case.
 std::string
 lower(std::string s)
 {
@@ -34,6 +35,9 @@ lower(std::string s)
     return s;
 }
 
+// Reads the list of keywords a field may come from. Each entry is a keyword,
+// or an object with "keyword" and an optional "west_positive". `field` names
+// the field in the error text. Throws std::runtime_error for any other shape.
 std::vector<Key_ref>
 parse_key_refs(const Json &list, const std::string &field)
 {
@@ -57,6 +61,7 @@ parse_key_refs(const Json &list, const std::string &field)
     return refs;
 }
 
+// Reads an object that maps each field name to its list of keywords.
 std::map<std::string, std::vector<Key_ref>>
 parse_fields(const Json &obj)
 {
@@ -67,6 +72,8 @@ parse_fields(const Json &obj)
     return out;
 }
 
+// Reads an object that maps a header's frame type value to a frame type name.
+// The header values are kept in lower case, so lookups can ignore case.
 std::map<std::string, std::string>
 parse_frame_types(const Json &obj)
 {
@@ -77,6 +84,8 @@ parse_frame_types(const Json &obj)
     return out;
 }
 
+// The frame type of a name as the table writes it ("master_dark"); Unknown for
+// any other name.
 Frame_type
 frame_type_from_name(const std::string &name)
 {
@@ -101,6 +110,9 @@ frame_type_from_name(const std::string &name)
 // Picks the dialect and gives lookups that fall back to the defaults.
 class Resolver {
 public:
+    // Picks the first dialect that has a match keyword whose value in the
+    // header starts with its prefix, and records its name in `meta` ("unknown"
+    // when none matches).
     Resolver(const Header &header, const Dialect_table &table,
         Frame_meta &meta)
         : header_(header), table_(table), meta_(meta)
@@ -121,6 +133,8 @@ public:
         meta.dialect = dialect_ != nullptr ? dialect_->name : "unknown";
     }
 
+    // The keywords a field may be read from: the dialect's own list when it
+    // has one, otherwise the default list, otherwise an empty one.
     const std::vector<Key_ref> &
     refs(const std::string &field) const
     {
@@ -147,6 +161,8 @@ public:
         return nullptr;
     }
 
+    // The field's value as text, from the first of its keywords that is
+    // present, which is recorded in the sources. Nothing if none is present.
     std::optional<std::string>
     text(const std::string &field)
     {
@@ -158,6 +174,8 @@ public:
         return header_.text(ref->keyword);
     }
 
+    // The field's value as a number, from the first of its keywords that is
+    // present. A value that is not a number gives nothing and a warning.
     std::optional<double>
     number(const std::string &field)
     {
@@ -175,6 +193,8 @@ public:
         return value;
     }
 
+    // The field's value as a UTC instant, from the first of its keywords that
+    // is present. A value parse_utc refuses gives nothing and a warning.
     std::optional<Utc_time>
     time(const std::string &field)
     {
@@ -237,6 +257,9 @@ public:
         return chosen;
     }
 
+    // The frame's type: the header's value, case ignored, looked up in the
+    // dialect's frame types and then in the defaults. A value in neither gives
+    // Unknown and a warning; no value gives Unknown alone.
     Frame_type
     frame_type()
     {
@@ -269,6 +292,8 @@ private:
 
 }  // namespace
 
+// Reads the table from JSON text. Throws std::runtime_error for text that is
+// not JSON, a missing entry or one of the wrong shape.
 Dialect_table
 parse_dialect_table(const std::string &json_text)
 {
@@ -305,6 +330,8 @@ parse_dialect_table(const std::string &json_text)
     return table;
 }
 
+// Reads the table from a file. Throws std::runtime_error naming the path when
+// the file cannot be opened or its text is refused.
 Dialect_table
 load_dialect_table(const std::string &path)
 {
@@ -321,6 +348,7 @@ load_dialect_table(const std::string &path)
     }
 }
 
+// The type's name as the dialect table writes it; "unknown" for Unknown.
 const char *
 frame_type_name(Frame_type type)
 {
@@ -347,6 +375,10 @@ frame_type_name(Frame_type type)
     return "unknown";
 }
 
+// Reads every field of Frame_meta from the header through the table. Warns
+// where keywords of one field disagree: the pointing by more than 0.5 degrees,
+// the site's position by more than 0.001 degrees, its elevation by more than
+// 5 m.
 Frame_meta
 resolve_frame_meta(const Header &header, const Dialect_table &table)
 {
@@ -414,6 +446,8 @@ resolve_frame_meta(const Header &header, const Dialect_table &table)
     return meta;
 }
 
+// 206.265 times the pixel size (microns) times the binning, over the focal
+// length (mm). Nothing if one is missing or the focal length is not above 0.
 std::optional<double>
 pixel_scale_arcsec(const Frame_meta &meta)
 {

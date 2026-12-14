@@ -6,7 +6,7 @@
 //                FIPS 180-4, section 6.2; the test holds it to digests computed
 //                by the system's sha256sum.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -21,12 +21,16 @@ namespace objectica {
 
 class Sha256 {
 public:
+    // An empty message, ready for add().
     Sha256();
+    // Adds `size` bytes at `data` to the message; may be called any number
+    // of times.
     void add(const void *data, std::size_t size);
     // The digest of everything added. The object is spent afterward.
     std::string hex();
 
 private:
+    // Works 1 block of 64 bytes into the state.
     void block(const unsigned char *bytes);
 
     std::uint32_t state_[8];
@@ -35,6 +39,7 @@ private:
     std::uint64_t total_ = 0;       // bytes added
 };
 
+// The digest of a string's bytes, as 64 lower-case hexadecimal digits.
 std::string sha256_of(const std::string &bytes);
 
 // Throws std::runtime_error when the file cannot be read.

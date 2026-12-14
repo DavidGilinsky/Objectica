@@ -6,7 +6,7 @@
 //                standard's 3 examples, lengths either side of the padding
 //                boundaries, and 3 MB added in uneven pieces.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -41,6 +41,7 @@ const Pattern_case k_patterns[] = {
     {1000, "a9425c416f534025a4e2422bd14adba4ec3d4a68d10c3329be8df612964d2b6e"},
 };
 
+// The digests of no bytes, "abc" and the standard's 56-byte example.
 void
 test_examples()
 {
@@ -57,6 +58,8 @@ test_examples()
         "the standard's 56-byte example");
 }
 
+// The digest of each pattern in k_patterns, at lengths either side of the
+// padding boundaries.
 void
 test_lengths()
 {
@@ -70,6 +73,9 @@ test_lengths()
     }
 }
 
+// 3000001 bytes added in pieces of growing size, and the same bytes written
+// to a file in `dir`, must both give the reference digest. A file that is
+// not there is refused.
 void
 test_pieces_and_file(const std::string &dir)
 {
@@ -113,6 +119,8 @@ test_pieces_and_file(const std::string &dir)
 
 }  // namespace
 
+// Runs the SHA-256 tests; the first argument, if given, is the folder for
+// the scratch file (default the current folder).
 int
 main(int argc, char **argv)
 {

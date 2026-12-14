@@ -4,7 +4,7 @@
 // Purpose:       Tests the plate solution on invented star fields of known
 //                solution.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -62,6 +62,7 @@ make_field(unsigned seed, double ra, double dec, double rotation,
     return f;
 }
 
+// The size of the angle between 2 directions in degrees, 0 to 180.
 double
 turn_between(double a, double b)
 {
@@ -87,6 +88,11 @@ error_at(const Field &f, const Plate_solution &got, double x, double y)
     return 3600.0 * angular_separation_deg(ra, dec, ra_true, dec_true);
 }
 
+// Checks a solution of the field against its truth: solved, the 4 corners
+// and the middle within corner_limit arcseconds and within 5 times the
+// solution's own uncertainty, the scale, the rotation (degrees) and the
+// orientation, and that nearly every star is matched to its own, saturated
+// ones matched but not fitted. `label` begins each check's message.
 void
 check_solution(const std::string &label, const Field &f,
     const Plate_solution &got, double rotation, bool mirrored,
@@ -157,6 +163,10 @@ check_solution(const std::string &label, const Field &f,
         label + ": far more matches than chance gives");
 }
 
+// A plain field must be solved from a guess 0.15 degree off, with no
+// distortion fitted unless order 3 is insisted on, which leaves the corner
+// over twice as uncertain. A mirrored field near the pole and across 0
+// hours, and a hint with the rotation known, must be solved too.
 void
 test_solves()
 {
@@ -370,6 +380,10 @@ test_order_lowered()
         half.reason + half.order_reason);
 }
 
+// The solver must refuse a hint with no scale, a scale outside the
+// tolerance, a wrong rotation or orientation, another field's stars, too
+// few sources or stars, sources none of which was measured, a fitted scale
+// just past the tolerance, and too few bright sources on a star.
 void
 test_refuses()
 {
@@ -537,6 +551,9 @@ test_unexplained()
 
 }  // namespace
 
+// Runs the plate solution tests on invented fields: unexplained error, plain
+// and distorted fields, saturated bright stars, a lowered order, refusals
+// and flags.
 int
 main()
 {

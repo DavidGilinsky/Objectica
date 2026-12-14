@@ -6,7 +6,7 @@
 //                passes and the astrometric place; and the Ephemeris that
 //                stands on ASSIST when it is compiled in. See precise.hpp.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -29,18 +29,21 @@ namespace {
 constexpr double k_degree = k_pi / 180.0;
 constexpr double k_j2000_jd = 2451545.0;
 
+// a less b, component by component.
 Vec3
 minus(const Vec3 &a, const Vec3 &b)
 {
     return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
 
+// a plus b, component by component.
 Vec3
 plus(const Vec3 &a, const Vec3 &b)
 {
     return {a[0] + b[0], a[1] + b[1], a[2] + b[2]};
 }
 
+// The scalar product of a and b.
 double
 dot(const Vec3 &a, const Vec3 &b)
 {
@@ -49,6 +52,7 @@ dot(const Vec3 &a, const Vec3 &b)
 
 #ifdef OBJ_WITH_ASSIST
 
+// 6 numbers, position then velocity, as a State.
 State
 state_of(const double s[6])
 {
@@ -60,6 +64,9 @@ state_of(const double s[6])
 
 class Assist_ephemeris : public Ephemeris {
 public:
+    // Opens the 2 files through the shim and makes the description from the
+    // versions, the file names and the span covered. Throws std::runtime_error
+    // with the shim's reason when they cannot be opened.
     Assist_ephemeris(const std::string &planets, const std::string &asteroids)
     {
         char error[512] = "";
@@ -78,6 +85,7 @@ public:
             planets + " and " + asteroids + span;
     }
 
+    // Closes the files.
     ~Assist_ephemeris() override
     {
         obj_ephem_close(ephem_);
@@ -86,24 +94,29 @@ public:
     Assist_ephemeris(const Assist_ephemeris &) = delete;
     Assist_ephemeris &operator=(const Assist_ephemeris &) = delete;
 
+    // The Sun's state at t.
     State
     sun(double t) const override
     {
         return body(OBJ_EPHEM_SUN, t);
     }
 
+    // The Earth's state at t.
     State
     earth(double t) const override
     {
         return body(OBJ_EPHEM_EARTH, t);
     }
 
+    // The Moon's state at t.
     State
     moon(double t) const override
     {
         return body(OBJ_EPHEM_MOON, t);
     }
 
+    // Carries `start` from t0 to each time through the shim. Throws
+    // std::runtime_error with the shim's reason when it fails.
     std::vector<State>
     propagate(const State &start, double t0,
         const std::vector<double> &times) const override
@@ -126,6 +139,7 @@ public:
         return out;
     }
 
+    // The text made in the constructor.
     std::string
     description() const override
     {
@@ -133,6 +147,8 @@ public:
     }
 
 private:
+    // The state of 1 of the shim's bodies at t. Throws std::out_of_range when
+    // the shim gives none.
     State
     body(int which, double t) const
     {
@@ -151,6 +167,7 @@ private:
 
 }  // namespace
 
+// The TT date turned to TDB and counted in days from J2000.0.
 double
 tdb_days_from_tt(Julian_date tt)
 {
@@ -158,6 +175,7 @@ tdb_days_from_tt(Julian_date tt)
     return (tdb.day - k_j2000_jd) + tdb.fraction;
 }
 
+// True when compiled with OBJ_WITH_ASSIST.
 bool
 assist_built_in()
 {
@@ -168,6 +186,7 @@ assist_built_in()
 #endif
 }
 
+// The shim's text of versions, or an empty string without ASSIST.
 std::string
 assist_versions()
 {
@@ -178,6 +197,8 @@ assist_versions()
 #endif
 }
 
+// An Assist_ephemeris over the 2 files. Throws std::runtime_error when built
+// without ASSIST.
 std::unique_ptr<Ephemeris>
 open_assist_ephemeris(const std::string &planets, const std::string &asteroids)
 {
@@ -191,6 +212,8 @@ open_assist_ephemeris(const std::string &planets, const std::string &asteroids)
 #endif
 }
 
+// The state on the ellipse at the elements' epoch with the ephemeris's Sun
+// added, and the epoch as days of TDB from J2000.0.
 Orbit_start
 orbit_start(const Ephemeris &ephemeris, const Elements &elements)
 {
@@ -207,6 +230,8 @@ orbit_start(const Ephemeris &ephemeris, const Elements &elements)
     return out;
 }
 
+// The ephemeris's Earth at the instant, plus the site's GCRS vector in au when
+// a site is given.
 Precise_observer
 precise_observer(const Ephemeris &ephemeris, Utc_time utc,
     const Geodetic *site, const Leap_table &leap_seconds,
@@ -233,6 +258,9 @@ precise_observer(const Ephemeris &ephemeris, Utc_time utc,
     return out;
 }
 
+// Carries the body to the observer's time less the light-time in 3 passes,
+// then forms the place, distances, phase and magnitude from the line of sight.
+// Throws std::runtime_error when the body is at the observer.
 Sky_prediction
 predict_precise(const Ephemeris &ephemeris, const Orbit_start &start,
     const Precise_observer &observer, double h, double g,

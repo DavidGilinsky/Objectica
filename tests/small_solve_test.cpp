@@ -5,7 +5,7 @@
 //                inverse, and refusal of a matrix that is not positive
 //                definite.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -15,6 +15,8 @@
 #include "small_solve.hpp"
 #include "test_util.hpp"
 
+// Runs the small solver's tests: a 3 x 3 system of known solution, its
+// inverse, and a matrix that is not positive definite.
 int
 main()
 {

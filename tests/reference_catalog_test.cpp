@@ -4,7 +4,7 @@
 // Purpose:       Tests separations on the sky, proper motion to a date and its
 //                uncertainty, and the choice of a cone's stars.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -21,12 +21,16 @@ namespace {
 
 const double k_nan = std::numeric_limits<double>::quiet_NaN();
 
+// True when got and want differ by no more than the tolerance.
 bool
 near(double got, double want, double tolerance)
 {
     return std::fabs(got - want) <= tolerance;
 }
 
+// A catalog row at a place (degrees) with G magnitude g, epoch 2016, no
+// proper motion, small uncertainties, both colors and a good fit. The source
+// id is 1000 times g.
 Catalog_row
 row_at(double ra, double dec, double g)
 {
@@ -48,6 +52,9 @@ row_at(double ra, double dec, double g)
     return r;
 }
 
+// Separations on the sky must be right along the equator, in declination,
+// across the pole and across 0 hours, and julian_year must give 2000 at
+// J2000 and 2010 after 3652.5 days.
 void
 test_separation()
 {
@@ -68,6 +75,10 @@ test_separation()
         "10 Julian years on");
 }
 
+// A star with proper motion taken 10 years forward and back must move by the
+// motion times the years, with right ascension allowing for declination,
+// and its uncertainty must grow with the years. A star moving over the pole
+// keeps a valid declination and turns 180 degrees in right ascension.
 void
 test_motion()
 {
@@ -110,6 +121,9 @@ test_motion()
     test::check(near(over.ra_deg, 210.0, 1e-6), "on the far side");
 }
 
+// A row with no proper motion, no color and the duplicated mark must carry
+// those 3 flags and stay where the catalog has it, and a RUWE of 2.3 must be
+// marked as a poor fit.
 void
 test_flags()
 {
@@ -135,6 +149,10 @@ test_flags()
         static_cast<int>(k_ref_poor_fit), "a poor fit is marked");
 }
 
+// Of 6 rows, a cone of 0.5 degree to magnitude 17 at 2026 must return 3,
+// brightest first: not the star outside, the one too faint or the one with
+// no magnitude, but the one proper motion carried in. At 2016 that one is
+// still outside.
 void
 test_cone()
 {
@@ -171,6 +189,8 @@ test_cone()
 
 }  // namespace
 
+// Runs the reference catalog tests: separations, proper motion, flags and
+// the cone.
 int
 main()
 {

@@ -5,7 +5,7 @@
 //                the words it holds, written and read as XML and as PSV,
 //                and the printing of numbers the way ADES asks for them.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -49,6 +49,7 @@ struct Ades_group {
 struct Ades_record {
     std::vector<std::pair<std::string, std::string>> fields;
 
+    // The text of the first field of that name, or null.
     const std::string *find(const std::string &wanted) const;
     // The field's text, or "" when the record has none.
     std::string get(const std::string &wanted) const;
@@ -61,6 +62,7 @@ struct Ades_block {
     std::string kind = "optical";
     std::vector<Ades_record> records;
 
+    // The first group of the context with that name, or null.
     const Ades_group *group(const std::string &wanted) const;
 };
 
@@ -86,6 +88,7 @@ std::string write_ades_psv(const Ades_file &file);
 // Throw std::runtime_error with the reason when the text is not an ADES
 // file of that form. Values come back with blanks trimmed from both ends.
 Ades_file read_ades_xml(const std::string &text);
+// The same for PSV text. Every block read from it is "optical".
 Ades_file read_ades_psv(const std::string &text);
 
 // ---- Printing numbers ----

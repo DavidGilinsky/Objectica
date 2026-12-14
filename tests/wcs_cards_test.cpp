@@ -6,7 +6,7 @@
 //                header is changed where it stands with nothing of an older
 //                solution left.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -29,6 +29,9 @@ namespace {
 constexpr int k_width = 640;
 constexpr int k_height = 480;
 
+// An invented solution for a frame of 640 by 480: 2.1 arcseconds a pixel,
+// turned 123 degrees, with distortion that moves the corner 3.5 pixels and
+// its reverse polynomials fitted.
 Sky_wcs
 invented_wcs()
 {
@@ -40,6 +43,7 @@ invented_wcs()
     return wcs;
 }
 
+// A header holding the cards given, in order.
 Header
 as_header(const std::vector<Card> &cards)
 {
@@ -73,6 +77,10 @@ largest_difference(const Sky_wcs &a, const Sky_wcs &b)
     return worst;
 }
 
+// The cards of a distorted solution must name TAN-SIP and ICRS, count CRPIX
+// from 1, hold the orders as whole numbers and only the terms that belong,
+// and read back to the same solution. With no distortion there must be no
+// SIP card at all.
 void
 test_cards()
 {
@@ -125,6 +133,9 @@ test_cards()
         "no distortion: reads back");
 }
 
+// No solution may be read from an empty header, from the older CDELT and
+// CROTA form, from another projection, or from SIP cards without their
+// order.
 void
 test_not_read()
 {
@@ -169,6 +180,8 @@ test_not_read()
     test::check(!wcs_from_header(broken), "SIP without its order: not read");
 }
 
+// is_solution_key must know the keywords of a solution in every form, and
+// leave alone keywords that only resemble them.
 void
 test_keys()
 {
@@ -186,6 +199,9 @@ test_keys()
     }
 }
 
+// The cards of a whole solution must hold the catalog, the epoch, the star
+// counts, the order and the orientation with the projection among them,
+// every one a keyword of 8 characters at most that is_solution_key knows.
 void
 test_solution_cards()
 {
@@ -308,6 +324,8 @@ test_update_file()
 
 }  // namespace
 
+// Runs the tests of a plate solution as header cards: writing, reading back,
+// the keywords, a whole solution's cards, and updating a file.
 int
 main()
 {

@@ -6,7 +6,7 @@
 //                monochrome frame the frame itself (design, section 3).
 //                Sources are found here and measured elsewhere.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -49,6 +49,7 @@ struct Detection_image {
         return step * x + 0.5 * (step - 1);
     }
 
+    // The same for the y axis.
     double
     frame_y(double y) const
     {

@@ -4,7 +4,7 @@
 // Purpose:       Loading the observatory file, matching frames to rigs, and
 //                applying each rig's time rule and site check.
 // Created:       2026-12-10
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.4.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -24,6 +24,7 @@ namespace {
 
 using Json = nlohmann::json;
 
+// The list of strings under `key`; empty when the key is absent.
 std::vector<std::string>
 string_list(const Json &obj, const char *key)
 {
@@ -36,6 +37,7 @@ string_list(const Json &obj, const char *key)
     return out;
 }
 
+// The number under `key`; nothing when the key is absent or null.
 std::optional<double>
 optional_number(const Json &obj, const char *key)
 {
@@ -45,6 +47,9 @@ optional_number(const Json &obj, const char *key)
     return std::nullopt;
 }
 
+// Reads a rig's "time" section; what it leaves out takes the default of
+// Time_rule. Throws std::runtime_error for an unknown source or clock, or a
+// negative midpoint_gap_tolerance_s.
 Time_rule
 parse_time_rule(const Json &obj)
 {
@@ -84,6 +89,7 @@ parse_time_rule(const Json &obj)
     return rule;
 }
 
+// True when `value` is set and contains at least 1 of `parts` as a substring.
 bool
 contains_any(const std::optional<std::string> &value,
     const std::vector<std::string> &parts)
@@ -99,6 +105,7 @@ contains_any(const std::optional<std::string> &value,
     return false;
 }
 
+// Seconds with a sign and 3 decimals, as "+0.250 s".
 std::string
 seconds_text(double v)
 {
@@ -109,6 +116,9 @@ seconds_text(double v)
 
 }  // namespace
 
+// Reads the observatory file's JSON; every section is optional. Throws
+// std::runtime_error for text that is not JSON, a value out of range, a site
+// defined twice or a rig that names an undefined site.
 Observatory
 parse_observatory(const std::string &json_text)
 {
@@ -276,6 +286,8 @@ parse_observatory(const std::string &json_text)
     return obs;
 }
 
+// Reads the observatory file at `path`. Throws std::runtime_error naming the
+// path when the file cannot be opened or its text is refused.
 Observatory
 load_observatory(const std::string &path)
 {
@@ -292,6 +304,7 @@ load_observatory(const std::string &path)
     }
 }
 
+// The site of this name, or null.
 const Site *
 find_site(const Observatory &obs, const std::string &name)
 {
@@ -303,6 +316,7 @@ find_site(const Observatory &obs, const std::string &name)
     return nullptr;
 }
 
+// The rig of this name, or null.
 const Rig *
 find_rig(const Observatory &obs, const std::string &name)
 {
@@ -314,6 +328,9 @@ find_rig(const Observatory &obs, const std::string &name)
     return nullptr;
 }
 
+// Matches the folders between a root and the file name to the layout's levels,
+// in order, and returns what the first root that fits captured. Folders below
+// the last level are not looked at.
 Path_facts
 read_archive_path(const Archive_layout &layout, const std::string &path)
 {
@@ -366,6 +383,9 @@ read_archive_path(const Archive_layout &layout, const std::string &path)
     return none;
 }
 
+// Names the frame's rig from the archive path when that gives one, otherwise
+// from the match rules, with a warning where the 2 differ or the archive's
+// name has no entry.
 Rig_identity
 identify_rig(const Observatory &obs, const Frame_meta &meta, long width,
     long height, const Path_facts &path_facts)
@@ -395,6 +415,7 @@ identify_rig(const Observatory &obs, const Frame_meta &meta, long width,
     return id;
 }
 
+// The source in words for display: "archive path", "match rules" or "none".
 const char *
 rig_source_name(Rig_source source)
 {
@@ -409,6 +430,8 @@ rig_source_name(Rig_source source)
     return "none";
 }
 
+// The first rig whose set conditions (instrument, telescope, width, height,
+// focal length range in mm) all hold for the frame, or null.
 const Rig *
 match_rig(const Observatory &obs, const Frame_meta &meta, long width,
     long height)
@@ -449,6 +472,9 @@ match_rig(const Observatory &obs, const Frame_meta &meta, long width,
     return nullptr;
 }
 
+// Applies the rig's time rule (the default rule for a null rig) to give the
+// mid-exposure time, with the rule's delay added, and lists every reason the
+// time is suspect.
 Frame_timing
 resolve_timing(const Frame_meta &meta, const Rig *rig)
 {
@@ -508,6 +534,9 @@ resolve_timing(const Frame_meta &meta, const Rig *rig)
     return out;
 }
 
+// Decides the frame's site from the header's position and the rig's site, with
+// notes and warnings. A header elevation more than 10 m from the chosen site's
+// is a warning; the configured value stands.
 Site_result
 resolve_site(const Frame_meta &meta, const Observatory &obs, const Rig *rig)
 {
@@ -564,6 +593,8 @@ resolve_site(const Frame_meta &meta, const Observatory &obs, const Rig *rig)
     return out;
 }
 
+// The clock kind as the observatory file writes it: "network", "gps",
+// "gps_pps" or "unknown".
 const char *
 clock_kind_name(Clock_kind kind)
 {

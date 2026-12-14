@@ -6,7 +6,7 @@
 //                the positions and magnitudes with corrected
 //                uncertainties, the table columns and the header cards.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -77,6 +77,11 @@ make_field(unsigned seed, double extra_pixels, double understated)
     return f;
 }
 
+// The check of claimed uncertainties against the reference stars: claims
+// that are right must be left nearly alone, flux claims 10 times too small
+// found and corrected, position claims of half their size given a factor
+// near 2, and 0.12 arcsecond nobody claimed found as a floor. With no
+// solution nothing is checked.
 void
 test_check()
 {
@@ -134,6 +139,11 @@ test_check()
         "no solution: no check, and claims untouched");
 }
 
+// Each source of a solved field must get the solution's position for its
+// pixel, an uncertainty made of its own, corrected, and the solution's, a
+// magnitude on the frame's scale, and, when on a catalog star, that star's
+// magnitude and its residual. A source not measured, a flux not above 0 and
+// an unsolved frame must give not-a-number where there is no value.
 void
 test_sky()
 {
@@ -207,6 +217,10 @@ test_sky()
         "no solution: no positions");
 }
 
+// add_sky_columns must add 9 columns holding the sky values, replace them
+// when called again, and leave the table readable as sources. The check's
+// cards must carry its factor, floor and count under keywords of at most 8
+// characters that is_frame_error_key knows as its own.
 void
 test_table_and_cards()
 {
@@ -255,6 +269,8 @@ test_table_and_cards()
 
 }  // namespace
 
+// Runs the tests of a solved frame's sources on the sky: the check, the sky
+// values, and the table columns and cards.
 int
 main()
 {

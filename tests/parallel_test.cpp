@@ -4,7 +4,7 @@
 // Purpose:       Tests for parallel_ranges: full coverage with no overlap for
 //                awkward counts and thread numbers, and exception passing.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -21,6 +21,8 @@
 #include "parallel.hpp"
 #include "test_util.hpp"
 
+// Runs the tests of parallel_ranges (coverage, exceptions, the thread limit
+// and its environment variable), parse_thread_count and parallel_chunks.
 int
 main()
 {

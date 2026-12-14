@@ -6,7 +6,7 @@
 //                roots of the first 64 primes) computed at start-up and not
 //                typed in.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -23,6 +23,7 @@ namespace objectica {
 
 namespace {
 
+// x rotated right by `by` bits, for `by` from 1 to 31.
 std::uint32_t
 turned(std::uint32_t x, int by)
 {
@@ -66,6 +67,8 @@ struct Constants {
     std::uint32_t start[8];
 };
 
+// The standard's round constants and starting state, computed once on
+// first use.
 const Constants &
 constants()
 {
@@ -95,11 +98,14 @@ constants()
 
 }  // namespace
 
+// Starts from the standard's starting state, with nothing added.
 Sha256::Sha256()
 {
     std::memcpy(state_, constants().start, sizeof state_);
 }
 
+// Works 1 block of 64 bytes into the state: the 64 rounds of FIPS 180-4,
+// section 6.2.
 void
 Sha256::block(const unsigned char *bytes)
 {
@@ -152,6 +158,8 @@ Sha256::block(const unsigned char *bytes)
     state_[7] += h;
 }
 
+// Adds `size` bytes to the message. Whole blocks are worked in at once,
+// and what is left over is held until the next call.
 void
 Sha256::add(const void *data, std::size_t size)
 {
@@ -180,6 +188,8 @@ Sha256::add(const void *data, std::size_t size)
     }
 }
 
+// Pads the message as the standard says, then gives the state as 64
+// lower-case hexadecimal digits.
 std::string
 Sha256::hex()
 {
@@ -201,6 +211,7 @@ Sha256::hex()
     return text;
 }
 
+// The digest of a string's bytes, as 64 hexadecimal digits.
 std::string
 sha256_of(const std::string &bytes)
 {
@@ -209,6 +220,8 @@ sha256_of(const std::string &bytes)
     return sum.hex();
 }
 
+// The digest of a file, read 1 MiB at a time. Throws std::runtime_error
+// when the file cannot be opened or read to its end.
 std::string
 sha256_of_file(const std::string &path)
 {

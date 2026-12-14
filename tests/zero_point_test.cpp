@@ -6,7 +6,7 @@
 //                not belong set aside, the cases with too little to fit,
 //                the limiting magnitude, and the header cards.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -75,6 +75,11 @@ make_field(unsigned seed, int count, double color_low, double color_high,
     return f;
 }
 
+// From 1500 invented stars the fit must give the zero point and color term
+// back within 5 of their own uncertainties, use nearly every star and report
+// their range. magnitude_of must apply the scale and the color term and
+// give no magnitude for a flux not above 0, and another pivot color must
+// move the zero point along the same line.
 void
 test_recovers()
 {
@@ -206,6 +211,9 @@ test_flags()
         "with no limit on faintness the faint one is a candidate");
 }
 
+// 6 stars or none must give no scale and no cards; 14 stars, or 600 of 1
+// color, a zero point with no color term and the reason; and stars that
+// agree on nothing either a refusal or a fit with its scatter stated.
 void
 test_too_little()
 {
@@ -259,6 +267,9 @@ test_too_little()
         std::to_string(got.unexplained_mag));
 }
 
+// With 300 faint sources at the sky's noise the limiting magnitude must be
+// that of a flux 5 times that noise, and 0.75 magnitude brighter at 10
+// sigma. A frame with no faint source gives none.
 void
 test_limiting_magnitude()
 {
@@ -304,6 +315,9 @@ test_limiting_magnitude()
         "no faint source: no limiting magnitude");
 }
 
+// The cards of a fitted scale must hold the zero point, color term, pivot
+// color, band, star count and limiting magnitude, every one a keyword of 8
+// characters at most that is_zero_point_key knows as its own.
 void
 test_cards()
 {
@@ -341,6 +355,8 @@ test_cards()
 
 }  // namespace
 
+// Runs the brightness scale tests: recovery, scatter and outliers, flags,
+// too little to fit, the limiting magnitude and the cards.
 int
 main()
 {

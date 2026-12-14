@@ -7,7 +7,7 @@
 //                R-109, R-112, R-113). Kept in one JSON file until the
 //                database exists.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -42,6 +42,9 @@ struct Master_record {
     std::optional<Utc_time> taken;    // DATE-OBS of the master
 };
 
+// The record of a master from its path, its size in pixels and its header
+// resolved through the dialect table. `kind` is the header's frame type,
+// whatever that is; nothing checks here that it is a master.
 Master_record describe_master(const std::string &path, const Header &header,
     long width, long height, const Dialect_table &table);
 
@@ -78,18 +81,24 @@ struct Calibration_store {
 
     // Adds the master, replacing a record with the same path.
     void add_master(const Master_record &record);
+    // Removes the master with this path. False if there was none.
     bool remove_master(const std::string &path);
+    // The master with this path, or null.
     const Master_record *find_master(const std::string &path) const;
     // Stores the selection, replacing one with the same key.
     void set_selection(const Selection &selection);
+    // The selection stored for this key, or null.
     const Selection *find_selection(const Sequence_key &key) const;
 };
 
 // Throws std::runtime_error describing what is wrong.
 Calibration_store parse_calibration_store(const std::string &json_text);
+// The store as the JSON text parse_calibration_store reads.
 std::string format_calibration_store(const Calibration_store &store);
 // A missing file loads as an empty store; saving creates the folder.
 Calibration_store load_calibration_store(const std::string &path);
+// Writes the store to `path`, replacing the file in 1 step so that a crash
+// leaves the old one whole. Throws std::runtime_error if it cannot be written.
 void save_calibration_store(const std::string &path,
     const Calibration_store &store);
 
@@ -136,6 +145,8 @@ struct Resolved_calibration {
 Resolved_calibration resolve_calibration(const Sequence &sequence,
     const Calibration_store &store);
 
+// The status in words, for display: "selected", "rig default", "uncalibrated"
+// or "held".
 const char *calibration_status_name(Resolved_calibration::Status status);
 
 }  // namespace objectica

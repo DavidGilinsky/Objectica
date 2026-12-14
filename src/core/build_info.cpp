@@ -4,7 +4,7 @@
 // Purpose:       Collects the build-time facts (version, compiler, build
 //                type) and the run-time thread count into a Build_info.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -23,6 +23,8 @@ namespace objectica {
 
 namespace {
 
+// The compiler's name and version, as "GNU 13.3.0"; "unknown" for any
+// other than GCC and Clang.
 std::string
 compiler_name()
 {
@@ -41,6 +43,7 @@ compiler_name()
 
 }  // namespace
 
+// Gathers the facts of this build and the machine's thread count now.
 Build_info
 build_info()
 {
@@ -53,6 +56,7 @@ build_info()
     return info;
 }
 
+// The fields as lines of text, a label and a value on each.
 std::string
 format_build_info(const Build_info &info)
 {

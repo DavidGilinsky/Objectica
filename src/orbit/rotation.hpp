@@ -7,7 +7,7 @@
 //                positive angle counterclockwise seen from the positive
 //                end of the axis. Angles are in radians.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -22,6 +22,7 @@ namespace objectica {
 using Vec3 = std::array<double, 3>;
 using Mat3 = std::array<Vec3, 3>;   // m[row][column]
 
+// R1: the axes turned about x by `angle`.
 inline Mat3
 rotation_x(double angle)
 {
@@ -30,6 +31,7 @@ rotation_x(double angle)
     return {{{1.0, 0.0, 0.0}, {0.0, c, s}, {0.0, -s, c}}};
 }
 
+// R2: the axes turned about y by `angle`.
 inline Mat3
 rotation_y(double angle)
 {
@@ -38,6 +40,7 @@ rotation_y(double angle)
     return {{{c, 0.0, -s}, {0.0, 1.0, 0.0}, {s, 0.0, c}}};
 }
 
+// R3: the axes turned about z by `angle`.
 inline Mat3
 rotation_z(double angle)
 {
@@ -76,6 +79,7 @@ transpose(const Mat3 &m)
     return out;
 }
 
+// The matrix m applied to the vector v.
 inline Vec3
 rotate(const Mat3 &m, const Vec3 &v)
 {
@@ -86,6 +90,7 @@ rotate(const Mat3 &m, const Vec3 &v)
     return out;
 }
 
+// The length of v.
 inline double
 norm(const Vec3 &v)
 {

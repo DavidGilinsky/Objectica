@@ -4,7 +4,7 @@
 // Purpose:       Tests the catalog cache: which stored field serves a request,
 //                and that damaged or foreign files are passed over.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -21,6 +21,8 @@ using namespace objectica;
 
 namespace {
 
+// count invented stars in a row at declination -5 degrees, 0.01 degree apart in
+// right ascension from 80, of G magnitude 12 upward by 1.
 std::vector<Catalog_row>
 some_rows(int count)
 {
@@ -34,6 +36,8 @@ some_rows(int count)
     return rows;
 }
 
+// A Gaia3 cache entry for a field: center and radius in degrees, the faintest
+// magnitude stored, an invented fetch time and the origin "a test".
 Cache_entry
 field(double ra, double dec, double radius, double faintest)
 {
@@ -48,6 +52,8 @@ field(double ra, double dec, double radius, double faintest)
     return e;
 }
 
+// A request for a field: center and radius in degrees and the faintest
+// magnitude wanted.
 Cone
 ask(double ra, double dec, double radius, double faintest)
 {
@@ -59,6 +65,10 @@ ask(double ra, double dec, double radius, double faintest)
     return c;
 }
 
+// A stored field serves a request that lies inside it, by position with an
+// allowance at the edge, by magnitude and by catalog. Of 2 fields that fit the
+// smaller is read, files that are not fields are passed over, no partial file
+// remains, and a field stored again is replaced.
 void
 test_cache()
 {
@@ -128,6 +138,7 @@ test_cache()
 
 }  // namespace
 
+// Runs the cache test in a temporary folder. Takes no arguments.
 int
 main()
 {

@@ -5,7 +5,7 @@
 //                binary copy. The layout and its source are named in
 //                orbit_file.hpp.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -66,6 +66,7 @@ number_of(std::string_view field, double &value)
     return r.ec == std::errc() && r.ptr == end && std::isfinite(value);
 }
 
+// The whole field as an integer in the given base, or false.
 bool
 integer_of(std::string_view field, long &value, int base)
 {
@@ -85,6 +86,7 @@ struct File_stamp {
     std::int64_t changed = 0;
 };
 
+// The file's size and time of last change; false when either cannot be had.
 bool
 stamp_of(const std::string &path, File_stamp &stamp)
 {
@@ -147,6 +149,9 @@ struct Copy_header {
 constexpr char k_copy_magic[8] = {'O', 'B', 'J', 'O', 'R', 'B', '1', 0};
 constexpr std::uint32_t k_byte_order_mark = 0x01020304;
 
+// Fills the catalog from the binary copy. False, with the catalog not to be
+// used, when the copy is absent or cut short, has another layout or byte
+// order, or was made from a file of another size or time.
 bool
 read_copy(const std::string &copy_path, const File_stamp &stamp,
     Orbit_catalog &catalog)
@@ -216,24 +221,30 @@ write_copy(const std::string &copy_path, const File_stamp &stamp,
 
 }  // namespace
 
+// True when bit 11 of the flags is set.
 bool
 Orbit_record::is_near_earth() const
 {
     return (flags & 0x0800) != 0;
 }
 
+// True when the packed designation has 5 characters.
 bool
 Orbit_record::is_numbered() const
 {
     return std::strlen(packed) == 5;
 }
 
+// The low 6 bits of the flags.
 int
 Orbit_record::orbit_type() const
 {
     return flags & 0x3f;
 }
 
+// Reads 1 line by its columns into `record`, with angles turned to radians.
+// False with the reason in `why_not`, and `record` untouched, when the line is
+// not a record.
 bool
 parse_orbit_record(std::string_view line, Orbit_record &record,
     std::string &why_not)
@@ -321,6 +332,9 @@ parse_orbit_record(std::string_view line, Orbit_record &record,
     return true;
 }
 
+// Reads the whole text, keeps a header that ends at a line of dashes within
+// the first 200 lines, and parses the lines after it in parallel. Lines that
+// are not records are counted and the first 10 explained.
 Orbit_catalog
 read_orbit_file(const std::string &path)
 {
@@ -404,6 +418,9 @@ read_orbit_file(const std::string &path)
     return catalog;
 }
 
+// The binary copy when it matches the file's size and time; otherwise the text
+// is read and the copy written. Throws std::runtime_error when the file's size
+// or time cannot be had.
 Orbit_catalog
 load_orbit_catalog(const std::string &path, const std::string &copy_path)
 {
@@ -420,6 +437,8 @@ load_orbit_catalog(const std::string &path, const std::string &copy_path)
     return catalog;
 }
 
+// A search of the records in order for the packed designation; nullptr when
+// none has it.
 const Orbit_record *
 find_orbit(const Orbit_catalog &catalog, std::string_view packed)
 {

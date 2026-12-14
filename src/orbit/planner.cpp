@@ -4,7 +4,7 @@
 // Purpose:       Altitudes, the dark hours of a night, and the catalogued
 //                objects a site can observe in them. See planner.hpp.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -27,6 +27,7 @@ namespace {
 
 constexpr double k_deg = 3.14159265358979323846 / 180.0;
 
+// v scaled to length 1. A vector of length 0 is not checked for.
 Vec3
 unit(const Vec3 &v)
 {
@@ -34,12 +35,14 @@ unit(const Vec3 &v)
     return {v[0] / n, v[1] / n, v[2] / n};
 }
 
+// The scalar product of a and b.
 double
 dot(const Vec3 &a, const Vec3 &b)
 {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
+// The unit vector toward a right ascension and declination in degrees.
 Vec3
 direction(double ra_deg, double dec_deg)
 {
@@ -48,6 +51,8 @@ direction(double ra_deg, double dec_deg)
         std::sin(dec_deg * k_deg)};
 }
 
+// The altitude in degrees of the unit vector `toward` above the horizon whose
+// zenith is the unit vector `zenith`.
 double
 altitude_of(const Vec3 &zenith, const Vec3 &toward)
 {
@@ -66,6 +71,8 @@ sun_direction(const Geodetic &site, Utc_time utc, const Leap_table &leap)
 
 }  // namespace
 
+// The unit vector from the site to the place 1000 m above it, with UT1 - UTC
+// and the pole taken as 0.
 Vec3
 zenith_of(const Geodetic &site, Utc_time utc, const Leap_table &leap_seconds)
 {
@@ -78,6 +85,8 @@ zenith_of(const Geodetic &site, Utc_time utc, const Leap_table &leap_seconds)
     return unit({b[0] - a[0], b[1] - a[1], b[2] - a[2]});
 }
 
+// The altitude in degrees of a right ascension and declination, in degrees,
+// from the site at `utc`.
 double
 altitude_deg(const Geodetic &site, Utc_time utc, double ra_deg,
     double dec_deg, const Leap_table &leap_seconds)
@@ -86,6 +95,7 @@ altitude_deg(const Geodetic &site, Utc_time utc, double ra_deg,
         direction(ra_deg, dec_deg));
 }
 
+// The Sun's altitude in degrees from the site at `utc`.
 double
 sun_altitude_deg(const Geodetic &site, Utc_time utc,
     const Leap_table &leap_seconds)
@@ -94,6 +104,8 @@ sun_altitude_deg(const Geodetic &site, Utc_time utc,
         sun_direction(site, utc, leap_seconds));
 }
 
+// The Moon's place, distance, altitude and lit fraction from the site, from
+// the ephemeris's Moon and Sun at the observer's instant.
 Moon_at
 moon_from(const Ephemeris &ephemeris, const Geodetic &site, Utc_time utc,
     const Leap_table &leap_seconds)
@@ -123,6 +135,9 @@ moon_from(const Ephemeris &ephemeris, const Geodetic &site, Utc_time utc,
     return out;
 }
 
+// Seconds: 60 * widths * seeing / rate, infinite for a rate of 0. Throws
+// std::invalid_argument unless the seeing and the widths are above 0 and the
+// rate is not negative.
 double
 exposure_for_trail(double rate_arcsec_per_min, double seeing_arcsec,
     double widths)
@@ -138,6 +153,8 @@ exposure_for_trail(double rate_arcsec_per_min, double seeing_arcsec,
     return 60.0 * widths * seeing_arcsec / rate_arcsec_per_min;
 }
 
+// 12:00 UTC of the date, moved 240 s earlier for each degree of east
+// longitude. Throws std::invalid_argument when the date cannot be parsed.
 Utc_time
 local_noon(const Geodetic &site, int year, int month, int day)
 {
@@ -158,6 +175,9 @@ local_noon(const Geodetic &site, int year, int month, int day)
     return add_seconds(*noon, -east_deg * 240.0);
 }
 
+// Looks for the first stretch with the Sun below the limit in 5-minute steps
+// over the 24 hours from `noon`, then finds each end to within half a minute
+// by halving. `any` stays false when there is none.
 Dark_hours
 dark_hours(const Geodetic &site, Utc_time noon, double sun_limit_deg,
     const Leap_table &leap_seconds)
@@ -201,6 +221,10 @@ dark_hours(const Geodetic &site, Utc_time noon, double sun_limit_deg,
     return out;
 }
 
+// Predicts every record that passes the options' filters at each step of the
+// dark stretch, in parallel, and returns those within the limits of altitude,
+// hours and brightness, sorted by best time and then by index. Empty when
+// there is no dark stretch or the step is not above 0.
 std::vector<Target>
 plan_targets(const Orbit_catalog &catalog, const Geodetic &site,
     const Dark_hours &dark, const Plan_options &options,

@@ -6,7 +6,7 @@
 //                stars, an object covering a whole cell, and flagged
 //                pixels.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -24,6 +24,8 @@ namespace {
 
 using namespace objectica;
 
+// The detection image of a synthetic frame, with an RGGB layout when the
+// options ask for a mosaic and a saturation level of 60000.
 Detection_image
 detect(const Image &frame, const synth::Options &o)
 {
@@ -34,12 +36,16 @@ detect(const Image &frame, const synth::Options &o)
     return make_detection_image(frame, &*layout, nullptr, 60000.0f);
 }
 
+// True when got is within tolerance of want.
 bool
 near(double got, double want, double tolerance)
 {
     return std::fabs(got - want) <= tolerance;
 }
 
+// count stars at uniformly random places in the frame, with fluxes from 3000 to
+// 300000 spread evenly in magnitude. The seed is fixed, so every run draws the
+// same stars.
 std::vector<synth::Star>
 scattered_stars(const synth::Options &o, int count)
 {
@@ -187,6 +193,10 @@ test_flagged_pixels()
         std::to_string(bg.sky_at(96, 96)));
 }
 
+// A monochrome frame of 300 x 200, which cells of 64 do not divide: 4 cells
+// across with the last taking the remainder, the sky and a single pixel's noise
+// recovered, the far corner within 12 units, and render_sky giving an image of
+// the same size that equals sky_at.
 void
 test_monochrome_and_ragged_edges()
 {
@@ -213,6 +223,7 @@ test_monochrome_and_ragged_edges()
         "rendered sky equals sky_at");
 }
 
+// An image smaller than a cell, and one with every pixel flagged, are refused.
 void
 test_refusals()
 {
@@ -244,6 +255,7 @@ test_refusals()
 
 }  // namespace
 
+// Runs the background tests on synthetic frames. Takes no arguments.
 int
 main()
 {

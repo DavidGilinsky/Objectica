@@ -4,7 +4,7 @@
 // Purpose:       Writes small FITS files for tests, so no test depends on
 //                real frames. Values are invented; no real site appears.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -29,12 +29,14 @@ struct Fixture_card {
     double number = 0.0;
 };
 
+// A card with a text value.
 inline Fixture_card
 text_card(const std::string &key, const std::string &value)
 {
     return {key, Fixture_card::Kind::Text, value, 0.0};
 }
 
+// A card with a numeric value.
 inline Fixture_card
 number_card(const std::string &key, double value)
 {

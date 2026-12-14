@@ -5,7 +5,7 @@
 //                against astropy, and the choice of targets on an invented
 //                catalog.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -46,6 +46,8 @@ namespace {
 constexpr double k_pi = 3.14159265358979323846;
 constexpr double k_deg = k_pi / 180.0;
 
+// The invented site of the astropy reference values: latitude +31.5,
+// longitude -111.25 (east positive, both in radians here), 700 m.
 Geodetic
 invented_site()
 {
@@ -56,6 +58,9 @@ invented_site()
     return site;
 }
 
+// The altitudes of 4 places on the sky at 4 instants must be within 0.015
+// degree of astropy's, and the Sun's within 0.03. The zenith must be a unit
+// vector, and from the Earth's north pole point at the pole of the sky.
 void
 test_altitude()
 {
@@ -121,6 +126,10 @@ test_altitude()
         "the zenith of the pole is the pole of the sky");
 }
 
+// Local noon must follow the longitude, and the dark hours (Sun 12 degrees
+// down) of 3 nights must begin and end within 90 seconds of astropy's
+// minutes. At latitude 70 there are none at midsummer, and 24 hours at
+// midwinter under a limit of +5.
 void
 test_dark()
 {
@@ -172,6 +181,9 @@ test_dark()
         "a Sun that never clears the limit gives 24 hours");
 }
 
+// An orbit record for a circle of 1.5 au in the ecliptic: the object is at
+// longitude_rad (radians) at the epoch jd_tt, with absolute magnitude h, G
+// of 0.15 and the MPC flags given.
 Orbit_record
 circular(const char *packed, double longitude_rad, double jd_tt, float h,
     std::uint16_t flags)
@@ -191,6 +203,11 @@ circular(const char *packed, double longitude_rad, double jd_tt, float h,
     return r;
 }
 
+// 7 invented objects on a December night, of which 2 are numbered near-Earth
+// objects of the right brightness at opposition: only those 2 must be
+// listed, in order of best time, with the magnitude, culmination, hours up
+// and motion the geometry gives. Each option (names, other orbits,
+// unnumbered, brightness, altitude, hours) must change the list as stated.
 void
 test_targets()
 {
@@ -294,6 +311,10 @@ test_targets()
         .size(), std::size_t(0), "no dark hours, no targets");
 }
 
+// The stand-in's Moon over 28 days from the invented site: its lit fraction
+// must be the one its angle from the Sun gives, and its place within its
+// parallax of the plane it moves in. Also holds exposure_for_trail to
+// worked values and to refusing a seeing of 0.
 void
 test_moon_geometry()
 {
@@ -412,6 +433,8 @@ test_moon_jpl(const std::string &folder)
 
 }  // namespace
 
+// Runs the planner tests. The test of JPL's Moon runs only when OBJ_TEST_JPL
+// names the folder of JPL's files and the build has ASSIST.
 int
 main()
 {

@@ -9,7 +9,7 @@
 //                every worked example on those pages is a test case.
 //                Comets and natural satellites are not handled here.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -29,6 +29,8 @@ constexpr long k_largest_packed_number = 15396335;
 // A numbered minor planet: "00001" is 1, "A0345" is 100345, "~000z" is
 // 620061. No value for text that is not a packed number.
 std::optional<long> unpack_number(std::string_view packed);
+// The 5 packed characters of a number from 1 to k_largest_packed_number. No
+// value outside that range.
 std::optional<std::string> pack_number(long number);
 
 // A provisional designation: "J95X00A" is "1995 XA", "K08Aa0A" is
@@ -36,6 +38,8 @@ std::optional<std::string> pack_number(long number);
 // more than 15500 designations in a half-month, "_QC0000" is
 // "2026 CA620". No value for anything else, comet designations included.
 std::optional<std::string> unpack_provisional(std::string_view packed);
+// The 7 packed characters of a readable provisional designation. No value for
+// text that is not one or that no packed form can hold.
 std::optional<std::string> pack_provisional(std::string_view unpacked);
 
 // Either kind, as the first 7 columns of an orbit record hold them

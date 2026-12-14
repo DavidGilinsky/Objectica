@@ -5,7 +5,7 @@
 //                a table that says which keywords each capture program uses
 //                (requirement R-103). The table is data, loaded at run time.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -47,6 +47,8 @@ struct Dialect_table {
 
 // Throws std::runtime_error describing what is wrong with the text or file.
 Dialect_table parse_dialect_table(const std::string &json_text);
+// Reads the table from the file at `path`. Throws std::runtime_error naming
+// the path if the file cannot be opened or parse_dialect_table refuses it.
 Dialect_table load_dialect_table(const std::string &path);
 
 enum class Frame_type {
@@ -61,6 +63,7 @@ enum class Frame_type {
     MasterBias
 };
 
+// The type as a lower-case name, as "master_dark"; "unknown" for Unknown.
 const char *frame_type_name(Frame_type type);
 
 // What a header says, in one vocabulary and one set of units. A field the
@@ -103,6 +106,10 @@ struct Frame_meta {
     std::vector<std::string> warnings;
 };
 
+// Resolves a header into Frame_meta. The dialect is the first whose match rule
+// the header meets; with none, the default tables serve alone. Each field is
+// read from the first of its keywords that is present. A value that cannot be
+// read leaves the field empty and adds a warning.
 Frame_meta resolve_frame_meta(const Header &header,
     const Dialect_table &table);
 

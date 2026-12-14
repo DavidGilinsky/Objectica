@@ -6,7 +6,7 @@
 //                claims must be multiplied by and the floor to add, so
 //                that they describe the errors found.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -25,6 +25,8 @@ namespace {
 // deviations; dividing by it turns one into the other.
 constexpr double k_median_abs = 0.6744897501960817;
 
+// The middle value (the upper of the 2 middle ones when the count is
+// even); 0 for an empty list. Takes a copy, which it reorders.
 double
 median_of(std::vector<double> values)
 {
@@ -56,12 +58,15 @@ spread_ratio(const std::vector<Entry> &entries, double scale, double floor)
 
 }  // namespace
 
+// The scaled claim and the floor, added in quadrature.
 double
 Error_model::apply(double claimed) const
 {
     return std::hypot(scale * claimed, floor);
 }
 
+// Fits the factor and floor from residuals of known truth. With too few
+// usable entries the model comes back unchecked, with the reason.
 Error_model
 fit_error_model(const std::vector<double> &residual,
     const std::vector<double> &claimed, const Error_model_options &options)

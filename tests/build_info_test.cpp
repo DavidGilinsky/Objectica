@@ -5,7 +5,7 @@
 //                header, the compiler is named, and the formatted text has
 //                one line per field, including the unknown-thread-count case.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -18,6 +18,7 @@
 
 namespace {
 
+// True when text holds part.
 bool
 contains(const std::string &text, const std::string &part)
 {
@@ -26,6 +27,9 @@ contains(const std::string &text, const std::string &part)
 
 }  // namespace
 
+// Holds build_info to the generated version and a named compiler, and
+// format_build_info to 1 line per field, with 0 hardware threads printed as
+// unknown and an empty build type as not recorded. Takes no arguments.
 int
 main()
 {

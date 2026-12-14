@@ -12,7 +12,7 @@
  *                days from Horizons' own state lands 2.0 m from Horizons'
  *                state there.
  * Created:       2026-12-12
- * Last Modified: 2026-12-12
+ * Last Modified: 2026-12-14
  * Version:       0.1.0
  * License:       GPL-3.0-or-later
  * ------------------------------------------------------------------------ */
@@ -34,6 +34,10 @@ struct obj_ephem {
 
 static pthread_mutex_t integrate_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/*
+ * Write text, or "name: text" when name is given, into error. Does nothing
+ * when error is NULL or has no room.
+ */
 static void
 set_error(char *error, size_t error_size, const char *text, const char *name)
 {
@@ -70,6 +74,10 @@ looks_like_spk(const char *path, char *error, size_t error_size)
     return 1;
 }
 
+/*
+ * Check both files, hand them to ASSIST, and confirm ASSIST counts time from
+ * J2000.0. NULL with the reason in error on any failure.
+ */
 struct obj_ephem *
 obj_ephem_open(const char *planets_path, const char *asteroids_path,
     char *error, size_t error_size)
@@ -111,6 +119,7 @@ obj_ephem_open(const char *planets_path, const char *asteroids_path,
     return ephem;
 }
 
+/* Free ASSIST's tables and the handle. NULL is allowed. */
 void
 obj_ephem_close(struct obj_ephem *ephem)
 {
@@ -123,12 +132,14 @@ obj_ephem_close(struct obj_ephem *ephem)
     free(ephem);
 }
 
+/* The first and last times ASSIST reports for the files. */
 void
 obj_ephem_coverage(const struct obj_ephem *ephem, double *first, double *last)
 {
     assist_ephem_time_bounds(ephem->assist, first, last);
 }
 
+/* The versions of REBOUND and ASSIST compiled in, as static text. */
 const char *
 obj_ephem_versions(void)
 {
@@ -139,6 +150,10 @@ obj_ephem_versions(void)
     return text;
 }
 
+/*
+ * The state of the Sun, the Earth or the Moon at t. Returns 1 for any other
+ * body, a time outside the files, or a failure in ASSIST.
+ */
 int
 obj_ephem_body(const struct obj_ephem *ephem, int body, double t,
     double state[6])
@@ -178,6 +193,11 @@ obj_ephem_body(const struct obj_ephem *ephem, int body, double t,
     return 0;
 }
 
+/*
+ * Integrate 1 massless body from state0 at t0 to each time in turn, under the
+ * lock, with a new simulation each call. Returns 1 with the reason in error
+ * when a time is outside the files or the integration fails.
+ */
 int
 obj_ephem_propagate(struct obj_ephem *ephem, double t0,
     const double state0[6], size_t count, const double *times,

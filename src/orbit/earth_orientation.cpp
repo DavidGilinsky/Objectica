@@ -5,7 +5,7 @@
 //                Earth-fixed to celestial rotation. Sources and accuracy
 //                are stated in earth_orientation.hpp.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -104,6 +104,7 @@ wrap_two_pi(double angle)
 
 }  // namespace
 
+// The mean obliquity of date in radians, a polynomial in t.
 double
 mean_obliquity(double t)
 {
@@ -113,6 +114,7 @@ mean_obliquity(double t)
     return arcsec * k_arcsec;
 }
 
+// The frame bias rotation, from its 3 fixed angles.
 Mat3
 frame_bias_matrix()
 {
@@ -121,6 +123,8 @@ frame_bias_matrix()
         rotation_z(k_bias_d_alpha0_arcsec * k_arcsec)));
 }
 
+// The precession rotation from J2000.0 to the date, from the angles psi_A,
+// omega_A and chi_A.
 Mat3
 precession_matrix(double t)
 {
@@ -139,6 +143,7 @@ precession_matrix(double t)
         rotation_x(k_obliquity_j2000_arcsec * k_arcsec))));
 }
 
+// The arguments l, l', F, D and Omega at t, in radians within 1 turn of 0.
 std::array<double, 5>
 lunisolar_arguments(double t)
 {
@@ -158,6 +163,8 @@ lunisolar_arguments(double t)
         arcsec_to_radians(omega)};
 }
 
+// Nutation in longitude and in obliquity, in radians: the sum of the terms
+// above and the 1 term that grows with t.
 Nutation
 nutation(double t)
 {
@@ -179,6 +186,8 @@ nutation(double t)
     return n;
 }
 
+// The nutation rotation, from the mean obliquity of date and the nutation
+// given.
 Mat3
 nutation_matrix(double t, const Nutation &n)
 {
@@ -188,6 +197,7 @@ nutation_matrix(double t, const Nutation &n)
         multiply(rotation_z(-n.dpsi), rotation_x(eps)));
 }
 
+// The Earth rotation angle at a UT1 date, in radians.
 double
 earth_rotation_angle(Julian_date ut1)
 {
@@ -201,6 +211,7 @@ earth_rotation_angle(Julian_date ut1)
     return wrap_two_pi(std::fmod(turns, 1.0) * k_two_pi);
 }
 
+// The Earth rotation angle plus a polynomial in t, in radians.
 double
 greenwich_mean_sidereal_time(Julian_date ut1, double t)
 {
@@ -210,6 +221,8 @@ greenwich_mean_sidereal_time(Julian_date ut1, double t)
     return wrap_two_pi(earth_rotation_angle(ut1) + precession * k_arcsec);
 }
 
+// Nutation in longitude times the cosine of the mean obliquity, plus the
+// complementary terms, in radians.
 double
 equation_of_equinoxes(double t, const Nutation &n)
 {
@@ -231,6 +244,7 @@ equation_of_equinoxes(double t, const Nutation &n)
     return n.dpsi * std::cos(mean_obliquity(t)) + complementary * k_arcsec;
 }
 
+// Mean sidereal time plus the equation of the equinoxes, in radians.
 double
 greenwich_apparent_sidereal_time(Julian_date ut1, double t)
 {
@@ -238,6 +252,8 @@ greenwich_apparent_sidereal_time(Julian_date ut1, double t)
         equation_of_equinoxes(t, nutation(t)));
 }
 
+// The ITRS to GCRS rotation: polar motion, the turn by apparent sidereal time,
+// then nutation, precession and frame bias undone.
 Mat3
 terrestrial_to_celestial(Julian_date tt, Julian_date ut1,
     const Polar_motion &pole)

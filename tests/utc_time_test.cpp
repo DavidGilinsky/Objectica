@@ -5,7 +5,7 @@
 //                rejection of malformed text, rounding with carry, and
 //                arithmetic.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -18,6 +18,8 @@ namespace {
 
 using objectica::Utc_time;
 
+// Checks that the text parses as a UTC time and prints back as `want` with
+// `digits` digits of fraction.
 void
 round_trip(const std::string &text, int digits, const std::string &want)
 {
@@ -29,6 +31,7 @@ round_trip(const std::string &text, int digits, const std::string &want)
     }
 }
 
+// Checks that the text does not parse as a UTC time.
 void
 rejects(const std::string &text)
 {
@@ -38,6 +41,8 @@ rejects(const std::string &text)
 
 }  // namespace
 
+// Runs the Utc_time tests: known instants, the header forms, rounding with
+// carry, malformed text, and arithmetic.
 int
 main()
 {

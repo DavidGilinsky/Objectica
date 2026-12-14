@@ -5,7 +5,7 @@
 //                dark, or of abnormal response in the master flat) and
 //                repairing them in a calibrated frame (requirement R-106).
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -54,6 +54,7 @@ struct Bad_pixel_map {
     long low_response = 0;
     long high_response = 0;
 
+    // Number of pixels carrying any flag.
     long
     total() const
     {

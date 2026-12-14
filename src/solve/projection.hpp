@@ -5,7 +5,7 @@
 //                frame, the linear plate solution built on it, and the
 //                polynomial distortion (SIP convention) on top of that.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -23,6 +23,8 @@ namespace objectica {
 bool tan_project(double ra0_deg, double dec0_deg, double ra_deg,
     double dec_deg, double &xi_deg, double &eta_deg);
 
+// The reverse: the place on the sky of a point of the tangent plane. All
+// in degrees; the right ascension returned is in [0, 360).
 void tan_deproject(double ra0_deg, double dec0_deg, double xi_deg,
     double eta_deg, double &ra_deg, double &dec_deg);
 
@@ -41,6 +43,7 @@ struct Linear_wcs {
     double cd22 = 0.0;          // eta per pixel of y
 };
 
+// The place on the sky, in degrees, of frame pixel (x, y).
 void pixel_to_sky(const Linear_wcs &wcs, double x, double y, double &ra_deg,
     double &dec_deg);
 
@@ -55,7 +58,11 @@ bool sky_to_pixel(const Linear_wcs &wcs, double ra_deg, double dec_deg,
 // y upward; an unmirrored frame shows the sky as it is seen, east
 // counterclockwise from north.
 double wcs_scale_arcsec(const Linear_wcs &wcs);
+// The direction of the frame's y axis, degrees from north through east,
+// from -180 to 180.
 double wcs_rotation_deg(const Linear_wcs &wcs);
+// True when the matrix's determinant is positive, which is a mirrored
+// frame as described above.
 bool wcs_mirrored(const Linear_wcs &wcs);
 
 // Polynomials in 2 variables, as the distortion and the fit use them. The
@@ -64,12 +71,14 @@ bool wcs_mirrored(const Linear_wcs &wcs);
 constexpr int k_sip_max_order = 5;
 constexpr int k_sip_max_inverse = 6;
 
+// How many terms a polynomial of that order has.
 constexpr int
 poly_terms(int order)
 {
     return (order + 1) * (order + 2) / 2;
 }
 
+// Where the coefficient of u^p v^q sits.
 constexpr int
 poly_index(int p, int q)
 {
@@ -108,9 +117,14 @@ void sip_forward(const Sky_wcs &wcs, double u, double v, double &big_u,
 bool sip_reverse(const Sky_wcs &wcs, double big_u, double big_v, double &u,
     double &v);
 
+// The place on the sky, in degrees, of frame pixel (x, y), with the
+// distortion applied.
 void pixel_to_sky(const Sky_wcs &wcs, double x, double y, double &ra_deg,
     double &dec_deg);
 
+// The frame pixel that images a place on the sky, the distortion inverted
+// by iteration. False when the place has no image, the matrix cannot be
+// inverted, or the distortion cannot be inverted there.
 bool sky_to_pixel(const Sky_wcs &wcs, double ra_deg, double dec_deg,
     double &x, double &y);
 

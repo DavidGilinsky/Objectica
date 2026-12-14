@@ -4,7 +4,7 @@
 // Purpose:       Confirms the vendored headers compile under this project's
 //                flags and are the versions third_party/README.md records.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -14,6 +14,8 @@
 #include "json.hpp"
 #include "test_util.hpp"
 
+// Checks the versions of the vendored cpp-httplib and JSON headers and
+// parses 1 JSON text.
 int
 main()
 {

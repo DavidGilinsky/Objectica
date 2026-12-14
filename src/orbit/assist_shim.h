@@ -19,7 +19,7 @@
  *                Integrating replaces the program's SIGINT handler; the
  *                handler found on entry is put back before returning.
  * Created:       2026-12-12
- * Last Modified: 2026-12-12
+ * Last Modified: 2026-12-14
  * Version:       0.1.0
  * License:       GPL-3.0-or-later
  * ------------------------------------------------------------------------ */
@@ -52,6 +52,7 @@ struct obj_ephem;
 struct obj_ephem *obj_ephem_open(const char *planets_path,
     const char *asteroids_path, char *error, size_t error_size);
 
+/* Free what obj_ephem_open() returned. NULL is allowed. */
 void obj_ephem_close(struct obj_ephem *ephem);
 
 /* The span of time both files cover, in days from J2000.0 TDB. */

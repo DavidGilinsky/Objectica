@@ -7,7 +7,7 @@
 //                normalization, reading real files by rows, and the checks
 //                on input frames.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -30,23 +30,28 @@ using namespace objectica;
 // An image held in memory, handed out by rows, counting how it is read.
 class Memory_rows : public Row_source {
 public:
+    // An image of w by h pixels, all 0.
     Memory_rows(long w, long h) : w_(w), h_(h)
     {
         pixels.assign(static_cast<std::size_t>(w * h), 0.0f);
     }
 
+    // The image's width in pixels.
     long
     width() const override
     {
         return w_;
     }
 
+    // The image's height in pixels.
     long
     height() const override
     {
         return h_;
     }
 
+    // Copies `count` rows starting at `first_row` into `out`, and remembers the
+    // most rows ever asked for in 1 call.
     void
     read_rows(long first_row, long count, float *out) override
     {
@@ -103,6 +108,7 @@ reference_combine(std::vector<double> v, double sigma)
 struct Lcg {
     unsigned state = 12345u;
 
+    // The next number of the stream, from 0 to 1.
     double
     next()
     {
@@ -111,6 +117,7 @@ struct Lcg {
     }
 };
 
+// True when a and b differ by no more than tol.
 bool
 near(double a, double b, double tol)
 {
@@ -119,6 +126,8 @@ near(double a, double b, double tol)
 
 }  // namespace
 
+// Runs the master tests: combine_pixel against the reference, rejection,
+// stacking by strips, flats, refusals, files read by rows, and input checks.
 int
 main()
 {

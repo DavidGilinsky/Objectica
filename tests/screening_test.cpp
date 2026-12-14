@@ -8,7 +8,7 @@
 //                invented orbit catalog whose answer is known by
 //                construction.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -39,6 +39,8 @@ constexpr double k_magnitude_limit = 0.0015;
 constexpr double k_distance_limit_au = 2.0e-7;
 constexpr double k_phase_limit_deg = 0.006;
 
+// The elements of a saved Horizons object at the epoch JD 2461347.5 (TT),
+// with its angles and mean motion turned from degrees to radians.
 Elements
 elements_of_object(const two_body_reference::Horizons_object &o)
 {
@@ -54,6 +56,10 @@ elements_of_object(const two_body_reference::Horizons_object &o)
     return el;
 }
 
+// With Horizons' own Earth, every saved row's place, magnitude, distances
+// and phase angle must be matched within the limits above. With the
+// approximate Earth the place must be off by something, and by no more than
+// that Earth's stated error seen from the object's distance.
 void
 test_against_horizons()
 {
@@ -106,6 +112,9 @@ test_against_horizons()
         "the approximate Earth does cost something");
 }
 
+// The light-time of a prediction must be its distance over the speed of
+// light, 499.005 s for 1 au, and the place with no light-time must be off by
+// 5 to 30 arcseconds for the first saved object.
 void
 test_light_time()
 {
@@ -140,6 +149,9 @@ test_light_time()
         "leaving light-time out moves Eros by some 14 arcseconds");
 }
 
+// hg_magnitude must give H at unit distances and no phase whatever G is,
+// follow the inverse square law, and dim with phase, more for a low G. No H
+// gives no magnitude, and no G takes the default slope.
 void
 test_magnitude()
 {
@@ -169,6 +181,9 @@ test_magnitude()
         "no G takes the default");
 }
 
+// sky_separation_deg in degrees: along the equator, at declination 60
+// against the dot product, across 0 hours, over the pole, and 0 for a point
+// and itself.
 void
 test_separation()
 {
@@ -190,6 +205,10 @@ test_separation()
         "a point and itself");
 }
 
+// two_body_drift_arcsec must give the research report's rows for main-belt
+// and near-Earth orbits, grow as the square of the span under 30 days,
+// ignore the span's sign, never shrink as the span grows, and at 3 times
+// cover the 1 real case of 24 arcseconds after 212 days.
 void
 test_drift_model()
 {
@@ -225,6 +244,9 @@ test_drift_model()
         "the margin covers the one real case");
 }
 
+// The approximate observer must be on TT and about 1 au from the Sun. A site
+// must be an Earth radius from the center, the stated error with no site
+// larger by that radius, and a date before 1972 refused.
 void
 test_observer()
 {
@@ -309,6 +331,9 @@ test_site_parallax()
         "the shift from center to site matches Horizons");
 }
 
+// An orbit record at the epoch JD 2461347.5 (TT) from elements with angles
+// in degrees, with the mean motion from the semimajor axis, absolute
+// magnitude h, G of 0.15 and the near-Earth flag as asked.
 Orbit_record
 record_of(const char *packed, double a, double e, double incl_deg,
     double node_deg, double peri_deg, double mean_deg, float h,
@@ -331,6 +356,12 @@ record_of(const char *packed, double a, double e, double incl_deg,
     return r;
 }
 
+// An invented catalog around a field centered on its first object: the
+// screening must return 4 candidates, brightest first and the one with no H
+// last, with status, margin, rate and direction of motion as the rule gives
+// them. Also covers no second observer, a brightness limit, no near-Earth
+// reach, an object just outside the field, an old orbit's capped margin, 1
+// thread, and an empty catalog.
 void
 test_screening()
 {
@@ -512,6 +543,8 @@ test_screening()
 
 }  // namespace
 
+// Runs the screening tests: places against Horizons, light-time, magnitude,
+// separation, the drift model, the observer, parallax and the screening.
 int
 main()
 {

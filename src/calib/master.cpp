@@ -3,7 +3,7 @@
 // File:          src/calib/master.cpp
 // Purpose:       Implementation of master frame building.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -20,6 +20,9 @@
 
 namespace objectica {
 
+// Combines one pixel's values across frames: the value, the mean of 2, the
+// median of 3, or for 4 or more the mean of those within `sigma` robust
+// standard deviations of the median. A count of 0 or less gives 0.
 float
 combine_pixel(float *values, int count, double sigma, long &rejected)
 {
@@ -134,6 +137,7 @@ flat_means(Row_source &source, const Master_options &options, long strip)
     return means;
 }
 
+// The number as short text (printf's %g).
 std::string
 number(double v)
 {
@@ -144,6 +148,8 @@ number(double v)
 
 }  // namespace
 
+// Checks the sizes, finds each flat's group means when normalizing, then reads
+// a strip of rows from every frame at a time and combines it pixel by pixel.
 Master_result
 build_master(const std::vector<Row_source *> &sources,
     const Master_options &options, bool read_in_parallel)
@@ -263,6 +269,9 @@ build_master(const std::vector<Row_source *> &sources,
     return out;
 }
 
+// Lists the reasons a set of frames should not be combined into a master of
+// `type`, the things to look at, and the mean sensor temperature of the frames
+// that state one. No frames at all is an error.
 Input_check
 check_master_inputs(const std::vector<Frame_meta> &metas,
     const std::vector<std::pair<long, long>> &sizes, Frame_type type)

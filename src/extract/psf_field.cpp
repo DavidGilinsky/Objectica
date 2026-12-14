@@ -4,7 +4,7 @@
 // Purpose:       Picks the stars, fits them, and fits polynomials in
 //                position to their shapes.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -22,6 +22,8 @@ namespace objectica {
 
 namespace {
 
+// The median of the values; the mean of the 2 middle ones for an even
+// count, and 0 for none.
 double
 median_of(std::vector<double> v)
 {
@@ -38,6 +40,7 @@ median_of(std::vector<double> v)
     return m;
 }
 
+// How many terms a polynomial of that degree in 2 variables has.
 int
 term_count(int order)
 {
@@ -60,6 +63,7 @@ terms_at(int order, long width, long height, double x, double y,
     }
 }
 
+// The polynomial's value: the sum of each coefficient times its term.
 double
 evaluate(const std::vector<double> &coefficients,
     const std::vector<double> &terms)
@@ -113,6 +117,9 @@ fit_polynomial(const std::vector<std::vector<double>> &terms,
 
 }  // namespace
 
+// Evaluates the 3 polynomials at (x, y), frame pixels, and inverts the
+// matrix they give; a round star of the median width where that is not
+// positive definite.
 Shape
 Psf_field::shape_at(double x, double y) const
 {
@@ -136,6 +143,7 @@ Psf_field::shape_at(double x, double y) const
     return s;
 }
 
+// True when the 3 polynomials at (x, y) give a positive definite matrix.
 bool
 Psf_field::described_at(double x, double y) const
 {
@@ -147,6 +155,11 @@ Psf_field::described_at(double x, double y) const
     return xx > 0.0 && yy > 0.0 && xx * yy - xy * xy > 0.0;
 }
 
+// Picks the brightest clean stars of each cell, fits each with its shape
+// free, fits them again with 1 Moffat exponent for the frame, and passes
+// polynomials in position through the shapes, leaving out outlying stars.
+// Throws also when the options are out of range or the polynomials cannot
+// be solved.
 Psf_field
 measure_psf(const Frame_view &frame, const std::vector<Candidate> &sources,
     const Psf_options &options)

@@ -5,7 +5,7 @@
 //                TT, TDB and UT1. Formula sources are named in
 //                time_scales.hpp.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -70,6 +70,7 @@ floor_divide(std::int64_t a, std::int64_t b, std::int64_t &quotient,
 
 }  // namespace
 
+// The date with `seconds` added to its fraction.
 Julian_date
 add_seconds(Julian_date date, double seconds)
 {
@@ -77,12 +78,14 @@ add_seconds(Julian_date date, double seconds)
     return date;
 }
 
+// Julian centuries of 36525 days from J2000.0 to the date.
 double
 centuries_since_j2000(Julian_date date)
 {
     return ((date.day - k_jd_j2000) + date.fraction) / k_days_per_century;
 }
 
+// The table made from the rows compiled in above.
 Leap_table
 Leap_table::built_in()
 {
@@ -97,6 +100,9 @@ Leap_table::built_in()
     return table;
 }
 
+// Reads the rows from 1972 on that hold "=JD" and "TAI-UTC=". Throws
+// std::runtime_error for a row that cannot be read, is not a whole second at a
+// midnight, or is out of order, and when no row is found.
 Leap_table
 Leap_table::from_tai_utc_dat(const std::string &text,
     Utc_time confirmed_until)
@@ -146,6 +152,8 @@ Leap_table::from_tai_utc_dat(const std::string &text,
     return table;
 }
 
+// TAI - UTC at an instant: the value of the last entry begun by then. No value
+// before the first entry; not confirmed from confirmed_until on.
 std::optional<Tai_utc>
 Leap_table::lookup(Utc_time utc) const
 {
@@ -163,12 +171,14 @@ Leap_table::lookup(Utc_time utc) const
     return found;
 }
 
+// The number of entries.
 std::size_t
 Leap_table::size() const
 {
     return entries_.size();
 }
 
+// The first instant the table does not vouch for.
 Utc_time
 Leap_table::confirmed_until() const
 {
@@ -177,6 +187,7 @@ Leap_table::confirmed_until() const
     return t;
 }
 
+// The instant the last entry began; the zero of Utc_time for an empty table.
 Utc_time
 Leap_table::last_change() const
 {
@@ -185,12 +196,15 @@ Leap_table::last_change() const
     return t;
 }
 
+// TAI - UTC of the last entry, in seconds; 0 for an empty table.
 int
 Leap_table::last_value() const
 {
     return entries_.empty() ? 0 : entries_.back().tai_minus_utc;
 }
 
+// The time stamp split into whole days from 1970-01-01 and the fraction of the
+// day.
 Julian_date
 utc_julian_date(Utc_time utc)
 {
@@ -204,6 +218,7 @@ utc_julian_date(Utc_time utc)
     return date;
 }
 
+// The UTC date with TAI - UTC and k_tt_minus_tai added.
 Julian_date
 tt_from_utc(Utc_time utc, int tai_minus_utc)
 {
@@ -211,12 +226,14 @@ tt_from_utc(Utc_time utc, int tai_minus_utc)
         static_cast<double>(tai_minus_utc) + k_tt_minus_tai);
 }
 
+// The UTC date with UT1 - UTC, in seconds, added.
 Julian_date
 ut1_from_utc(Utc_time utc, double ut1_minus_utc)
 {
     return add_seconds(utc_julian_date(utc), ut1_minus_utc);
 }
 
+// TDB - TT in seconds at a TT date: the sum of 7 sine terms.
 double
 tdb_minus_tt(Julian_date tt)
 {
@@ -232,6 +249,7 @@ tdb_minus_tt(Julian_date tt)
         0.000010 * t * std::sin(628.3076 * t + 4.2490);
 }
 
+// The TT date with TDB - TT added.
 Julian_date
 tdb_from_tt(Julian_date tt)
 {

@@ -6,7 +6,7 @@
 //                masters, and resolving a sequence's calibration from a
 //                selection, a rig default, or neither.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -24,6 +24,8 @@ namespace {
 using namespace objectica;
 using Status = Resolved_calibration::Status;
 
+// A master record of the kind given, 9576 by 6388 pixels, unbinned, that
+// states nothing else.
 Master_record
 master(const std::string &path, Frame_type kind)
 {
@@ -36,6 +38,8 @@ master(const std::string &path, Frame_type kind)
     return m;
 }
 
+// A master dark at gain 100 and offset 50, with the exposure in seconds, the
+// temperature in degrees C and the UTC time it was taken.
 Master_record
 dark(const std::string &path, double exposure, double temp,
     const std::string &taken)
@@ -49,6 +53,7 @@ dark(const std::string &path, double exposure, double temp,
     return m;
 }
 
+// A master flat of the filter given, taken at the UTC time given.
 Master_record
 flat(const std::string &path, const std::string &filter,
     const std::string &taken)
@@ -81,12 +86,14 @@ sequence()
     return s;
 }
 
+// The path of the first suggestion, or "(none)" when the list is empty.
 std::string
 first_path(const std::vector<Suggestion> &list)
 {
     return list.empty() ? "(none)" : list.front().master->path;
 }
 
+// True when any of the suggestion's reasons contains `part`.
 bool
 reason_has(const Suggestion &s, const std::string &part)
 {
@@ -98,6 +105,7 @@ reason_has(const Suggestion &s, const std::string &part)
     return false;
 }
 
+// True when any of the resolved calibration's notes contains `part`.
 bool
 note_has(const Resolved_calibration &r, const std::string &part)
 {
@@ -111,6 +119,9 @@ note_has(const Resolved_calibration &r, const std::string &part)
 
 }  // namespace
 
+// Runs the calibration store tests: suggestions of darks, flats and bias,
+// unstated facts, resolving from a selection or a rig default, saving and
+// loading, and stores that must be refused.
 int
 main()
 {

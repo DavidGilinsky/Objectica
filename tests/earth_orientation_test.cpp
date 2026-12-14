@@ -7,7 +7,7 @@
 //                ERFA; sidereal time against JPL Horizons; and that every
 //                matrix is a rotation.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -37,6 +37,8 @@ constexpr double k_era_limit = 1.0e-6 * k_arcsec;          // found 1.5e-8"
 constexpr double k_gast_limit = 0.012 * k_arcsec;          // found 0.0090"
 constexpr double k_matrix_limit = 0.012 * k_arcsec;
 
+// The difference between 2 angles in radians, taken the short way round the
+// circle.
 double
 angle_between(double a, double b)
 {
@@ -44,6 +46,7 @@ angle_between(double a, double b)
     return std::fmin(d, k_two_pi - d);
 }
 
+// The largest absolute difference between elements of 2 matrices.
 double
 largest_difference(const Mat3 &a, const Mat3 &b)
 {
@@ -70,6 +73,7 @@ is_rotation(const Mat3 &m)
         1.0e-14 && std::fabs(det - 1.0) < 1.0e-14;
 }
 
+// A reference case's TT as a 2-part Julian date.
 Julian_date
 tt_of(const erfa_reference::Case &c)
 {
@@ -79,6 +83,8 @@ tt_of(const erfa_reference::Case &c)
     return tt;
 }
 
+// A quarter turn about each axis carries the expected old axis onto the
+// expected new one: the matrices turn the axes, not the vector.
 void
 test_elementary_rotations()
 {
@@ -96,6 +102,10 @@ test_elementary_rotations()
     test::check(std::fabs(about_y[2] - 1.0) < 1.0e-15, "R2");
 }
 
+// At every reference instant the obliquity, precession, nutation, Earth
+// rotation angle, mean and apparent sidereal time, and the Earth-fixed to
+// celestial rotation agree with ERFA's values within the limits above, and
+// every matrix is a rotation.
 void
 test_against_erfa()
 {
@@ -149,6 +159,8 @@ test_against_erfa()
     }
 }
 
+// The Earth rotation angle gains 0.00273781191135448 turn in 1 day of UT1, and
+// is the same however the Julian date is split in 2.
 void
 test_rotation_rate()
 {
@@ -207,6 +219,8 @@ test_sidereal_time_against_horizons()
 
 }  // namespace
 
+// Runs the tests of the rotations, of the Earth's orientation against ERFA's
+// values, and of sidereal time against Horizons. Takes no arguments.
 int
 main()
 {

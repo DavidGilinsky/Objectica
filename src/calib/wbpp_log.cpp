@@ -3,7 +3,7 @@
 // File:          src/calib/wbpp_log.cpp
 // Purpose:       Implementation of the WBPP log reader and its index.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -17,12 +17,15 @@ namespace objectica {
 
 namespace {
 
+// True when `s` begins with `prefix`.
 bool
 starts_with(const std::string &s, const std::string &prefix)
 {
     return s.compare(0, prefix.size(), prefix) == 0;
 }
 
+// The text without the spaces and tabs at either end, or a carriage return at
+// its end.
 std::string
 trim(const std::string &s)
 {
@@ -76,6 +79,9 @@ master_line(const std::string &body, const char *kind, std::string &path)
 
 }  // namespace
 
+// Reads the log line by line: each "Begin calibration of Light frames" block
+// gives a group with the masters first stated in it and the light paths of its
+// numbered target list.
 std::vector<Wbpp_group>
 parse_wbpp_log(const std::string &path)
 {
@@ -154,6 +160,9 @@ parse_wbpp_log(const std::string &path)
     return groups;
 }
 
+// Records the group's masters for each of its lights. For a light already
+// known, the run count rises, a differing set of masters is flagged, and the
+// group with the later time stamp supplies the choice.
 void
 Wbpp_index::add_group(const Wbpp_group &group)
 {
@@ -189,6 +198,9 @@ Wbpp_index::add_group(const Wbpp_group &group)
     }
 }
 
+// Walks `root`, reads every ".log" file that sits directly in a folder named
+// "logs" and adds its groups. Throws std::runtime_error if `root` itself
+// cannot be listed.
 int
 Wbpp_index::add_directory(const std::string &root,
     std::vector<std::string> &unreadable)
@@ -231,6 +243,7 @@ Wbpp_index::add_directory(const std::string &root,
     return logs;
 }
 
+// The choice recorded for this light path, or nothing.
 std::optional<Master_choice>
 Wbpp_index::find(const std::string &light_path) const
 {
@@ -241,6 +254,7 @@ Wbpp_index::find(const std::string &light_path) const
     return it->second;
 }
 
+// How many distinct light frames the index holds.
 std::size_t
 Wbpp_index::light_count() const
 {

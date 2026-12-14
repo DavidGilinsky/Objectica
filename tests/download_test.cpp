@@ -8,7 +8,7 @@
 //                contact note, a whole download, a continued one, and a
 //                file the server lacks. Nothing leaves the machine.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -30,6 +30,7 @@ using namespace objectica;
 
 namespace {
 
+// The whole file as bytes.
 std::string
 read_file(const std::string &path)
 {
@@ -41,6 +42,12 @@ read_file(const std::string &path)
 
 }  // namespace
 
+// Starts a web server on the loopback address and holds remote_size and
+// download_file to what it receives: the User-Agent with and without a contact
+// note, a whole download, a continued one, a file on disk larger than the
+// server's, and a file the server lacks. Then Curl_http's multipart post and
+// GET with a JSON body. Works in a folder made under argv[1] (the current
+// folder by default) and removed at the end.
 int
 main(int argc, char **argv)
 {

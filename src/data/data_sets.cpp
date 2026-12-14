@@ -7,7 +7,7 @@
 //                replaced, and the leap second table from fetched files. See
 //                data_sets.hpp.
 // Created:       2026-12-11
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -36,6 +36,7 @@ namespace {
 
 using Json = nlohmann::json;
 
+// The whole file. Throws std::runtime_error when it cannot be opened.
 std::string
 read_text(const std::string &path)
 {
@@ -59,6 +60,7 @@ size_on_disk(const std::string &path)
     return static_cast<long long>(st.st_size);
 }
 
+// The time in UTC as "2026-12-11T08:30:00Z".
 std::string
 utc_text(std::time_t when)
 {
@@ -69,6 +71,8 @@ utc_text(std::time_t when)
     return text;
 }
 
+// The file's modification time as utc_text prints it, or "" when the file is
+// not there.
 std::string
 modified_text(const std::string &path)
 {
@@ -79,6 +83,7 @@ modified_text(const std::string &path)
     return utc_text(st.st_mtime);
 }
 
+// Where the folder's manifest.json is.
 std::string
 manifest_path(const std::string &dir)
 {
@@ -104,6 +109,9 @@ load_manifest(const std::string &dir)
     return Json::object();
 }
 
+// Writes the record to manifest.json through a .part file renamed into place.
+// Throws std::runtime_error when the part cannot be written, and
+// std::filesystem::filesystem_error when the rename fails.
 void
 save_manifest(const std::string &dir, const Json &root)
 {
@@ -119,6 +127,7 @@ save_manifest(const std::string &dir, const Json &root)
     std::filesystem::rename(part, path);
 }
 
+// True when the text ends with that tail.
 bool
 ends_with(const std::string &text, const std::string &tail)
 {
@@ -139,6 +148,8 @@ host_of(const std::string &url)
         end == std::string::npos ? std::string::npos : end - start - 3);
 }
 
+// 1 to 12 for a month's English name in full with a capital first letter; 0 for
+// anything else.
 int
 month_number(const std::string &name)
 {
@@ -155,6 +166,8 @@ month_number(const std::string &name)
 
 }  // namespace
 
+// The JPL contact when one is set and the address's host is jpl.nasa.gov or
+// ends in .jpl.nasa.gov; "" otherwise.
 std::string
 contact_note_for(const std::string &url, const Fetch_options &options)
 {
@@ -166,6 +179,7 @@ contact_note_for(const std::string &url, const Fetch_options &options)
     return "";
 }
 
+// The registry: every data set with its files and their addresses.
 const std::vector<Data_set> &
 data_sets()
 {
@@ -212,6 +226,7 @@ data_sets()
     return k_sets;
 }
 
+// The set with that id, or null.
 const Data_set *
 find_data_set(const std::string &id)
 {
@@ -223,6 +238,9 @@ find_data_set(const std::string &id)
     return nullptr;
 }
 
+// The first of these that is not empty: the option, $OBJECTICA_DATA, the
+// setting, $XDG_DATA_HOME/objectica, then .local/share/objectica under $HOME
+// (under "." when HOME is not set).
 std::string
 find_data_dir(const std::string &from_option,
     const std::string &from_settings)
@@ -248,12 +266,16 @@ find_data_dir(const std::string &from_option,
         "/.local/share/objectica";
 }
 
+// The folder and the name joined by a slash.
 std::string
 data_path(const std::string &dir, const std::string &name)
 {
     return dir + "/" + name;
 }
 
+// Finds "leap second will be introduced at the end of <month> <year>"; "NO " in
+// the 12 characters before it means none comes. Throws std::runtime_error when
+// the sentence is absent or does not name a June or December of 1972 to 2200.
 Bulletin_c
 parse_bulletin_c(const std::string &text)
 {
@@ -297,6 +319,9 @@ parse_bulletin_c(const std::string &text)
     return out;
 }
 
+// Reads the file at `path` as the kind of file `name` says it is and returns a
+// few words about it. Throws std::runtime_error for content that is not that,
+// or a name Objectica does not know.
 std::string
 describe_content(const std::string &name, const std::string &path)
 {
@@ -419,6 +444,10 @@ describe_content(const std::string &name, const std::string &path)
     throw std::runtime_error(name + ": not a file Objectica knows");
 }
 
+// Builds the table from tai-utc.dat, vouched for until the bulletin's
+// covers_until. When the bulletin announces a leap second, the table's last
+// change must be the day after the date named; otherwise none is returned.
+// Every failure puts its reason in `note`.
 std::optional<Leap_table>
 leap_table_from_data(const std::string &dir, std::string &note)
 {
@@ -453,6 +482,8 @@ leap_table_from_data(const std::string &dir, std::string &note)
     }
 }
 
+// The data folder's table when it is confirmed to a later instant than the
+// built-in table; otherwise the built-in one.
 Leap_table
 best_leap_table(const std::string &dir)
 {
@@ -467,6 +498,8 @@ best_leap_table(const std::string &dir)
     return built_in;
 }
 
+// The sizes of the file and of its .part, the file's date, and what
+// manifest.json records for it. The file's content is not read.
 File_status
 file_status(const std::string &dir, const Data_file &file)
 {
@@ -494,6 +527,9 @@ file_status(const std::string &dir, const Data_file &file)
     return out;
 }
 
+// Holds the file to the recorded size and SHA-256, then reads it with
+// describe_content. A failure of any of them comes back as ok false with the
+// reason in detail.
 Check_result
 check_file(const std::string &dir, const Data_file &file)
 {
@@ -528,6 +564,8 @@ check_file(const std::string &dir, const Data_file &file)
     return out;
 }
 
+// The address options.sources gives for the file's name when there is one that
+// is not empty; otherwise the file's own.
 std::string
 url_of(const Data_file &file, const Fetch_options &options)
 {
@@ -539,6 +577,9 @@ url_of(const Data_file &file, const Fetch_options &options)
     return file.url;
 }
 
+// Asks the server for the size of the file at its address. For an answer of the
+// API (a method is set and the address is not file://) nothing is asked and -1
+// comes back.
 long long
 server_size(const Data_file &file, const Fetch_options &options,
     std::string &error)
@@ -552,6 +593,10 @@ server_size(const Data_file &file, const Fetch_options &options,
     return remote_size(url, error, contact_note_for(url, options));
 }
 
+// Takes an API answer in 1 request, or downloads to <name>.part and holds it to
+// the server's stated size. Either is read with describe_content, renamed into
+// place, and recorded in manifest.json with its address, size, SHA-256 and the
+// time. A fetch that fails returns ok false with the reason in detail.
 Fetch_result
 fetch_file(const std::string &dir, const Data_set &set,
     const Data_file &file, const Fetch_options &options)

@@ -5,7 +5,7 @@
 //                valid: the MPC's schema, and the MPC's rules that the
 //                schema cannot express.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -83,12 +83,15 @@ struct Ades_values {
 void take_mpc_lists(Ades_values &values, const std::string &bands_json,
     const std::string &catalogs_json, const std::string &obscodes_json);
 
+// The entry of the list with that code, or null.
 const Ades_code *find_code(const std::vector<Ades_code> &list,
     const std::string &code);
 
 // Throw std::runtime_error when the text is not such a file or a list is
 // empty.
 Ades_values parse_ades_values(const std::string &json_text);
+// The same from a file. Also throws std::runtime_error when the file cannot be
+// read; the path leads every message.
 Ades_values load_ades_values(const std::string &path);
 
 struct Ades_finding {

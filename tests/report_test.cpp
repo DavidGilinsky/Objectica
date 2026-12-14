@@ -5,7 +5,7 @@
 //                each is printed, the header from the observatory file,
 //                and the rules of an observatory code application.
 // Created:       2026-12-12
-// Last Modified: 2026-12-12
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -31,6 +31,7 @@ using namespace objectica;
 
 namespace {
 
+// True when f throws a std::exception.
 template <typename F>
 bool
 throws(F &&f)
@@ -61,6 +62,10 @@ const char *k_observatory = R"({
   ]
 })";
 
+// A position of a numbered near-Earth object for a report, measured from the
+// rig Refractor-A at the UTC and right ascension (degrees) given, with
+// invented values for the rest and a trail of 2.5 arcseconds fitted as a
+// trail.
 Report_position
 position(const std::string &packed, const std::string &utc, double ra)
 {
@@ -91,6 +96,8 @@ position(const std::string &packed, const std::string &utc, double ra)
     return p;
 }
 
+// A UTC time of January 2026 as text: the day and minute given, at 03 hours
+// and 05.674 seconds.
 std::string
 clock_time(int day, int minute)
 {
@@ -119,6 +126,8 @@ application_positions(int objects, int each)
     return out;
 }
 
+// How many findings are errors (or warnings, when `error` is false) whose
+// text contains `words`.
 long
 count(const std::vector<Ades_finding> &findings, bool error,
     const std::string &words)
@@ -132,6 +141,7 @@ count(const std::vector<Ades_finding> &findings, bool error,
     return n;
 }
 
+// How many of the findings are errors.
 long
 errors_in(const std::vector<Ades_finding> &findings)
 {
@@ -142,6 +152,8 @@ errors_in(const std::vector<Ades_finding> &findings)
     return n;
 }
 
+// An invented KNOWN table of 4 rows: 1 found and kept, 1 not found, 1 found
+// but dropped, and 1 found and kept but not judged.
 Fits_table
 known_table()
 {
@@ -195,6 +207,10 @@ known_table()
     return table;
 }
 
+// Of the KNOWN table's 4 rows only the 1 found, kept and judged must come
+// out, with every word, number and flag of its row and the trail as rate
+// times exposure. A table with no RIG column and a found row with no
+// uncertainty are refused.
 void
 test_from_table()
 {
@@ -242,6 +258,11 @@ test_from_table()
         "a found row with no uncertainty is refused");
 }
 
+// From 3 objects over 2 nights the selection must keep at most 5 positions
+// an object a night, spread through the track, leave out a track of 2 and a
+// suspect time, order numbered objects first and say what it left out. Also
+// holds is_trailed_image to its limits, and trailed images fitted as stars
+// to being left out unless asked for.
 void
 test_select()
 {
@@ -333,6 +354,10 @@ test_select()
         "asked for, it is reported and counted");
 }
 
+// The application's comment line must give the site's longitude as east, 0
+// to 360, in degrees, minutes and seconds to 0.1, the latitude with N or S,
+// the height to the meter and the position's source, and refuse an empty
+// source.
 void
 test_comment()
 {
@@ -358,6 +383,11 @@ test_comment()
         "no stated source of the position is refused");
 }
 
+// A report built from 9 positions must hold the header from the observatory
+// file, every field of an observation printed by the ADES rules in the
+// schema's order, and pass the rule check and, with OBJ_TEST_ADES_XSD set,
+// the MPC's schema. Also covers 2 rigs, an assigned code, digits near the
+// pole, the trail note, the band, and what the observatory file must hold.
 void
 test_build(const Ades_values &values)
 {
@@ -552,6 +582,12 @@ test_build(const Ades_values &values)
     }), "an application from a rig with no site is refused");
 }
 
+// 10 numbered near-Earth asteroids on 2 nights with 3 positions each must
+// pass the application's rules and carry the comment line. Each fault (too
+// few objects, not near-Earth, too bright, 1 night, no magnitude,
+// unnumbered, 2 positions on a night, an assigned code) must be an error,
+// and more than 5 a night or nights far apart a warning. Also checks where
+// each object is said to stand.
 void
 test_application(const Ades_values &values)
 {
@@ -731,6 +767,8 @@ test_application(const Ades_values &values)
 
 }  // namespace
 
+// Runs the report tests. The 1 argument is the path of ades_values.json;
+// OBJ_TEST_ADES_XSD, when set, names the MPC's schema.
 int
 main(int argc, char **argv)
 {

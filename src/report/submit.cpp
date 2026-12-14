@@ -4,7 +4,7 @@
 // Purpose:       Posting a report to the MPC's test endpoint and keeping
 //                the record of it. See submit.hpp.
 // Created:       2026-12-13
-// Last Modified: 2026-12-13
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -28,6 +28,7 @@ constexpr const char *k_mpc_root = "https://minorplanetcenter.net";
 
 }  // namespace
 
+// The 8 object types of the upload form, by their values.
 const std::vector<std::string> &
 mpc_object_types()
 {
@@ -38,6 +39,8 @@ mpc_object_types()
     return types;
 }
 
+// The root, trailing slashes removed, with /submit_xml_test or /submit_psv_test
+// added. An empty test_root stands for the MPC's own.
 std::string
 test_submit_url(Report_form form, const std::string &test_root)
 {
@@ -49,6 +52,9 @@ test_submit_url(Report_form form, const std::string &test_root)
         "/submit_psv_test");
 }
 
+// Checks the request, then posts the form fields. A refusal or a status of 0
+// comes back with `sent` false and the reason in `error`; any other status is
+// an answer, returned with its body.
 Submit_result
 submit_to_test(Http &http, const Submit_request &request)
 {
@@ -93,6 +99,9 @@ submit_to_test(Http &http, const Submit_request &request)
     return out;
 }
 
+// Writes the content under sent/, then adds the record to submissions.json
+// through a .part file renamed into place. A submissions.json that is not a
+// JSON array is left as it is and std::runtime_error is thrown.
 void
 record_submission(const std::string &dir, const Submit_record &record,
     const std::string &content, Report_form form)
@@ -142,6 +151,9 @@ record_submission(const std::string &dir, const Submit_record &record,
     }
 }
 
+// Reads submissions.json into records in the file's order; a missing key gives
+// an empty or 0 value. Throws std::runtime_error when the file is not a JSON
+// array.
 std::vector<Submit_record>
 read_submissions(const std::string &dir)
 {

@@ -4,7 +4,7 @@
 // Purpose:       Tests for parse_angle on the decimal and 3-field forms found
 //                in real headers, and on text that is not an angle.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -16,6 +16,8 @@
 
 namespace {
 
+// Checks that the text parses to the value wanted (within 1e-9) and is reported
+// as sexagesimal or not.
 void
 is(const std::string &text, double want, bool sexagesimal)
 {
@@ -28,6 +30,7 @@ is(const std::string &text, double want, bool sexagesimal)
     }
 }
 
+// Checks that the text does not parse as an angle.
 void
 rejects(const std::string &text)
 {
@@ -37,6 +40,9 @@ rejects(const std::string &text)
 
 }  // namespace
 
+// Holds parse_angle to decimal and 3-field forms (blanks or colons, the sign
+// applying to the whole value) and to refusing text that is not an angle. Takes
+// no arguments.
 int
 main()
 {

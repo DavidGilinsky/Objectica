@@ -11,7 +11,7 @@
 //                are cited at each function. Angles are in radians unless
 //                a name says otherwise.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -97,6 +97,8 @@ Mat3 precession_matrix(double t);
 // The 5 lunisolar arguments l, l', F, D and Omega. Equation 5.19.
 std::array<double, 5> lunisolar_arguments(double t);
 
+// Nutation in longitude and in obliquity at t, in radians: the sum of the
+// terms listed under "Nutation" above.
 Nutation nutation(double t);
 
 // Mean equator and equinox of date to the true ones. Equation 5.21.

@@ -5,7 +5,7 @@
 //                frame, the linear plate solution built on it, and the
 //                polynomial distortion (SIP convention) on top of that.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -27,6 +27,8 @@ constexpr double k_rad = k_pi / 180.0;
 
 }  // namespace
 
+// Projects a place on the sky onto the plane tangent at (ra0, dec0). All
+// in degrees.
 bool
 tan_project(double ra0_deg, double dec0_deg, double ra_deg, double dec_deg,
     double &xi_deg, double &eta_deg)
@@ -45,6 +47,7 @@ tan_project(double ra0_deg, double dec0_deg, double ra_deg, double dec_deg,
     return true;
 }
 
+// Takes a point of the tangent plane back to the sky. All in degrees.
 void
 tan_deproject(double ra0_deg, double dec0_deg, double xi_deg, double eta_deg,
     double &ra_deg, double &dec_deg)
@@ -63,6 +66,8 @@ tan_deproject(double ra0_deg, double dec0_deg, double xi_deg, double eta_deg,
     dec_deg = std::atan2(sin0 + eta * cos0, std::hypot(xi, along)) / k_rad;
 }
 
+// Applies the matrix to the pixel's offset from the reference pixel and
+// deprojects the result.
 void
 pixel_to_sky(const Linear_wcs &wcs, double x, double y, double &ra_deg,
     double &dec_deg)
@@ -73,6 +78,7 @@ pixel_to_sky(const Linear_wcs &wcs, double x, double y, double &ra_deg,
         wcs.cd21 * u + wcs.cd22 * v, ra_deg, dec_deg);
 }
 
+// Projects the place and applies the inverse of the matrix.
 bool
 sky_to_pixel(const Linear_wcs &wcs, double ra_deg, double dec_deg, double &x,
     double &y)
@@ -89,6 +95,7 @@ sky_to_pixel(const Linear_wcs &wcs, double ra_deg, double dec_deg, double &x,
     return true;
 }
 
+// 3600 times the square root of the size of the matrix's determinant.
 double
 wcs_scale_arcsec(const Linear_wcs &wcs)
 {
@@ -96,6 +103,7 @@ wcs_scale_arcsec(const Linear_wcs &wcs)
         std::sqrt(std::fabs(wcs.cd11 * wcs.cd22 - wcs.cd12 * wcs.cd21));
 }
 
+// The angle of the y axis's east and north parts, by atan2.
 double
 wcs_rotation_deg(const Linear_wcs &wcs)
 {
@@ -103,12 +111,14 @@ wcs_rotation_deg(const Linear_wcs &wcs)
     return std::atan2(wcs.cd12, wcs.cd22) / k_rad;
 }
 
+// True when the matrix's determinant is positive.
 bool
 wcs_mirrored(const Linear_wcs &wcs)
 {
     return wcs.cd11 * wcs.cd22 - wcs.cd12 * wcs.cd21 > 0.0;
 }
 
+// Fills `out` with the monomials, each degree from the one before.
 void
 poly_basis(int order, double u, double v, double *out)
 {
@@ -124,6 +134,8 @@ poly_basis(int order, double u, double v, double *out)
     }
 }
 
+// Adds the distortion polynomials' terms of degree 2 and up to (u, v).
+// The offsets come back unchanged when the order is under 2.
 void
 sip_forward(const Sky_wcs &wcs, double u, double v, double &big_u,
     double &big_v)
@@ -141,6 +153,9 @@ sip_forward(const Sky_wcs &wcs, double u, double v, double &big_u,
     }
 }
 
+// Inverts sip_forward by putting the last answer back in, 50 times at
+// most. False when it has not settled to 1.0e-7 pixel by then or a value
+// stops being finite.
 bool
 sip_reverse(const Sky_wcs &wcs, double big_u, double big_v, double &u,
     double &v)
@@ -170,6 +185,7 @@ sip_reverse(const Sky_wcs &wcs, double big_u, double big_v, double &u,
     return false;
 }
 
+// Distorts the pixel's offset, then applies the linear solution.
 void
 pixel_to_sky(const Sky_wcs &wcs, double x, double y, double &ra_deg,
     double &dec_deg)
@@ -182,6 +198,7 @@ pixel_to_sky(const Sky_wcs &wcs, double x, double y, double &ra_deg,
         wcs.linear.crpix_y + big_v, ra_deg, dec_deg);
 }
 
+// The linear solution's pixel first, then the distortion inverted.
 bool
 sky_to_pixel(const Sky_wcs &wcs, double ra_deg, double dec_deg, double &x,
     double &y)
@@ -202,6 +219,9 @@ sky_to_pixel(const Sky_wcs &wcs, double ra_deg, double dec_deg, double &x,
     return true;
 }
 
+// Least squares over a 41 by 41 grid of pixels, checked on a 98 by 98
+// grid. The old reverse terms are cleared first. Returns not-a-number
+// when the system cannot be solved, leaving the reverse order 0.
 double
 fit_sip_reverse(Sky_wcs &wcs, int width, int height)
 {
@@ -278,6 +298,8 @@ fit_sip_reverse(Sky_wcs &wcs, int width, int height)
     return worst;
 }
 
+// The largest distance between (u, v) and (U, V) over a 41 by 41 grid of
+// the frame's pixels.
 double
 sip_largest_shift(const Sky_wcs &wcs, int width, int height)
 {

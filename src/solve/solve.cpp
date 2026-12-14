@@ -5,7 +5,7 @@
 //                to reference stars, and the fit between them, linear with
 //                polynomial distortion as far as the stars show it.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.3.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -39,6 +39,7 @@ struct Pair {
     double distance = 0.0;      // arcseconds
 };
 
+// True for a source that was measured and has a finite position.
 bool
 has_position(const Source &s)
 {
@@ -46,6 +47,9 @@ has_position(const Source &s)
         std::isfinite(s.y);
 }
 
+// True for a pair the fit may use: neither the source nor the star carries
+// a flag that rules it out, and the source has position uncertainties
+// above 0.
 bool
 fit_worthy(const Source &s, const Reference_star &star)
 {
@@ -77,6 +81,7 @@ radius_for(const Source &s, double scale_arcsec, double unexplained,
         unexplained)));
 }
 
+// a - b for 2 angles in degrees, brought into -180 to 180.
 double
 difference_deg(double a, double b)
 {
@@ -109,6 +114,8 @@ project_stars(const Sky_wcs &sky, const std::vector<Reference_star> &stars)
     return plane;
 }
 
+// Where a source falls on the solution's tangent plane, arcseconds, with
+// the distortion applied.
 Match_point
 source_on_plane(const Sky_wcs &sky, const Source &s)
 {
@@ -427,6 +434,8 @@ evident_order(int lowest, int highest, const Sky_wcs &from,
     return std::max(highest, 1);
 }
 
+// A pair's residual: the source's place by the solution less the star's,
+// in arcseconds on the sky. `used` is left false.
 Star_residual
 residual_of(const Sky_wcs &wcs, const Source &s,
     const Reference_star &star, const Pair &pair)
@@ -443,6 +452,7 @@ residual_of(const Sky_wcs &wcs, const Source &s,
     return r;
 }
 
+// A printf format filled with up to 4 numbers, as a string.
 std::string
 text(const char *format, double a, double b = 0.0, double c = 0.0,
     double d = 0.0)
@@ -479,6 +489,11 @@ supported_order(int asked, int count, int cells,
 
 }  // namespace
 
+// Tries each transformation the triangles give: matches sources to stars,
+// fits, and repeats until the fit settles, with the distortion's order
+// chosen by what the stars support. The first one confirmed ends the
+// search: it is the solution, or, when a refusal applies, the frame is
+// left unsolved with the refusal as `reason`.
 Plate_solution
 solve_plate(const std::vector<Source> &sources,
     const std::vector<Reference_star> &stars, int width, int height,
@@ -932,6 +947,9 @@ solve_plate(const std::vector<Source> &sources,
 }
 
 double
+// The square root of the fitted polynomial's variance at the pixel, from
+// the solution's covariance. Not-a-number when the frame is not solved or
+// the covariance is not the size of a polynomial's.
 solution_sigma_arcsec(const Plate_solution &solution, double x, double y)
 {
     int order = 0;

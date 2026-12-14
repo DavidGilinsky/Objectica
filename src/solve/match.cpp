@@ -4,7 +4,7 @@
 // Purpose:       Finds the scale, rotation and shift that lay one list of
 //                points on another, by comparing the triangles they form.
 // Created:       2026-12-11
-// Last Modified: 2026-12-11
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -38,6 +38,9 @@ struct Triangle {
     bool counterclockwise = false;
 };
 
+// Every triangle of the points whose longest side is from `min_side` to
+// `max_side`, leaving out those with 2 sides nearly equal and those too
+// thin. Corners are ordered by the length of the side opposite each.
 std::vector<Triangle>
 build_triangles(const std::vector<Match_point> &points, double min_side,
     double max_side)
@@ -119,6 +122,7 @@ struct Bin {
     std::complex<double> shift;
 };
 
+// The size of the angle between 2 directions in degrees, 0 to 180.
 double
 angle_between_deg(double a, double b)
 {
@@ -133,6 +137,10 @@ angle_between_deg(double a, double b)
 
 }  // namespace
 
+// Pairs triangles of like shape, takes each pair's transformation as a
+// vote, bins the votes by turn and shift, and returns the bins with the
+// most. No candidates when a list has fewer than 3 points or the options'
+// scale range, side range or tolerance is not usable.
 Match_result
 match_triangles(const std::vector<Match_point> &first,
     const std::vector<Match_point> &second, const Match_options &options)

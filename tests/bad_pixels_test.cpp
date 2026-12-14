@@ -5,7 +5,7 @@
 //                master flat, and for repair from good neighbors of the same
 //                mosaic position, including clusters and image edges.
 // Created:       2026-12-10
-// Last Modified: 2026-12-10
+// Last Modified: 2026-12-14
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -22,6 +22,7 @@ namespace {
 
 using namespace objectica;
 
+// An image of w x h pixels, all of value v.
 Image
 filled(long w, long h, float v)
 {
@@ -32,12 +33,14 @@ filled(long w, long h, float v)
     return im;
 }
 
+// The pixel at (x, y), to read or set.
 float &
 px(Image &im, long x, long y)
 {
     return im.pixels[static_cast<std::size_t>(y * im.width + x)];
 }
 
+// The map's flags at (x, y).
 std::uint8_t
 flag(const Bad_pixel_map &m, long x, long y)
 {
@@ -58,6 +61,12 @@ quiet_dark(long w, long h)
 
 }  // namespace
 
+// Holds find_bad_pixels to hot pixels in a dark (a limit in camera units, a
+// sigma rule in a noisy dark) and to abnormal response in a flat judged per
+// color, and repair_bad_pixels to the median of good neighbors of the same
+// mosaic position, with a block too large left alone and flagged. Also: 1
+// thread and 7 agree, mismatched inputs are refused, and a map written as 8-bit
+// FITS reads back. Takes no arguments.
 int
 main()
 {
