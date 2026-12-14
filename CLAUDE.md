@@ -193,10 +193,16 @@ remove the `submit_test_root` the workflow test sets, or the test would
 post to the MPC.
 `objectica --threads <n>` or `OBJECTICA_THREADS` holds a process to that
 many threads (`thread_limit` in `src/core/parallel.cpp`). Measured
-(design-extraction-solving.md, section 10.1): 1 solve keeps only 20 of 80
-cores busy because `parallel_ranges` gives each thread 1 fixed range, so
-many solves at once with no limit is the fastest way through many frames
-today; fixing the ranges is the first optimization. When building while a
+(design-extraction-solving.md, section 10.1): 1 solve kept only 20 of 80
+cores busy because `parallel_ranges` gives each thread 1 fixed range.
+`parallel_chunks` hands work out in small pieces as threads come free;
+use it for loops whose items cost unequal work (the 2 source-fitting
+loops do), and `parallel_ranges` where a caller counts on 1 range a
+thread, as the flat mean in `calibrate.cpp` does. With it a solve of an
+ordinary frame takes 4.6 s against 6.8. The solver stops at a solution
+it confirms and refuses, which took a crowded frame from 62 s to 20.
+Many solves at once with no limit is still the fastest way through many
+frames. When building while a
 long run is going, give `cmake --build --parallel` a number.
 Data tests use invented files through `file://` addresses, and
 `tests/download_test.cpp` starts a web server inside the test on the

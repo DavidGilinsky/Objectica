@@ -853,11 +853,17 @@ solve_plate(const std::vector<Source> &sources,
             }
         }
         if (!failure.empty()) {
-            if (confirmed && refusal.empty()) {
+            if (confirmed) {
+                // This is the frame's solution beyond doubt, so no other
+                // transformation can be: the rest are not tried. On a
+                // crowded real frame they took 13.6 seconds each, 30
+                // rounds without settling, before being given up.
                 refusal = text("%.0f sources fell on a catalog star, and "
                     "the solution is refused: ",
                     static_cast<double>(pairs.size())) + failure;
-            } else if (best_failure.empty()) {
+                break;
+            }
+            if (best_failure.empty()) {
                 best_failure = failure;
             }
             continue;

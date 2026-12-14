@@ -1414,6 +1414,43 @@ Not measured: a cold cache, disk or network limits, the 2 processors'
 separate memory, other rigs' frames, and any command but `solve` and
 `extract`.
 
+#### The first 2 of those, done (2026-12-13)
+
+**Work handed out in pieces.** `parallel_chunks` in
+`src/core/parallel.hpp` gives out small pieces as threads come free, and
+the 2 loops that fit sources (`measure.cpp` and `psf_field.cpp`) use it.
+`parallel_ranges` is kept, 1 range a thread, for loops of equal work and
+for 1 caller that counts on getting 1 range a thread.
+
+**The serial 29 s found.** The crowded frame's solution was confirmed as
+the frame's and refused for its scatter 0.37 s into solving. The solver
+then tried the 2 other candidate transformations the triangles offered,
+each for all 30 rounds without settling, 13.6 s apiece. A solution
+confirmed as the frame's rules the others out, so the search now stops
+there.
+
+1 solve on 80 threads, same frames and machine as above, the tables
+written compared column by column
+(`evidence/perf/chunks_before_after_2026-12-13.tsv`):
+
+| Frame | Before | Pieces | And stopping at a refused solution | Cores kept busy, before and after |
+|---|---|---|---|---|
+| M1, 300 s, 15621 sources | 6.84 s | 4.60 s | 4.68 s | 20 and 30 |
+| M1 narrow band, 600 s, 36366 sources, refused | 62.4 s | 48.4 s | 20.5 s | 19 and 59 |
+
+The first frame's table is identical in every column before and after,
+and the second frame is refused with the same words. CPU work did not
+change (138 s and 141 s; 1211 s and 1214 s).
+
+Measuring the sources is now at the machine's limit: 1.78 s for 141 s of
+CPU on 80 threads. What is left of the first frame's 4.6 s is spread
+thinly (`evidence/perf/stage_times_2026-12-13.txt`): reading the frame
+and its sky 0.42 s, finding sources 1.03 s, the star shape 0.16 s, and
+1.2 s after extraction for the catalog, the solution, the brightness
+scale and writing the table. A wrong candidate that never settles still
+costs 30 rounds on a crowded frame when it comes before the right one;
+that was not seen on these frames and is not mended.
+
 ## 11. Testing
 
 - **Synthetic frames with known answers.** A generator draws stars of chosen

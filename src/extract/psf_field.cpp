@@ -184,7 +184,8 @@ measure_psf(const Frame_view &frame, const std::vector<Candidate> &sources,
     for (int pass = 0; pass < 2; ++pass) {
         const Shape guess = make_shape(options.family, field.fwhm_start,
             1.0, 0.0, options.beta_guess);
-        parallel_ranges(count, options.threads, [&](long begin, long end) {
+        parallel_chunks(count, options.threads, 0,
+            [&](long begin, long end) {
             for (long i = begin; i < end; ++i) {
                 Psf_star &s = field.stars[static_cast<std::size_t>(i)];
                 Fit_start start;
@@ -230,7 +231,7 @@ measure_psf(const Frame_view &frame, const std::vector<Candidate> &sources,
         }
         if (betas.size() >= 10) {
             field.beta = median_of(betas);
-            parallel_ranges(count, options.threads,
+            parallel_chunks(count, options.threads, 0,
                 [&](long begin, long end) {
                     for (long i = begin; i < end; ++i) {
                         Psf_star &s =
