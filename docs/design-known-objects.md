@@ -739,8 +739,25 @@ over claimed uncertainty, and 1 means the claims are right.
 - *Along the motion a real excess stands:* robust ratio 1.16, 1.11 with
   the far 3.8% left out, in most object-nights (median 1.29 over the 31
   of 8 or more positions; 11 are under 1.1). Its cause is not found.
-  Not yet tested: uneven light along the trail during an exposure, and
-  uncalibrated frames (every run so far measured raw frames).
+  Not yet tested: uneven light along the trail during an exposure.
+- *Calibration is not the cause.* The M1 night of 2025-12-15 measured
+  again from frames with the master dark taken off (72 frames, 113,823
+  hot pixels repaired in each), and 4 M104 nights with dark and flat (16
+  frames a night), give the same ratios as the raw frames: along the
+  motion 1.31 against 1.33 and 1.34 against 1.34; across it 1.13
+  against 1.14 and 1.19 against 1.29 (`evidence/m3/calibrated/`). No
+  WBPP log names these nights; the masters were the only ones in the
+  archive of each night's settings, used for this test alone.
+- *Decision (David, 2026-12-14): `report` stays as it is.* Whether to
+  widen a moving object's uncertainty along its motion by a measured
+  allowance waits for the first night taken for this purpose, with
+  exposures chosen by `targets` so that trails stay under 1 star width.
+  The archive's frames are deep-sky exposures of 300 and 600 s, a
+  different regime. To read from that night's `known --measure`: the
+  ratio along and across the motion, by brightness, and whether it
+  falls with shorter trails. A wrong clock or site height is not
+  expected to change it: a constant offset drops out of scatter about a
+  track's mean, and a line taken out of each track changed nothing.
 - *Reference stars cannot show such far values.* A source is matched to
   its star only within about 3 claimed sigmas, so the per-frame error
   model is tuned on a sample with its far values already removed. For
