@@ -29,8 +29,8 @@ This page, in order:
 7. [Building](#building)
 8. [Documents](#documents)
 
-The pipeline is partly built: 3 of its 10 milestones are done and most of
-a fourth.
+The pipeline is partly built: milestones 0 to 3 of 10 are done and
+milestone 4 is begun.
 
 ## Goals
 
@@ -303,13 +303,13 @@ the MPC's live endpoints.
 | 0 | Repository, build, tests, design documents | Done |
 | 1 | Reading frames, rigs and sites, sequences, master frames, calibration | Done |
 | 2 | Source extraction, star catalog, plate solving, photometry, checked uncertainties | Done |
-| 3 | Known objects: predict, measure, report, plan targets | Steps 1 to 8 of 10 built; stacking and comets are not |
-| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint is built; the rest is not |
+| 3 | Known objects: predict, measure, report, plan targets | Done. Stacking along an object's motion moved to milestone 6 and comets to milestone 9 |
+| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint and the database's first step (step 1 of 9) are built; the rest is not |
 | 5 | Finding unknown moving objects, single-night orbits | Not started |
-| 6 | Stacking and GPU synthetic tracking; reprocessing the archive | Not started |
+| 6 | Stacking (along a known object's motion too) and GPU synthetic tracking; reprocessing the archive | Not started |
 | 7 | Daemon, NightWatcher2 tab, ingest hook, Debian package | Not started |
 | 8 | Orbit fits with Find_Orb, cross-night linking, follow-up planner | Not started |
-| 9 | Streaks, comets, satellite trails | Not started |
+| 9 | Streaks, comets (measured against their orbits), satellite trails | Not started |
 | 10 | Coverage map and search-field scoring | Not started |
 
 The first goal, an MPC observatory code for the author's site, is not yet
@@ -627,6 +627,13 @@ MPC's lists of valid codes. A fetched file is checked for size and content
 before it replaces anything. The folder is `--dir`, `$OBJECTICA_DATA`, the
 observatory file's `data.dir`, then `~/.local/share/objectica`.
 
+The `objectica db` command is the start of milestone 4. `db init` makes
+the tables of Objectica's own MariaDB database, named in the observatory
+file's `database` section, and `db status` says whether it can be reached
+and which step its tables are at. The password is never in that file: it
+comes from the environment variable `OBJECTICA_DB_PASSWORD` or from a file
+only you can read. Nothing else uses the database yet.
+
 The `objectica orbits` command reads the MPC's orbit file and shows what
 it holds, or 1 object's orbit.
 
@@ -640,8 +647,10 @@ plans a night, `objectica report` writes and checks the report, and
 ## Building
 
 What exists today needs a C++17 compiler, CMake 3.16 or later, pkg-config,
-CFITSIO, libxml2, libcurl and zlib (`libcfitsio-dev`, `libxml2-dev`,
-`libcurl4-openssl-dev` and `zlib1g-dev` on Debian and Ubuntu). ASSIST and
+CFITSIO, libxml2, libcurl, zlib and MariaDB Connector/C (`libcfitsio-dev`,
+`libxml2-dev`, `libcurl4-openssl-dev`, `zlib1g-dev` and `libmariadb-dev` on
+Debian and Ubuntu). `-DOBJ_WITH_DB=OFF` builds without the last; only the
+`db` command needs it so far. ASSIST and
 REBOUND, which integrate orbits, are git submodules and are compiled by the
 build; `-DOBJ_WITH_ASSIST=OFF` leaves them out, and Objectica then lists
 known objects from the screening alone and says so:
@@ -659,8 +668,7 @@ Sites, rigs and time rules are yours to supply. Copy
 `~/.config/objectica/observatory.json` and replace its invented values.
 Without that file the `frame` command still reports the header.
 
-Later milestones add MariaDB Connector/C. CUDA will be
-optional at build time. External data files are fetched after installation.
+CUDA will be optional at build time. External data files are fetched after installation.
 
 ## Documents
 

@@ -74,6 +74,10 @@
 #include "sequence.hpp"
 #include "utc_time.hpp"
 #include "wbpp_log.hpp"
+#ifdef OBJ_WITH_DB
+#include "db_settings.hpp"
+#include "migrations.hpp"
+#endif
 
 namespace {
 
@@ -102,6 +106,11 @@ cmd_info(int argc, char **argv)
     std::cout << "precise positions "
               << (precise.empty() ? "not in this build (no ASSIST)" : precise)
               << "\n";
+#ifdef OBJ_WITH_DB
+    std::cout << "database layer    MariaDB Connector/C\n";
+#else
+    std::cout << "database layer    not in this build\n";
+#endif
     // How many threads a command run this way would start.
     std::cout << "threads in use    " << objectica::thread_limit() << "\n";
     return EXIT_SUCCESS;
@@ -6586,6 +6595,111 @@ cmd_known(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+// 'objectica db status' says whether the database can be reached and which
+// step its tables are at; 'objectica db init' makes or updates the tables.
+// The database is named in the observatory file's database section, and
+// the password comes from OBJECTICA_DB_PASSWORD or the file named there.
+int
+cmd_db(int argc, char **argv)
+{
+    using namespace objectica;
+    std::string action;
+    std::string observatory_option;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "-h" || arg == "--help") {
+            std::cout <<
+                "Usage: objectica db status [--observatory <file>]\n"
+                "       objectica db init   [--observatory <file>]\n\n"
+                "status says whether Objectica's database can be reached "
+                "and which step its\ntables are at, and changes nothing. "
+                "init makes the tables, or brings them up\nto the step this "
+                "program knows. A database made by a newer Objectica is\n"
+                "refused and left alone.\n\n"
+                "The database is the one the observatory file's 'database' "
+                "section names. The\npassword is not kept there: it comes "
+                "from the environment variable\nOBJECTICA_DB_PASSWORD, or "
+                "from the file that section names, which only you\nmay be "
+                "able to read.\n";
+            return EXIT_SUCCESS;
+        }
+        if (arg == "--observatory" && i + 1 < argc) {
+            observatory_option = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica db: unknown option '" << arg << "'\n";
+            return EXIT_FAILURE;
+        } else if (action.empty()) {
+            action = arg;
+        } else {
+            std::cerr << "objectica db: one action at a time\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (action != "status" && action != "init") {
+        std::cerr << "objectica db: say 'status' or 'init' "
+            "(objectica db --help)\n";
+        return EXIT_FAILURE;
+    }
+#ifndef OBJ_WITH_DB
+    std::cerr << "objectica db: this build has no database layer; it was "
+        "configured with -DOBJ_WITH_DB=OFF\n";
+    return EXIT_FAILURE;
+#else
+    try {
+        const std::string obs_path = find_observatory(observatory_option);
+        if (obs_path.empty()) {
+            std::cerr << "objectica db: no observatory file, so no "
+                "database is named\n";
+            return EXIT_FAILURE;
+        }
+        const Observatory obs = load_observatory(obs_path);
+        if (!obs.database.present) {
+            std::cerr << "objectica db: " << obs_path
+                << " has no 'database' section\n";
+            return EXIT_FAILURE;
+        }
+        const Db_config config = db_config_from(obs.database,
+            std::getenv("OBJECTICA_DB_PASSWORD"));
+        Database db(config);
+        std::printf("%-22s%s\n", "database", config.database.c_str());
+        std::printf("%-22s%s\n", "server",
+            db.server_version().c_str());
+        if (action == "init") {
+            const std::vector<int> done = migrate(db);
+            if (done.empty()) {
+                std::printf("%-22snone; the tables were up to date\n",
+                    "steps applied");
+            } else {
+                std::printf("%-22s%zu (%d to %d)\n", "steps applied",
+                    done.size(), done.front(), done.back());
+            }
+        }
+        const Schema_state state = schema_state(db);
+        if (!state.has_table || state.applied == 0) {
+            std::printf("%-22snot made; 'objectica db init' makes them\n",
+                "tables");
+            return action == "status" ? EXIT_FAILURE : EXIT_SUCCESS;
+        }
+        std::printf("%-22sat step %d of the %d this program knows\n",
+            "tables", state.applied, state.known);
+        if (state.newer()) {
+            std::printf("%-22smade by a newer Objectica; this program "
+                "will not use it\n", "");
+            return EXIT_FAILURE;
+        }
+        if (!state.current()) {
+            std::printf("%-22s'objectica db init' brings them up to "
+                "date\n", "");
+            return EXIT_FAILURE;
+        }
+        return EXIT_SUCCESS;
+    } catch (const std::exception &e) {
+        std::cerr << "objectica db: " << e.what() << "\n";
+        return EXIT_FAILURE;
+    }
+#endif
+}
+
 const Command k_commands[] = {
     {"info", "show version, compiler, and what this build can use",
         cmd_info},
@@ -6620,6 +6734,8 @@ const Command k_commands[] = {
         "or rehearse it", cmd_submit},
     {"data", "list, fetch or check the outside data files (orbits, "
         "planets, Earth rotation)", cmd_data},
+    {"db", "show the state of Objectica's database, or make its tables",
+        cmd_db},
     {"solve", "match a frame's sources to reference stars and fit the "
         "plate solution", cmd_solve},
     {"calibrate", "apply the chosen master dark and flat to a light frame",

@@ -40,6 +40,11 @@ option(OBJ_BUILD_TESTS "Build unit tests" ON)
 option(OBJ_WITH_ASSIST
     "Compile in ASSIST and REBOUND (git submodules under third_party/)" ON)
 
+# The MariaDB database behind the review interface (milestone 4). Without
+# it the commands that need no database work as before.
+option(OBJ_WITH_DB
+    "Build the database layer (requires MariaDB Connector/C)" ON)
+
 find_package(Threads REQUIRED)
 
 # ---- Shared warning flags ----
@@ -265,6 +270,22 @@ target_include_directories(obj_report PUBLIC
 target_link_libraries(obj_report PUBLIC obj_core obj_frame obj_orbit
     obj_catalog PRIVATE obj_json PkgConfig::LIBXML2)
 
+# ---- Store library ----
+# The MariaDB database behind the review interface: the connection, and
+# the numbered steps that make its tables. Optional; without it every
+# command that needs no database works as before.
+if(OBJ_WITH_DB)
+    pkg_check_modules(MARIADB REQUIRED IMPORTED_TARGET libmariadb)
+    add_library(obj_store STATIC
+        src/store/database.cpp
+        src/store/migrations.cpp
+        src/store/db_settings.cpp)
+    target_include_directories(obj_store PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/store)
+    target_link_libraries(obj_store PUBLIC obj_core obj_frame
+        PRIVATE PkgConfig::MARIADB)
+endif()
+
 # ---- Command-line program ----
 add_executable(objectica src/cli/objectica.cpp)
 target_link_libraries(objectica PRIVATE obj_core obj_frame obj_calib
@@ -275,6 +296,11 @@ target_link_libraries(objectica PRIVATE obj_core obj_frame obj_calib
 target_compile_definitions(objectica PRIVATE
     OBJ_INSTALL_DATA_DIR="${CMAKE_INSTALL_PREFIX}/share/objectica"
     OBJ_SOURCE_CONFIG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/config")
+
+if(OBJ_WITH_DB)
+    target_link_libraries(objectica PRIVATE obj_store)
+    target_compile_definitions(objectica PRIVATE OBJ_WITH_DB)
+endif()
 
 install(TARGETS objectica RUNTIME DESTINATION bin)
 install(FILES config/dialects.json config/ades_values.json
@@ -334,6 +360,16 @@ if(OBJ_BUILD_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/config/ades_values.json
             ${CMAKE_CURRENT_BINARY_DIR})
     endforeach()
+    # The database layer. Its server tests run only when OBJ_TEST_DB names
+    # a database whose name ends in _test, which they empty.
+    if(OBJ_WITH_DB)
+        add_executable(store_test tests/store_test.cpp)
+        target_include_directories(store_test PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+        target_link_libraries(store_test PRIVATE obj_store)
+        add_test(NAME store_test COMMAND store_test
+            ${CMAKE_CURRENT_BINARY_DIR})
+    endif()
     # The downloader against a web server inside the test, on loopback.
     add_executable(download_test tests/download_test.cpp)
     target_include_directories(download_test PRIVATE
@@ -415,6 +451,7 @@ if(OBJ_BUILD_TESTS)
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/workflow_test
             -DDIALECTS=${CMAKE_CURRENT_SOURCE_DIR}/config/dialects.json
             -DWITH_ASSIST=${OBJ_WITH_ASSIST}
+            -DWITH_DB=${OBJ_WITH_DB}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selection_workflow.cmake)
     # Every function has a comment directly before it. Needs only a
     # Python 3 interpreter; without one the check is left out.
