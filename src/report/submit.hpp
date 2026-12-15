@@ -1,10 +1,11 @@
 // ---------------------------------------------------------------------------
 // Author:        David Gilinsky
 // File:          src/report/submit.hpp
-// Purpose:       Posting a report to the Minor Planet Center's test
-//                endpoint, and the record of what was posted.
+// Purpose:       Posting a report to the Minor Planet Center: its test
+//                endpoint, and its live one behind 2 locks; and the
+//                record of what was posted.
 // Created:       2026-12-13
-// Last Modified: 2026-12-13
+// Last Modified: 2026-12-15
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -18,9 +19,20 @@
 // commands listed above for testing purposes", and "The test script runs
 // the same basic checks as the functional script."
 //
-// Only the test endpoints are built. The live ones (.../submit_xml and
-// .../submit_psv) are not in this code at all: requirement R-508 puts them
-// behind 2 locks that do not exist yet.
+// The live addresses, from the same page: "For ADES XML formatted
+// measurements: curl https://minorplanetcenter.net/submit_xml" and "For
+// ADES PSV formatted measurements: curl
+// https://minorplanetcenter.net/submit_psv". They are used in 1 function
+// only, submit_live, which sends nothing unless both locks of requirement
+// R-508 are open for the very text it is given: live submission is
+// enabled, and an approval names that text by its SHA-256. The function
+// works the checksum out itself from the text it is about to send; the
+// caller cannot vouch for it.
+//
+// Stand-ins. The addresses can be replaced, for tests and rehearsals, by
+// a root of the caller's own. To keep a rehearsal from reaching the MPC by
+// a half-made configuration, submit_live refuses when the test address is
+// a stand-in and the live one is not.
 //
 // What an answer means: the MPC's tutorial shows a submission ID returned
 // for text that is no report at all, and says "the assignment of a
@@ -51,6 +63,9 @@ struct Submit_request {
     std::string object_type;    // "obj_type"; empty to send none
     // The root the form's name is added to; empty for the MPC's.
     std::string test_root;
+    // The same for the live endpoint (.../submit_xml or .../submit_psv is
+    // added); empty for the MPC's.
+    std::string live_root;
     double timeout_s = 120.0;
 };
 
@@ -69,6 +84,27 @@ struct Submit_result {
 // the contact address or the content is empty, or the object type is not
 // 1 of the MPC's: the result then says why.
 Submit_result submit_to_test(Http &http, const Submit_request &request);
+
+// The address a report of that form is posted to for real. `live_root`
+// replaces the MPC's own address, for a stand-in; empty means the MPC's.
+std::string live_submit_url(Report_form form, const std::string &live_root);
+
+// The 2 locks on the live endpoint, as the caller found them.
+struct Live_permit {
+    // Lock 1: live submission is enabled in this installation's settings.
+    bool live_enabled = false;
+    // Lock 2: the SHA-256 of the text a person approved for the live
+    // endpoint; empty when there is no such approval.
+    std::string approved_sha256;
+};
+
+// Posts the report to the MPC's LIVE endpoint. Sends nothing, and says why
+// in `error`, unless live submission is enabled and the approved checksum
+// is the SHA-256 of `request.content`, worked out here; and when the test
+// address is a stand-in while the live one is not. Otherwise as
+// submit_to_test. Never throws.
+Submit_result submit_live(Http &http, const Submit_request &request,
+    const Live_permit &permit);
 
 // What is written down about a post: when, where, what (the file's name,
 // size and SHA-256 and its count of observations), and the answer. The

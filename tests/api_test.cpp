@@ -1309,6 +1309,10 @@ public:
         long status = 200;
         std::string answer = "[note]. Submission ID is "
             "2026-12-15T01:02:03.456_0000abcd";
+        std::vector<std::string> json_urls;
+        std::vector<std::string> json_bodies;
+        long json_status = 200;
+        std::string json_answer;
     };
     // A doorway writing to `log`.
     explicit Recording_doorway(Log *log) : log_(log) {}
@@ -1317,6 +1321,19 @@ public:
     post_form(const std::string &, const Form_fields &, double) override
     {
         return Http_response();
+    }
+    // Writes down a request with a JSON body, as the status interface is
+    // asked, and gives the status answer the log holds.
+    Http_response
+    send_json(const std::string &method, const std::string &url,
+        const std::string &body, double) override
+    {
+        log_->json_urls.push_back(method + " " + url);
+        log_->json_bodies.push_back(body);
+        Http_response out;
+        out.status = log_->json_status;
+        out.body = log_->json_answer;
+        return out;
     }
     // Writes the form down and gives the answer the log holds.
     Http_response
@@ -1516,12 +1533,13 @@ test_approve_and_send(Database &db, const Db_config &config,
     got = post(base + "/submit", test_endpoint);
     test::check(refused(got, 409, "has not been approved"),
         "send: not approved, 409");
-    // The live endpoint is not built.
+    // The live endpoint: with live submission off, as it is unless a
+    // person turned it on, nothing is approved or sent for it.
     got = post(base + "/approve", "{\"purpose\":\"live\"}");
-    test::check(refused(got, 409, "not built"),
-        "approve: for the live endpoint, refused");
+    test::check(refused(got, 409, "not enabled"),
+        "approve: for the live endpoint with live submission off");
     got = post(base + "/submit", "{\"endpoint\":\"live\"}");
-    test::check(refused(got, 409, "not built"),
+    test::check(refused(got, 409, "has not been approved"),
         "send: to the live endpoint, refused");
     test::check(log.urls.empty(), "nothing has been sent so far");
 
@@ -1740,6 +1758,437 @@ test_approve_and_send(Database &db, const Db_config &config,
     db.execute("DELETE FROM user");
 }
 
+// The live endpoint, reached only through the stand-in doorway: nothing in
+// this test touches a network. Both locks must be open for the text sent,
+// and each is tried closed; an approval for the test endpoint does not
+// serve; a position already received live is not sent again; a half-made
+// rehearsal is refused; and what the MPC says of a submission is asked for
+// live submissions only, not more often than once a minute, and recorded.
+void
+test_live_sending(Database &db, const Db_config &config,
+    const std::string &work, const std::string &values_path)
+{
+    db.execute("DELETE FROM report");
+    db.execute("DELETE FROM frame_set");
+    db.execute("DELETE FROM user");
+    db.execute("DELETE FROM setting");
+    add_user(db, "ada", "the first password", 1000);
+    const std::string known_path = work + "/api_test_live_known.fits";
+    const std::string folder = work + "/api_test_live_reports";
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    const Fits_table table = whole_known_table(2, 4);
+    write_fits_table(known_path, Header(), {}, {}, table);
+    Night night;
+    night.field = "Field L";
+    night.rig = "rig-a";
+    night.night = "2026-01-01";
+    night.filter = "CLEAR";
+    night.label = night_label(night.field, night.night, night.filter,
+        night.rig);
+    night.program = "objectica test";
+    for (int i = 0; i < 4; ++i) {
+        Night_frame f;
+        f.name = "f" + std::to_string(i) + ".fits";
+        f.table_name = "f" + std::to_string(i) + ".sky.fits";
+        f.table_path = "/invented/" + f.table_name;
+        f.table_sha256 = std::string(64, 'a');
+        f.solution.solved = true;
+        night.frames.push_back(f);
+    }
+    night.known = known_rows(table);
+    night.known_path = known_path;
+    night.known_sha256 = sha256_of_file(known_path);
+    record_night(db, night);
+    Report_context reports;
+    reports.observatory = parse_observatory(R"({
+      "report": {"submitter": "E. X. Ample", "observers": ["E. X. Ample"],
+        "measurers": ["E. X. Ample"], "position_source": "GPS"},
+      "sites": [{"name": "Example Ridge", "latitude_deg": 31.5,
+        "longitude_deg": -111.25, "elevation_m": 700.4}],
+      "rigs": [{"name": "rig-a", "site": "Example Ridge",
+        "time": {"random_uncertainty_s": 0.1,
+          "systematic_uncertainty_s": 0.5},
+        "telescope": {"design": "Refractor", "aperture_m": 0.15,
+          "f_ratio": 8.5, "detector": "CMOS", "mode": "CMO"}}]
+    })");
+    reports.values = load_ades_values(values_path);
+    reports.folder = folder;
+    reports.software = "Objectica test";
+    const Db_rows tracks = db.query("SELECT id FROM track");
+    for (const auto &row : tracks.rows) {
+        Review_request r;
+        r.kind = "track";
+        r.id = std::atoll(row.at(0)->c_str());
+        r.decision = "accept";
+        r.user = "ada";
+        record_review(db, r);
+    }
+    // A report recorded as valid, as if the schema had passed.
+    const auto build = [&] {
+        Report_asked asked;
+        asked.user = "ada";
+        const Report_built built = build_report_from_store(db, reports,
+            asked);
+        db.execute("UPDATE report SET state = 'valid' WHERE id = ?",
+            {std::to_string(built.id)});
+        return std::to_string(built.id);
+    };
+
+    Recording_doorway::Log log;
+    Send_context sending;
+    sending.http = [&log] {
+        return std::unique_ptr<Http>(new Recording_doorway(&log));
+    };
+    sending.contact = "invented-address@example.invalid";
+    sending.software = "Objectica test";
+    // No stand-in roots: the MPC's own addresses are asked for, and the
+    // doorway writes them down and goes nowhere.
+
+    const httplib::Headers mark = {{"X-Objectica-Request", "1"}};
+    const auto serve_with = [&](const Send_context &context,
+        const std::function<void(httplib::Client &,
+        const httplib::Headers &)> &body) {
+        Review_server server([config] {
+            return std::make_unique<Database>(config);
+        }, "objectica test");
+        server.set_reports(reports);
+        server.set_sending(context);
+        const int port = server.bind("127.0.0.1", 0);
+        std::thread serving([&server] {
+            server.serve();
+        });
+        httplib::Client client("127.0.0.1", port);
+        for (int i = 0; i < 200 && !client.Get("/api/health"); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        auto got = client.Post("/api/login", mark,
+            "{\"user\":\"ada\",\"password\":\"the first password\"}",
+            "application/json");
+        const std::string set_cookie =
+            got ? got->get_header_value("Set-Cookie") : "";
+        const httplib::Headers signed_in = {{"X-Objectica-Request", "1"},
+            {"Cookie", set_cookie.substr(0, set_cookie.find(';'))}};
+        body(client, signed_in);
+        server.stop();
+        serving.join();
+    };
+    const auto refused = [](const httplib::Result &result, int status,
+        const std::string &words) {
+        return result && result->status == status &&
+            Json::parse(result->body).at("error").get<std::string>().find(
+            words) != std::string::npos;
+    };
+    const std::string test_purpose = "{\"purpose\":\"test\"}";
+    const std::string live_purpose = "{\"purpose\":\"live\"}";
+    const std::string test_endpoint = "{\"endpoint\":\"test\"}";
+    const std::string live_endpoint = "{\"endpoint\":\"live\"}";
+    const std::string live_on =
+        "{\"name\":\"mpc.live_enabled\",\"on\":true}";
+    const std::string live_off =
+        "{\"name\":\"mpc.live_enabled\",\"on\":false}";
+    const std::string id = build();
+    const std::string base = "/api/reports/" + id;
+    std::string live_submission;
+
+    serve_with(sending, [&](httplib::Client &client,
+        const httplib::Headers &signed_in) {
+        const auto post = [&](const std::string &path,
+            const std::string &body) {
+            return client.Post(path, signed_in, body, "application/json");
+        };
+        // Lock 1 is off unless turned on, and is changed only signed in.
+        auto got = client.Get("/api/settings");
+        Json settings = Json::parse(got->body).at("settings");
+        test::check(settings.size() == 1 &&
+            settings[0].at("name") == "mpc.live_enabled" &&
+            settings[0].at("on") == false &&
+            settings[0].at("changed").is_null(),
+            "settings: live submission is off and was never set");
+        got = client.Post("/api/settings", mark, live_on,
+            "application/json");
+        test::check(got && got->status == 401,
+            "settings: not signed in, 401");
+        for (const char *body : {"{}", "{\"name\":\"mpc.live_enabled\"}",
+            "{\"name\":\"mpc.live_enabled\",\"on\":\"yes\"}",
+            "{\"name\":\"no.such.setting\",\"on\":true}"}) {
+            got = post("/api/settings", body);
+            test::check(got && got->status == 400,
+                std::string("settings: 400 for '") + body + "'");
+        }
+        test::check(*db.one("SELECT COUNT(*) FROM setting") == "0",
+            "settings: nothing changed by the refused requests");
+
+        // With lock 1 off: no approval for live, and no sending.
+        post(base + "/approve", test_purpose);
+        got = post(base + "/approve", live_purpose);
+        test::check(refused(got, 409, "not enabled"),
+            "lock 1 off: no approval for the live endpoint");
+        got = post(base + "/submit", live_endpoint);
+        test::check(refused(got, 409, "has not been approved"),
+            "lock 1 off: an approval for the test endpoint does not serve");
+
+        got = post("/api/settings", live_on);
+        test::check(got && got->status == 200 &&
+            Json::parse(got->body).at("on") == true,
+            "settings: live submission turned on");
+        test::check(*db.one("SELECT COUNT(*) FROM audit WHERE action ="
+            " 'setting changed' AND detail = 'now true'") == "1",
+            "settings: the change is in the audit trail");
+        got = client.Get("/api/settings");
+        test::check(Json::parse(got->body).at("settings")[0].at("changed")
+            .get<std::string>().rfind("ada at ", 0) == 0,
+            "settings: and says who made it");
+
+        // Lock 1 on, but the test endpoint has not received this text.
+        got = post(base + "/approve", live_purpose);
+        test::check(refused(got, 409, "test endpoint has not received"),
+            "lock 2: no live approval before the test endpoint has it");
+        got = post(base + "/submit", live_endpoint);
+        test::check(refused(got, 409, "has not been approved"),
+            "lock 2: and so no sending");
+        test::check(log.urls.empty(), "nothing has left so far");
+        got = client.Get(base);
+        test::check(Json::parse(got->body).at("sending")
+            .at("test_received") == false,
+            "page: told the test endpoint does not have it yet");
+
+        // To the test endpoint, then approved for live, then sent.
+        got = post(base + "/submit", test_endpoint);
+        test::check(got && got->status == 200 && log.urls.size() == 1 &&
+            log.urls[0] == "https://minorplanetcenter.net/submit_psv_test",
+            "test: sent to the test address");
+        got = post(base + "/submit", live_endpoint);
+        test::check(refused(got, 409, "has not been approved"),
+            "lock 2: received by the test endpoint is not an approval");
+        got = client.Get(base);
+        Json page = Json::parse(got->body).at("sending");
+        test::check(page.at("live_enabled") == true &&
+            page.at("test_received") == true,
+            "page: told that lock 1 is on and the test endpoint has it");
+        got = post(base + "/approve", live_purpose);
+        test::check(got && got->status == 200, "lock 2: approved for live");
+
+        // Lock 1 turned off again after the approval: nothing is sent.
+        post("/api/settings", live_off);
+        got = post(base + "/submit", live_endpoint);
+        test::check(refused(got, 409, "not enabled"),
+            "lock 1 turned off after the approval: refused");
+        test::check_eq(log.urls.size(), std::size_t(1),
+            "and nothing more has left");
+        post("/api/settings", live_on);
+
+        // A live sending the MPC did not receive is recorded as such and
+        // does not stand in the way of trying again.
+        log.status = 500;
+        log.answer = "an invented failure";
+        got = post(base + "/submit", live_endpoint);
+        test::check(got && got->status == 200 &&
+            Json::parse(got->body).at("received") == false,
+            "live: an answer that is not a success is not received");
+        test::check(*db.one("SELECT COUNT(*) FROM submission WHERE"
+            " endpoint = 'live' AND received = 0") == "1",
+            "live: and is recorded as not received");
+        log.status = 200;
+
+        log.answer = "[note]. Submission ID is "
+            "2026-12-15T04:05:06.789_0000LIVE";
+        got = post(base + "/submit", live_endpoint);
+        test::check(got && got->status == 200 &&
+            Json::parse(got->body).at("received") == true,
+            "live: after a sending that was not received, it is sent");
+        test::check_eq(log.urls.size(), std::size_t(3),
+            "live: 1 request more");
+        if (log.urls.size() == 3) {
+            test::check_eq(log.urls[2],
+                std::string("https://minorplanetcenter.net/submit_psv"),
+                "live: to the live address, as the MPC's page gives it");
+            test::check_eq(sha256_of(field_of(log.forms[2], "source")),
+                *db.one("SELECT sha256 FROM approval WHERE report_id = ?"
+                " AND purpose = 'live'", {id}),
+                "live: the bytes sent are the bytes approved for live");
+        }
+        const Db_rows row = db.query("SELECT id, endpoint, received, mpc_id"
+            " FROM submission WHERE report_id = ? AND endpoint = 'live' AND"
+            " received = 1", {id});
+        test::check(row.rows.size() == 1 && *row.rows[0][2] == "1" &&
+            *row.rows[0][3] == "2026-12-15T04:05:06.789_0000LIVE",
+            "live: recorded with the MPC's ID");
+        live_submission = row.rows.empty() ? "0" : *row.rows[0][0];
+        test::check(*db.one("SELECT COUNT(*) FROM audit WHERE action ="
+            " 'report sent to live'") == "2",
+            "live: both sendings are in the audit trail");
+
+        // The same report, and another holding the same positions, are
+        // not sent live again.
+        got = post(base + "/submit", live_endpoint);
+        test::check(refused(got, 409, "already been received"),
+            "resend: the same report is refused");
+        const std::string twin = build();
+        post("/api/reports/" + twin + "/approve", test_purpose);
+        post("/api/reports/" + twin + "/submit", test_endpoint);
+        got = post("/api/reports/" + twin + "/approve", live_purpose);
+        test::check(refused(got, 409, "already been received"),
+            "resend: another report of the same positions is refused");
+        got = post("/api/reports/" + twin + "/submit", live_endpoint);
+        test::check(got && got->status == 409,
+            "resend: and cannot be sent");
+        int live_posts = 0;
+        for (const std::string &url : log.urls) {
+            live_posts += url == "https://minorplanetcenter.net/submit_psv";
+        }
+        test::check_eq(live_posts, 2,
+            "resend: 2 live requests in all have left, 1 not received");
+
+        // What the MPC says of it.
+        const std::string ask = "/api/submissions/" + live_submission +
+            "/status";
+        got = client.Post(ask, mark, "{}", "application/json");
+        test::check(got && got->status == 401, "status: not signed in, 401");
+        log.json_answer = "{\"accepted\": true, \"pipeline_entry_time\":"
+            " \"2026-12-15T04:06:00.696565+00:00\", \"fault_events\": []}";
+        got = post(ask, "{}");
+        test::check(got && got->status == 200 &&
+            Json::parse(got->body).at("known") == true &&
+            Json::parse(got->body).at("accepted") == true,
+            "status: asked, and accepted");
+        test::check(log.json_urls.size() == 1 && log.json_urls[0] ==
+            "GET https://data.minorplanetcenter.net/api/submission-status" &&
+            Json::parse(log.json_bodies[0]).at("submission_id") ==
+            "2026-12-15T04:05:06.789_0000LIVE",
+            "status: a GET of the status address with the MPC's ID");
+        const Db_rows status = db.query("SELECT http_status, accepted,"
+            " pipeline_entry_time, user_name FROM submission_status");
+        test::check(status.rows.size() == 1 && *status.rows[0][0] == "200" &&
+            *status.rows[0][1] == "1" && status.rows[0][2]->rfind(
+            "2026-12-15T04:06:00", 0) == 0 && *status.rows[0][3] == "ada",
+            "status: recorded as it was answered");
+        got = post(ask, "{}");
+        test::check(refused(got, 409, "less than 60 seconds"),
+            "status: not asked again within a minute");
+        test::check_eq(log.json_urls.size(), std::size_t(1),
+            "status: and no second request left");
+        got = client.Get(base);
+        page = Json::parse(got->body).at("sending");
+        bool shown = false;
+        for (const Json &s : page.at("submissions")) {
+            if (s.at("endpoint") == "live") {
+                shown = !s.at("status_asked").is_null() &&
+                    s.at("status_asked").at("accepted") == true;
+            } else {
+                test::check(s.at("status_asked").is_null(),
+                    "page: a test submission has no status");
+            }
+        }
+        test::check(shown, "page: the live submission shows the answer");
+        // A rejection with its reasons, and an ID the MPC does not know.
+        db.execute("UPDATE submission_status SET asked_at = asked_at -"
+            " INTERVAL 2 MINUTE");
+        log.json_answer = "{\"accepted\": false, \"pipeline_entry_time\":"
+            " null, \"fault_events\": [{\"message\": \"ingest failed\","
+            " \"phase\": 2, \"failure_code\": 7}]}";
+        got = post(ask, "{}");
+        test::check(got && Json::parse(got->body).at("accepted") == false,
+            "status: a rejection is told as one");
+        test::check(db.one("SELECT faults FROM submission_status ORDER BY"
+            " id DESC LIMIT 1")->find("ingest failed") != std::string::npos,
+            "status: with the MPC's reasons kept");
+        db.execute("UPDATE submission_status SET asked_at = asked_at -"
+            " INTERVAL 2 MINUTE");
+        log.json_status = 404;
+        log.json_answer = "not found";
+        got = post(ask, "{}");
+        test::check(got && got->status == 200 &&
+            Json::parse(got->body).at("known") == false,
+            "status: an ID the MPC does not know is told as unknown");
+        // Only live submissions can be asked about.
+        const std::string test_submission = *db.one("SELECT id FROM"
+            " submission WHERE endpoint = 'test' LIMIT 1");
+        got = post("/api/submissions/" + test_submission + "/status", "{}");
+        test::check(refused(got, 409, "only a submission to the live"),
+            "status: a test submission cannot be asked about");
+        got = post("/api/submissions/999999/status", "{}");
+        test::check(got && got->status == 404,
+            "status: unknown submission, 404");
+    });
+
+    // A rehearsal half made: the test address a stand-in, the live and
+    // status addresses the MPC's own. Live sending and status asking are
+    // refused; nothing leaves.
+    db.execute("DELETE FROM submission");
+    db.execute("DELETE FROM approval");
+    Send_context half = sending;
+    half.test_root = "http://stand-in.invalid";
+    const std::size_t before = log.urls.size();
+    const std::size_t asked_before = log.json_urls.size();
+    serve_with(half, [&](httplib::Client &client,
+        const httplib::Headers &signed_in) {
+        const auto post = [&](const std::string &path,
+            const std::string &body) {
+            return client.Post(path, signed_in, body, "application/json");
+        };
+        post(base + "/approve", test_purpose);
+        post(base + "/submit", test_endpoint);
+        auto got = post(base + "/approve", live_purpose);
+        test::check(got && got->status == 200,
+            "half rehearsal: the live approval is a record and is given");
+        got = post(base + "/submit", live_endpoint);
+        test::check(refused(got, 409, "stand-in"),
+            "half rehearsal: live sending is refused");
+        test::check(log.urls.size() == before + 1 && log.urls.back() ==
+            "http://stand-in.invalid/submit_psv_test",
+            "half rehearsal: only the test stand-in was reached");
+    });
+    // A whole rehearsal: every address a stand-in, and the live sending
+    // goes to the stand-in.
+    Send_context whole = half;
+    whole.live_root = "http://stand-in.invalid";
+    whole.status_url = "http://stand-in.invalid/status";
+    serve_with(whole, [&](httplib::Client &client,
+        const httplib::Headers &signed_in) {
+        const auto post = [&](const std::string &path,
+            const std::string &body) {
+            return client.Post(path, signed_in, body, "application/json");
+        };
+        auto got = post(base + "/submit", live_endpoint);
+        test::check(got && got->status == 200 && log.urls.back() ==
+            "http://stand-in.invalid/submit_psv",
+            "whole rehearsal: the live sending goes to the stand-in");
+        const std::string sent = *db.one("SELECT id FROM submission WHERE"
+            " endpoint = 'live' ORDER BY id DESC LIMIT 1");
+        log.json_status = 200;
+        log.json_answer = "{\"accepted\": true, \"fault_events\": []}";
+        got = post("/api/submissions/" + sent + "/status", "{}");
+        test::check(got && got->status == 200 && log.json_urls.back() ==
+            "GET http://stand-in.invalid/status",
+            "whole rehearsal: the status is asked of the stand-in");
+    });
+    // With the status address alone left as the MPC's, asking is refused.
+    Send_context no_status = whole;
+    no_status.status_url.clear();
+    db.execute("DELETE FROM submission_status");
+    serve_with(no_status, [&](httplib::Client &client,
+        const httplib::Headers &signed_in) {
+        const std::string sent = *db.one("SELECT id FROM submission WHERE"
+            " endpoint = 'live' ORDER BY id DESC LIMIT 1");
+        const std::size_t asked = log.json_urls.size();
+        const auto got = client.Post("/api/submissions/" + sent + "/status",
+            signed_in, "{}", "application/json");
+        test::check(refused(got, 409, "stand-in"),
+            "half rehearsal: status asking is refused");
+        test::check_eq(log.json_urls.size(), asked, "and nothing was asked");
+    });
+    test::check(log.json_urls.size() == asked_before + 1,
+        "in all, 1 status request went to a stand-in");
+
+    std::remove(known_path.c_str());
+    std::filesystem::remove_all(folder, ec);
+    db.execute("DELETE FROM report");
+    db.execute("DELETE FROM frame_set");
+    db.execute("DELETE FROM user");
+    db.execute("DELETE FROM setting");
+}
+
 // The review pages are given out as files of 1 folder and nothing outside
 // it: the index at "/", each file with its kind, a policy header that
 // lets a page load only from this server, 404 for what is not there and
@@ -1903,6 +2352,7 @@ main(int argc, char **argv)
         if (argc > 4) {
             test_reports(db, config, work, argv[4]);
             test_approve_and_send(db, config, work, argv[4]);
+            test_live_sending(db, config, work, argv[4]);
         }
         empty_database(db);
     } catch (const std::exception &e) {

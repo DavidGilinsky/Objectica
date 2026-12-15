@@ -23,6 +23,7 @@
 #include "api_queries.hpp"
 #include "frame_pictures.hpp"
 #include "review_store.hpp"
+#include "settings.hpp"
 #include "httplib.h"
 #include "json.hpp"
 
@@ -642,6 +643,91 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
                 out["mpc_id"] = sent->mpc_id.empty() ? Json(nullptr) :
                     Json(sent->mpc_id);
                 out["error"] = sent->error;
+                response.set_content(out.dump(), "application/json");
+            } catch (const Send_refused &e) {
+                refuse(response, 409, e.what());
+            }
+        });
+
+    // The settings: each name, whether it is on, and who changed it last.
+    server.Get("/api/settings",
+        [impl](const httplib::Request &, httplib::Response &response) {
+            const std::unique_ptr<Database> db = impl->open();
+            Json list = Json::array();
+            for (const std::string &name : setting_names()) {
+                const std::string changed = setting_changed(*db, name);
+                list.push_back({{"name", name},
+                    {"on", setting_on(*db, name)},
+                    {"changed", changed.empty() ? Json(nullptr) :
+                    Json(changed)}});
+            }
+            Json out;
+            out["settings"] = std::move(list);
+            response.set_content(out.dump(), "application/json");
+        });
+    server.Post("/api/settings",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            if (!post_allowed(request, response, impl->port)) {
+                return;
+            }
+            const std::unique_ptr<Database> db = impl->open();
+            const std::optional<std::string> user =
+                session_user(*db, cookie_token(request));
+            if (!user) {
+                refuse(response, 401, "sign in to change a setting");
+                return;
+            }
+            const std::optional<Json> body = body_object(request);
+            const std::string name =
+                body ? text_member(*body, "name") : std::string();
+            if (!body || !body->contains("on") ||
+                !(*body)["on"].is_boolean()) {
+                refuse(response, 400, "give a name and on: true or false");
+                return;
+            }
+            const bool on = (*body)["on"].get<bool>();
+            try {
+                set_setting(*db, name, on, *user);
+            } catch (const std::invalid_argument &e) {
+                refuse(response, 400, e.what());
+                return;
+            }
+            Json out;
+            out["name"] = name;
+            out["on"] = setting_on(*db, name);
+            response.set_content(out.dump(), "application/json");
+        });
+    // What became of a live submission, asked of the MPC.
+    server.Post(R"(/api/submissions/(\d+)/status)",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            if (!post_allowed(request, response, impl->port)) {
+                return;
+            }
+            if (!impl->sending) {
+                refuse(response, 503, "sending is not set up in this "
+                    "server");
+                return;
+            }
+            const std::unique_ptr<Database> db = impl->open();
+            const std::optional<std::string> user =
+                session_user(*db, cookie_token(request));
+            if (!user) {
+                refuse(response, 401, "sign in to ask the MPC");
+                return;
+            }
+            try {
+                const std::optional<Status_answer> said =
+                    ask_submission_status(*db, impl->send_context,
+                    id_of(request.matches[1]), *user);
+                if (!said) {
+                    refuse(response, 404, "no submission has that id");
+                    return;
+                }
+                Json out;
+                out["http_status"] = said->http_status;
+                out["known"] = said->known;
+                out["accepted"] = said->accepted;
+                out["error"] = said->error;
                 response.set_content(out.dump(), "application/json");
             } catch (const Send_refused &e) {
                 refuse(response, 409, e.what());

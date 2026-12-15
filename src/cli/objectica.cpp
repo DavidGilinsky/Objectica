@@ -7488,8 +7488,15 @@ cmd_serve(int argc, char **argv)
         sending.contact = contact_env != nullptr && *contact_env != '\0' ?
             contact_env : obs.mpc.contact;
         sending.test_root = obs.mpc.submit_test_root;
+        sending.live_root = obs.mpc.submit_live_root;
+        sending.status_url = obs.mpc.submission_status_url;
         sending.software = "Objectica " OBJECTICA_VERSION;
         server.set_sending(sending);
+        if (!sending.test_root.empty() || !sending.live_root.empty()) {
+            std::fprintf(stderr, "objectica serve: reports are sent to a "
+                "stand-in, not to the MPC (mpc.submit_test_root or "
+                "mpc.submit_live_root is set in the observatory file)\n");
+        }
         // The review pages: the folder named, the installed copy, then
         // the copy in the source tree this program was built from.
         std::string pages = pages_option;

@@ -41,12 +41,20 @@
 //                 files and records it; needs a session; 409 with the
 //                 reason when there is nothing to report
 //
-//   /api/reports/<id>/approve  {"purpose": "test"}: records the signed-in
+//   /api/reports/<id>/approve  {"purpose": "test" or "live"}: records the signed-in
 //                 person's approval to send that report's text, named by
 //                 its SHA-256
-//   /api/reports/<id>/submit   {"endpoint": "test"}: sends the approved
-//                 report to the MPC's test endpoint and records what came
-//                 back; 409 with the reason when it may not be sent
+//   /api/reports/<id>/submit   {"endpoint": "test" or "live"}: sends the
+//                 approved report and records what came back; 409 with the
+//                 reason when it may not be sent. "live" needs live
+//                 submission enabled and an approval for the live endpoint
+//   /api/settings  {"name": "mpc.live_enabled", "on": true or false}:
+//                 turns a setting on or off; needs a session
+//   /api/submissions/<id>/status   asks the MPC what became of a live
+//                 submission and records the answer
+//
+// GET /api/settings gives each setting, whether it is on, and who changed
+// it last.
 //
 // and GET /api/session says who is signed in: {"user": name or null},
 // GET /api/reports lists the reports built, and GET /api/reports/<id>

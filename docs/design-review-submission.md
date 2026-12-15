@@ -8,7 +8,7 @@
                  the order of building.
   Created:       2026-12-14
   Last Modified: 2026-12-15
-  Version:       0.10 (draft; decisions made, steps 1 to 6 and 7a of 9 built)
+  Version:       0.11 (draft; decisions made, steps 1 to 7 of 9 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -890,7 +890,84 @@ the changed file and the approval still does not. The fault that was not
 applied, a night with no decision on record counting as accepted, was
 then missed too, and has a test now.
 
+### As built (step 7b, 2026-12-15)
+
+The second part of step 7: the MPC's live endpoint, behind the 2 locks of
+section 8.2. David's instruction for this step (2026-12-15) was that the
+live address is never used in a test or a trial, and it was not: no
+request of this step went to the MPC, live or test.
+
+- **The live addresses** (`submit_xml`, `submit_psv`; saved page
+  `evidence/mpc/docs__mpc-ops-docs_observations_command-line-submissions.html`) are in 1
+  function, `submit_live` in `src/report/submit.cpp`. It is handed a
+  permit (whether live submission is enabled, and the SHA-256 that was
+  approved), computes the SHA-256 of the text it is asked to send itself,
+  and sends nothing unless the permit is enabled and the 2 checksums
+  agree. A caller cannot open either lock by saying it is open.
+- **Lock 1** is the setting `mpc.live_enabled` in the `setting` table
+  (`src/store/settings.cpp`), absent and so off when installed. A
+  signed-in person changes it on the Reports page; each change is in the
+  audit trail with who made it. It is read from the database at the
+  moment of approving and again at the moment of sending.
+- **Lock 2** is an approval for "live", separate from an approval for
+  "test". It is given only when lock 1 is open, the MPC's test endpoint
+  has received this same text (by its SHA-256), and the report has not
+  already been received by the live endpoint. An approval for the test
+  endpoint does not serve for live.
+- **Resends refused.** A report is not approved or sent live while any of
+  its positions (the same object at the same UTC) is in a report the live
+  endpoint received, whether that is the same report or another. A live
+  sending that was not received (no answer, or an answer that is not a
+  success) does not block another try.
+- **Status** (migration step 6, `submission_status`). `POST
+  /api/submissions/<id>/status` asks the MPC's submission status
+  interface about 1 live submission that was received and has an MPC
+  submission ID, by GET with a JSON body as the saved page describes, and
+  records the answer (HTTP status, `accepted`, the pipeline entry time,
+  fault events, the text as it came) and who asked. The saved page states
+  no limit on how often it may be asked; Objectica's own limit is once in
+  60 seconds a submission. Status is asked when a person asks, from the
+  report's page; nothing polls on a timer until the daemon of milestone 7.
+- **Rehearsing without the MPC.** `mpc.submit_live_root` and
+  `mpc.submission_status_url` in the observatory file name stand-ins, as
+  `mpc.submit_test_root` does for the test endpoint. An installation
+  whose test address is a stand-in while the live or status address is
+  not is refused at sending and at asking: a half-made rehearsal would
+  otherwise reach the MPC. `serve` says at start when stand-ins are set.
+- **Server paths**: `GET /api/settings`, `POST /api/settings`,
+  `POST /api/submissions/<id>/status`; approve and submit accept "live".
+  All 3 POSTs go through `post_allowed` and need a session.
+- **The pages**: the Reports page shows whether live submission is on,
+  with the switch for a signed-in person. A report's page offers the live
+  approval only after the test endpoint has the report, and the live
+  send button works only after ticking a box that names the report. Each
+  live submission has an "Ask the MPC" button and the answers on record.
+
+How the tests are kept from the MPC, beyond step 7a's doorway: the tests
+of `submit_live` (`tests/submit_test.cpp`) and of the server
+(`tests/api_test.cpp`) give a doorway that writes requests down and
+reaches no network, and the workflow test never asks for "live".
+
+Fault injection (`evidence/m4/live/`): all 23 faults are caught, each
+alone and through the recording doorway. The first pass caught 21. The 2
+it missed were a live sending that was not received standing in the way
+of another try, and the page being told the test endpoint has a report
+when it has not; each has a test now, and the second pass caught both.
+
+Where it differs from sections 8.2 to 8.4:
+
+- Section 8.3's refusal of a position already sent is of the whole
+  report holding it; the page does not offer to send the rest.
+- Section 8.4 says status is asked at intervals. It is asked on demand.
+- An application report that fails the application's rules is not valid,
+  so it is refused as any invalid report is; there is no "not an
+  application" override on the page.
+
 ## 13. Open questions
+
+- A corrected position must be sent again, which the refusal of resends
+  now prevents. How the MPC wants a correction sent has not been read
+  from a saved source, and nothing for it is built.
 
 - Whether the MPC's test endpoint checks a report's content at all. It has
   returned a receipt and nothing more (**observed**, 2026-12-14).

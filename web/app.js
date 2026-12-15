@@ -951,6 +951,49 @@ async function showReports() {
         nodes.push(el('p', {class: 'notice',
             text: 'Sign in, top right, to build a report.'}));
     }
+    // Lock 1 of the 2 on the live endpoint: whether this installation may
+    // send to the Minor Planet Center for real at all.
+    const settings = (await ask('/api/settings')).settings;
+    const live = settings.find(s => s.name === 'mpc.live_enabled');
+    const lock = el('section', {class: 'decide',
+        'aria-label': 'Live submission'});
+    const drawLock = () => {
+        const nodes2 = [el('strong', {text: 'Live submission: '}),
+            live.on ? tag('enabled', 'warn') : tag('off', 'good'),
+            el('p', {class: 'hint', text: live.on
+                ? 'A report approved for the live endpoint can be sent ' +
+                  'to the Minor Planet Center. Each report still needs ' +
+                  'its own approval.'
+                : 'Nothing can be sent to the Minor Planet Center\'s ' +
+                  'live endpoint. Reports can still go to its test ' +
+                  'endpoint.'})];
+        if (live.changed) {
+            nodes2.push(el('p', {class: 'hint',
+                text: 'Last changed by ' + live.changed + ' UTC.'}));
+        }
+        if (signedIn) {
+            const said2 = el('p', {class: 'said', role: 'status'});
+            const flip = el('button', {type: 'button', text: live.on
+                ? 'Turn live submission off' : 'Enable live submission'});
+            flip.addEventListener('click', async () => {
+                try {
+                    const now = await send('/api/settings',
+                        {name: live.name, on: !live.on});
+                    live.on = now.on;
+                    live.changed = signedIn + ' just now';
+                    drawLock();
+                } catch (failure) {
+                    said2.textContent = failure.message;
+                }
+            });
+            nodes2.push(el('div', {class: 'row'}, flip), said2);
+        }
+        lock.replaceChildren(...nodes2);
+    };
+    if (live) {
+        drawLock();
+        nodes.push(lock);
+    }
     if (data.reports.length === 0) {
         nodes.push(el('p', {class: 'muted', text: 'No report has been ' +
             'built yet.'}));
@@ -1010,6 +1053,10 @@ async function showReport(id) {
     const sendSaid = el('p', {class: 'said', role: 'status'});
     const approvedForTest = sending.approvals.some(a =>
         a.purpose === 'test' && a.sha256 === r.psv_sha256);
+    const approvedForLive = sending.approvals.some(a =>
+        a.purpose === 'live' && a.sha256 === r.psv_sha256);
+    const receivedLive = sending.submissions.some(s =>
+        s.endpoint === 'live' && s.received);
     if (sending.fault) {
         sendPanel.append(el('p', {}, tag('cannot be sent', 'bad'),
             ' ' + sending.fault + '.'));
@@ -1028,7 +1075,45 @@ async function showReport(id) {
                 button.disabled = false;
             }
         };
-        if (!approvedForTest) {
+        if (receivedLive) {
+            sendPanel.append(el('p', {}, tag('sent', 'good'),
+                ' The Minor Planet Center\'s live endpoint has received ' +
+                'this report. It is not sent twice.'));
+        } else if (sending.test_received && !sending.live_enabled) {
+            sendPanel.append(el('p', {}, tag('test only', 'good'),
+                ' The test endpoint has received this report. Live ' +
+                'submission is off in this installation; it is turned on ' +
+                'from the Reports page.'));
+        } else if (sending.test_received && !approvedForLive) {
+            const approve = el('button', {type: 'button', class: 'main',
+                text: 'Approve for the LIVE endpoint'});
+            approve.addEventListener('click', () => act('/api/reports/' +
+                r.id + '/approve', {purpose: 'live'}, approve));
+            sendPanel.append(el('div', {class: 'row'}, approve),
+                el('p', {class: 'hint', text: 'The test endpoint has ' +
+                    'received this report. This approval, recorded with ' +
+                    'your name against this exact text, allows it to be ' +
+                    'sent to the Minor Planet Center for real. It sends ' +
+                    'nothing by itself.'}));
+        } else if (sending.test_received && approvedForLive) {
+            // A deliberate step: the button works only once the box
+            // beside it has been ticked.
+            const meant = el('input', {type: 'checkbox'});
+            const post = el('button', {type: 'button', class: 'main',
+                disabled: true, text: 'Send to the Minor Planet Center'});
+            meant.addEventListener('change', () => {
+                post.disabled = !meant.checked;
+            });
+            post.addEventListener('click', () => act('/api/reports/' +
+                r.id + '/submit', {endpoint: 'live'}, post));
+            sendPanel.append(el('p', {}, tag('live', 'warn'),
+                ' This sends the report to the Minor Planet Center for ' +
+                'real, with the contact address set for this server. It ' +
+                'cannot be taken back.'),
+                el('div', {class: 'row'},
+                    el('label', {}, meant, 'I mean to send report ' + r.id +
+                        ' to the Minor Planet Center'), post));
+        } else if (!approvedForTest) {
             const approve = el('button', {type: 'button', class: 'main',
                 text: 'Approve for the test endpoint'});
             approve.addEventListener('click', () => act('/api/reports/' +
@@ -1046,8 +1131,7 @@ async function showReport(id) {
                 el('p', {class: 'hint', text: 'This posts the report, and ' +
                     'the contact address set for this server, to the ' +
                     'Minor Planet Center\'s test endpoint, which the MPC ' +
-                    'provides for trying a submission out. Sending to ' +
-                    'the live endpoint is not built yet.'}));
+                    'provides for trying a submission out.'}));
         }
     }
     sendPanel.append(sendSaid);
@@ -1074,6 +1158,45 @@ async function showReport(id) {
             {head: 'MPC submission ID', cell: s => s.mpc_id || '–'},
             {head: 'What came back', wrap: true,
                 cell: s => s.received ? s.answer : (s.error || s.answer)},
+            {head: 'What the MPC says of it', wrap: true, cell: s => {
+                // Only a live submission that was received can be asked
+                // about; the MPC keeps no status for the test endpoint's.
+                if (s.endpoint !== 'live' || !s.received || !s.mpc_id) {
+                    return '–';
+                }
+                const cell = el('span', {});
+                const st = s.status_asked;
+                if (st) {
+                    const verdict = st.http_status === 404
+                        ? tag('not known to the MPC', 'warn')
+                        : (st.accepted === true ? tag('accepted', 'good')
+                            : (st.accepted === false
+                                ? tag('not accepted', 'bad')
+                                : tag('no answer', 'warn')));
+                    cell.append(verdict, ' asked ' + st.at + ' UTC');
+                    for (const fault of st.faults || []) {
+                        cell.append(el('div', {class: 'muted',
+                            text: fault.message || JSON.stringify(fault)}));
+                    }
+                }
+                if (signedIn) {
+                    const asking = el('button', {type: 'button',
+                        class: 'small', text: 'Ask the MPC'});
+                    asking.addEventListener('click', async () => {
+                        asking.disabled = true;
+                        try {
+                            await send('/api/submissions/' + s.id +
+                                '/status');
+                            route();
+                        } catch (failure) {
+                            sendSaid.textContent = failure.message;
+                            asking.disabled = false;
+                        }
+                    });
+                    cell.append(' ', asking);
+                }
+                return cell;
+            }},
         ], sending.submissions));
         nodes.push(el('p', {class: 'hint', text: 'A submission ID is a ' +
             'receipt, not a verdict: the MPC gives one even to text that ' +

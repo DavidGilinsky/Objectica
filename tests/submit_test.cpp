@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "sha256.hpp"
 #include "submit.hpp"
 #include "test_util.hpp"
 
@@ -187,6 +188,134 @@ test_post()
         "the 8 object types of the MPC's form");
 }
 
+// The live endpoint is reached only with both locks open for the very text
+// sent: live submission enabled, and an approval naming that text by its
+// SHA-256, which the function works out itself. Everything else sends
+// nothing. With stand-in addresses the request goes to the stand-in; with
+// the test address a stand-in and the live one not, nothing is sent. The
+// doorway here reaches no network, so the MPC's own address is only ever
+// written down.
+void
+test_live()
+{
+    Submit_request request = good_request();
+    Live_permit open;
+    open.live_enabled = true;
+    open.approved_sha256 = sha256_of(request.content);
+
+    // The addresses, as the MPC's page gives them.
+    test::check_eq(live_submit_url(Report_form::Psv, ""),
+        std::string("https://minorplanetcenter.net/submit_psv"),
+        "live: the MPC's address for PSV");
+    test::check_eq(live_submit_url(Report_form::Xml, ""),
+        std::string("https://minorplanetcenter.net/submit_xml"),
+        "live: the MPC's address for XML");
+    test::check_eq(live_submit_url(Report_form::Psv,
+        "http://127.0.0.1:9/"), std::string("http://127.0.0.1:9/submit_psv"),
+        "live: a stand-in root replaces the MPC's");
+    test::check(live_submit_url(Report_form::Psv, "") !=
+        test_submit_url(Report_form::Psv, ""),
+        "live: not the test address");
+
+    // Each way a lock is closed: nothing leaves.
+    struct Closed {
+        const char *what;
+        bool enabled;
+        std::string approved;
+    };
+    const Closed closed[] = {
+        {"live submission not enabled", false, open.approved_sha256},
+        {"no approval", true, ""},
+        {"an approval of other text", true, sha256_of("other text")},
+        {"an approval of this text with 1 more byte", true,
+            sha256_of(request.content + "\n")},
+        {"neither lock open", false, ""},
+    };
+    for (const Closed &c : closed) {
+        Stand_in net;
+        net.next.status = 200;
+        net.next.body = "Submission ID is live1\n";
+        Live_permit permit;
+        permit.live_enabled = c.enabled;
+        permit.approved_sha256 = c.approved;
+        const Submit_result got = submit_live(net, request, permit);
+        test::check(!got.sent && !got.error.empty(),
+            std::string("live refused: ") + c.what);
+        test::check(net.requests.empty(),
+            std::string("live: nothing left: ") + c.what);
+    }
+
+    // Both open: the text goes to the live address, whole.
+    {
+        Stand_in net;
+        net.next.status = 200;
+        net.next.body = "Submission ID is live1\n";
+        const Submit_result got = submit_live(net, request, open);
+        test::check(got.sent && got.status == 200 && got.error.empty(),
+            "live: with both locks open it is sent");
+        test::check_eq(net.requests.size(), std::size_t(1),
+            "live: 1 request");
+        if (net.requests.size() == 1) {
+            test::check_eq(net.requests[0].url,
+                std::string("https://minorplanetcenter.net/submit_psv"),
+                "live: to the live address of the report's form");
+            test::check(net.requests[0].fields.back() ==
+                std::make_pair(std::string("source"), request.content),
+                "live: the approved text, whole");
+        }
+    }
+    // The approval is of the text, not of the request: the same permit
+    // does not cover a changed text.
+    {
+        Stand_in net;
+        Submit_request changed = request;
+        changed.content += "1 more line\n";
+        const Submit_result got = submit_live(net, changed, open);
+        test::check(!got.sent && net.requests.empty(),
+            "live: a text changed after approval is not sent");
+    }
+    // Stand-ins: both set, the stand-in is used; only the test one set,
+    // nothing is sent.
+    {
+        Stand_in net;
+        net.next.status = 200;
+        Submit_request rehearsal = request;
+        rehearsal.test_root = "http://127.0.0.1:9";
+        rehearsal.live_root = "http://127.0.0.1:9";
+        const Submit_result got = submit_live(net, rehearsal, open);
+        test::check(got.sent && net.requests.size() == 1 &&
+            net.requests[0].url == "http://127.0.0.1:9/submit_psv",
+            "live: a rehearsal goes to the stand-in");
+        Stand_in other;
+        rehearsal.live_root.clear();
+        const Submit_result half = submit_live(other, rehearsal, open);
+        test::check(!half.sent && other.requests.empty() &&
+            half.error.find("stand-in") != std::string::npos,
+            "live: a stand-in test address with the MPC's live one is "
+            "refused");
+    }
+    // What the test endpoint asks of a request is asked here too.
+    {
+        Stand_in net;
+        Submit_request no_contact = request;
+        no_contact.contact.clear();
+        Live_permit permit = open;
+        const Submit_result got = submit_live(net, no_contact, permit);
+        test::check(!got.sent && net.requests.empty(),
+            "live: no contact address, nothing sent");
+    }
+    // No answer is passed on as no answer.
+    {
+        Stand_in net;
+        net.next.status = 0;
+        net.next.error = "no route";
+        const Submit_result got = submit_live(net, request, open);
+        test::check(!got.sent && got.status == 0 &&
+            got.error.find("no route") != std::string::npos,
+            "live: no answer is not a sending");
+    }
+}
+
 // In a folder under `root`: 2 posts recorded must read back oldest first
 // with the text sent kept under its digest, the contact address must be in
 // no file, and a record file that is no list must not be overwritten.
@@ -276,6 +405,7 @@ main(int argc, char **argv)
 {
     test_urls();
     test_post();
+    test_live();
     test_record(argc > 2 ? argv[2] : ".");
     return test::test_result();
 }

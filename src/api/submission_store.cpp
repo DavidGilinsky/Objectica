@@ -17,6 +17,7 @@
 
 #include "json.hpp"
 #include "review_store.hpp"
+#include "settings.hpp"
 #include "sha256.hpp"
 #include "submit.hpp"
 
@@ -109,6 +110,47 @@ fault_of(Database &db, long long report_id, const Report_row &report)
     return std::string();
 }
 
+// True when the test endpoint has received exactly this text of the
+// report.
+bool
+test_received(Database &db, const std::string &report_id,
+    const std::string &sha256)
+{
+    return db.one("SELECT id FROM submission WHERE report_id = ? AND"
+        " endpoint = 'test' AND received = 1 AND sha256 = ? LIMIT 1",
+        {report_id, sha256}).has_value();
+}
+
+// How many of the report's positions the live endpoint has already
+// received in another sending, and in which report, as words; empty when
+// none has.
+std::string
+already_sent_live(Database &db, const std::string &report_id)
+{
+    const Db_rows rows = db.query("SELECT COUNT(*), MIN(other.report_id)"
+        " FROM report_position mine JOIN report_position other"
+        " ON other.`object` = mine.`object` AND other.`utc` = mine.`utc`"
+        " WHERE mine.report_id = ? AND other.report_id IN (SELECT"
+        " s.report_id FROM submission s WHERE s.endpoint = 'live' AND"
+        " s.received = 1)", {report_id});
+    const std::string count = rows.rows.front().at(0).value_or("0");
+    if (count == "0") {
+        return std::string();
+    }
+    return count + " of its positions have already been received by the "
+        "MPC's live endpoint, in report " +
+        rows.rows.front().at(1).value_or("?") +
+        "; a position is not sent twice";
+}
+
+// True when a rehearsal is half made: the test address is a stand-in and
+// `other` (the live root or the status address) is the MPC's own.
+bool
+half_stand_in(const Send_context &context, const std::string &other)
+{
+    return !context.test_root.empty() && other.empty();
+}
+
 }  // namespace
 
 // The reason, or empty, or nothing for an unknown report.
@@ -128,12 +170,8 @@ approve_report(Database &db, long long report_id,
     const std::string &purpose, const std::string &user,
     const std::string &software)
 {
-    if (purpose == "live") {
-        throw Send_refused("approval for the MPC's live endpoint is not "
-            "built yet; a report can be approved for the test endpoint");
-    }
-    if (purpose != "test") {
-        throw Send_refused("purpose is 'test'");
+    if (purpose != "test" && purpose != "live") {
+        throw Send_refused("purpose is 'test' or 'live'");
     }
     if (user.empty()) {
         throw Send_refused("an approval needs a user");
@@ -145,6 +183,22 @@ approve_report(Database &db, long long report_id,
     const std::string fault = fault_of(db, report_id, *report);
     if (!fault.empty()) {
         throw Send_refused(fault);
+    }
+    if (purpose == "live") {
+        if (!setting_on(db, k_setting_live)) {
+            throw Send_refused("live submission is not enabled in this "
+                "installation");
+        }
+        if (!test_received(db, std::to_string(report_id),
+                report->psv_sha256)) {
+            throw Send_refused("the MPC's test endpoint has not received "
+                "this report; send it there first");
+        }
+        const std::string sent =
+            already_sent_live(db, std::to_string(report_id));
+        if (!sent.empty()) {
+            throw Send_refused(sent);
+        }
     }
     Transaction tx(db);
     db.execute("INSERT INTO approval (report_id, purpose, sha256,"
@@ -183,13 +237,10 @@ std::optional<Sent_report>
 send_report(Database &db, const Send_context &context, long long report_id,
     const std::string &endpoint, const std::string &user)
 {
-    if (endpoint == "live") {
-        throw Send_refused("sending to the MPC's live endpoint is not "
-            "built yet; a report can be sent to the test endpoint");
+    if (endpoint != "test" && endpoint != "live") {
+        throw Send_refused("endpoint is 'test' or 'live'");
     }
-    if (endpoint != "test") {
-        throw Send_refused("endpoint is 'test'");
-    }
+    const bool live = endpoint == "live";
     if (user.empty()) {
         throw Send_refused("sending needs a user");
     }
@@ -224,6 +275,27 @@ send_report(Database &db, const Send_context &context, long long report_id,
     if (!context.http) {
         throw Send_refused("this server has no way to the network");
     }
+    // The live endpoint's locks and its own refusals, read now.
+    Live_permit permit;
+    if (live) {
+        permit.live_enabled = setting_on(db, k_setting_live);
+        if (!permit.live_enabled) {
+            throw Send_refused("live submission is not enabled in this "
+                "installation");
+        }
+        if (half_stand_in(context, context.live_root)) {
+            throw Send_refused("the test address is a stand-in and the "
+                "live one is the MPC's own; set both to stand-ins for a "
+                "rehearsal, or neither");
+        }
+        const std::string sent = already_sent_live(db, id);
+        if (!sent.empty()) {
+            throw Send_refused(sent);
+        }
+        // The checksum the approval row names, as the database holds it.
+        permit.approved_sha256 = db.one("SELECT sha256 FROM approval"
+            " WHERE id = ?", {*approval}).value_or(std::string());
+    }
 
     Submit_request request;
     request.content = *text;
@@ -231,8 +303,17 @@ send_report(Database &db, const Send_context &context, long long report_id,
     request.message = context.software + " report " + id;
     request.contact = context.contact;
     request.test_root = context.test_root;
+    request.live_root = context.live_root;
     const std::unique_ptr<Http> http = context.http();
-    const Submit_result result = submit_to_test(*http, request);
+    const Submit_result result = live ?
+        submit_live(*http, request, permit) :
+        submit_to_test(*http, request);
+    if (live && !result.sent && result.status == 0 &&
+        result.error.rfind("the MPC did not answer", 0) != 0) {
+        // The posting function itself refused: nothing left, so there is
+        // no sending to record.
+        throw Send_refused(result.error);
+    }
 
     Sent_report out;
     out.status = result.status;
@@ -257,6 +338,88 @@ send_report(Database &db, const Send_context &context, long long report_id,
         out.received ? "received, status 200" + (out.mpc_id.empty() ?
         std::string() : ", ID " + out.mpc_id) : "not received: status " +
         std::to_string(out.status) + " " + out.error.substr(0, 200));
+    tx.commit();
+    return out;
+}
+
+// Asks the status interface about a live submission and records the
+// answer as it came.
+std::optional<Status_answer>
+ask_submission_status(Database &db, const Send_context &context,
+    long long submission, const std::string &user)
+{
+    const std::string id = std::to_string(submission);
+    const Db_rows rows = db.query("SELECT endpoint, received, mpc_id"
+        " FROM submission WHERE id = ?", {id});
+    if (rows.rows.empty()) {
+        return std::nullopt;
+    }
+    const auto &row = rows.rows.front();
+    if (row.at(0).value_or("") != "live") {
+        throw Send_refused("only a submission to the live endpoint can be "
+            "asked about; the MPC keeps no status for the test endpoint's");
+    }
+    if (row.at(1).value_or("0") != "1" || !row.at(2) || row.at(2)->empty()) {
+        throw Send_refused("that submission was not received, or the MPC "
+            "gave it no ID, so there is nothing to ask about");
+    }
+    if (db.one("SELECT id FROM submission_status WHERE submission_id = ?"
+            " AND asked_at > UTC_TIMESTAMP() - INTERVAL 60 SECOND LIMIT 1",
+            {id})) {
+        throw Send_refused("the MPC was asked about this submission less "
+            "than 60 seconds ago");
+    }
+    if (half_stand_in(context, context.status_url)) {
+        throw Send_refused("the test address is a stand-in and the status "
+            "address is the MPC's own; set both for a rehearsal, or "
+            "neither");
+    }
+    if (!context.http) {
+        throw Send_refused("this server has no way to the network");
+    }
+    const std::string url = context.status_url.empty() ?
+        "https://data.minorplanetcenter.net/api/submission-status" :
+        context.status_url;
+    Json body;
+    body["submission_id"] = *row.at(2);
+    const std::unique_ptr<Http> http = context.http();
+    const Http_response answer = http->send_json("GET", url, body.dump(),
+        60.0);
+
+    Status_answer out;
+    out.http_status = answer.status;
+    out.error = answer.status == 0 ? answer.error : std::string();
+    Db_value accepted;
+    if (answer.status == 200) {
+        const Json said = Json::parse(answer.body, nullptr, false);
+        if (said.is_object()) {
+            out.known = true;
+            const auto a = said.find("accepted");
+            if (a != said.end() && a->is_boolean()) {
+                out.accepted = a->get<bool>();
+                accepted = std::string(out.accepted ? "1" : "0");
+            }
+            const auto t = said.find("pipeline_entry_time");
+            if (t != said.end() && t->is_string()) {
+                out.pipeline_entry_time = t->get<std::string>();
+            }
+            const auto f = said.find("fault_events");
+            out.faults = f != said.end() ? f->dump() : "[]";
+        }
+    }
+    Transaction tx(db);
+    db.execute("INSERT INTO submission_status (submission_id, asked_at,"
+        " http_status, accepted, pipeline_entry_time, faults, answer,"
+        " user_name) VALUES (?, UTC_TIMESTAMP(), ?, ?, ?, ?, ?, ?)",
+        {id, std::to_string(out.http_status), accepted,
+        out.pipeline_entry_time.empty() ? Db_value() :
+        Db_value(out.pipeline_entry_time.substr(0, 60)),
+        out.faults.empty() ? std::string("[]") : out.faults.substr(0, 60000),
+        (answer.status == 0 ? answer.error : answer.body).substr(0, 60000),
+        user});
+    audit(db, user, "submission status asked", "submission " + id,
+        "status " + std::to_string(out.http_status) + (out.known ?
+        (out.accepted ? ", accepted" : ", not accepted") : ""));
     tx.commit();
     return out;
 }
@@ -295,8 +458,32 @@ sending_json(Database &db, long long report_id)
             {"mpc_id", row.at(8) ? Json(*row.at(8)) : Json(nullptr)},
             {"error", row.at(9).value_or("")},
             {"user", row.at(10).value_or("")}});
+        // What the MPC last said of it, if it was asked.
+        const Db_rows status = db.query("SELECT asked_at, http_status,"
+            " accepted, pipeline_entry_time, faults FROM submission_status"
+            " WHERE submission_id = ? ORDER BY id DESC LIMIT 1",
+            {row.at(0).value_or("0")});
+        Json &last = submissions.back();
+        if (status.rows.empty()) {
+            last["status_asked"] = nullptr;
+        } else {
+            const auto &st = status.rows.front();
+            const Json faults = Json::parse(st.at(4).value_or("[]"),
+                nullptr, false);
+            last["status_asked"] = {{"at", st.at(0).value_or("")},
+                {"http_status", std::atoll(st.at(1).value_or("0").c_str())},
+                {"accepted", st.at(2) ? Json(*st.at(2) == "1") :
+                Json(nullptr)},
+                {"pipeline_entry_time", st.at(3) ? Json(*st.at(3)) :
+                Json(nullptr)},
+                {"faults", faults.is_discarded() ? Json::array() : faults}};
+        }
     }
     out["submissions"] = std::move(submissions);
+    out["live_enabled"] = setting_on(db, k_setting_live);
+    const Db_value sum = db.one("SELECT psv_sha256 FROM report WHERE id = ?",
+        {id});
+    out["test_received"] = sum && test_received(db, id, *sum);
     const std::optional<std::string> fault = report_send_fault(db, report_id);
     out["fault"] = fault && !fault->empty() ? Json(*fault) : Json(nullptr);
     return out.dump();

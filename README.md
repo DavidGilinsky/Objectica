@@ -235,7 +235,7 @@ section 12.
 | Report format | ADES first; the 80-column format as an export |
 | Source extraction | Written here in full; the SEP library serves only as a reference in the tests |
 | Positions of known objects | Two-body motion to screen the catalog, then precise integration with ASSIST and REBOUND for objects near the field |
-| Submission | Every report goes to the MPC's test endpoint; live submission is off until enabled, then needs approval per report |
+| Submission | Every report goes to the MPC's test endpoint first; live submission is off until enabled, then needs approval per report |
 | Orbit fitting | Find_Orb, run as a separate program, enabled per installation after its terms are acknowledged |
 | External data files | Not shipped in the package; downloaded from the data page or the command line, with size shown first. A stage that lacks a file stops and names it |
 | Reference star catalog | ESA's Gaia archive online with a disk cache first, then GRAPPA3E as the local source; the source and its location are settings |
@@ -304,7 +304,7 @@ the MPC's live endpoints.
 | 1 | Reading frames, rigs and sites, sequences, master frames, calibration | Done |
 | 2 | Source extraction, star catalog, plate solving, photometry, checked uncertainties | Done |
 | 3 | Known objects: predict, measure, report, plan targets | Done. Stacking along an object's motion moved to milestone 6 and comets to milestone 9 |
-| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database, the recording of a night a review server with pictures, the pages to look at a night on, signed-in accepting and rejecting of positions, reports built from what was accepted, and approval and sending to the MPC's test endpoint (steps 1 to 6 and the first half of 7, of 9) are built; the live endpoint with its 2 locks is not |
+| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database, the recording of a night a review server with pictures, the pages to look at a night on, signed-in accepting and rejecting of positions, reports built from what was accepted, approval and sending to the MPC's test endpoint, and the live endpoint behind its 2 locks (steps 1 to 7 of 9) are built; the settings and data pages and the rehearsal of the whole path are not |
 | 5 | Finding unknown moving objects, single-night orbits | Not started |
 | 6 | Stacking (along a known object's motion too) and GPU synthetic tracking; reprocessing the archive | Not started |
 | 7 | Daemon, NightWatcher2 tab, ingest hook, Debian package | Not started |
@@ -693,8 +693,18 @@ from its page. An approval is a signed-in person's record against the
 exact text of the report, by its SHA-256, and sending needs one that
 matches the file as it is at that moment; a report changed, or whose
 positions were rejected, since it was approved is refused. What was sent
-and what came back are kept on record. The MPC's live endpoints are still
-not in the program. (From another computer, forward the port, for example
+and what came back are kept on record.
+
+The MPC's live endpoint is behind 2 locks. The first is a setting, off
+when installed, that a signed-in person turns on from the Reports page.
+The second is an approval for the live endpoint, separate from the one
+for the test endpoint, given only after the test endpoint has received
+the same text. The 1 function that posts live checks both itself against
+the text it is handed, and a position the live endpoint has received is
+not sent again. For a live submission the page can ask the MPC what became of
+it and keeps each answer. All of this was built and tested against
+stand-ins on this machine; nothing has been sent to the live endpoint.
+(From another computer, forward the port, for example
 `ssh -L 8765:127.0.0.1:8765 <the machine>`, and keep the same port number
 at both ends.)
 

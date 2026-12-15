@@ -354,6 +354,24 @@ migrations()
             "  REFERENCES report (id) ON DELETE CASCADE"
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         }},
+        // What the MPC said when asked what became of a live submission:
+        // each asking is a row, kept as it was answered.
+        {6, "what the MPC said of a submission", {
+            "CREATE TABLE IF NOT EXISTS submission_status ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " submission_id BIGINT NOT NULL,"
+            " asked_at DATETIME NOT NULL,"
+            " http_status INT NOT NULL,"
+            " accepted TINYINT NULL,"
+            " pipeline_entry_time VARCHAR(60) NULL,"
+            " faults TEXT NOT NULL,"
+            " answer TEXT NOT NULL,"
+            " user_name VARCHAR(60) NOT NULL,"
+            " KEY status_submission (submission_id, id),"
+            " CONSTRAINT status_submission_fk FOREIGN KEY (submission_id)"
+            "  REFERENCES submission (id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        }},
     };
     return steps;
 }

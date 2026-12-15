@@ -24,13 +24,15 @@
     "jpl_contact": "",
     "sources": {}
   },
-  "mpc_about": "Optional. The Minor Planet Center's API gives an object's orbit with every digit and its uncertainty, where the orbit file rounds it. online says whether Objectica may ask it ('objectica known --measure --mpc-orbits'); it is false unless you set it. A request carries the object's designation and nothing about you or your site. Orbits fetched are kept in the data folder and asked for again when older than orbit_max_age_days. contact is the address the MPC acknowledges a report to; its upload form requires one. It is sent to the MPC only, and only with a report you tell 'objectica submit' to send; the environment variable OBJECTICA_MPC_CONTACT serves in its place. submit_test_root is for a stand-in server and is left empty.",
+  "mpc_about": "Optional. The Minor Planet Center's API gives an object's orbit with every digit and its uncertainty, where the orbit file rounds it. online says whether Objectica may ask it ('objectica known --measure --mpc-orbits'); it is false unless you set it. A request carries the object's designation and nothing about you or your site. Orbits fetched are kept in the data folder and asked for again when older than orbit_max_age_days. contact is the address the MPC acknowledges a report to; its upload form requires one. It is sent to the MPC only, and only with a report you tell 'objectica submit' to send; the environment variable OBJECTICA_MPC_CONTACT serves in its place. submit_test_root, submit_live_root and submission_status_url are for a stand-in server in a rehearsal and are left empty; with them empty the MPC's own addresses are used. Sending to the live address also needs live submission enabled on the review pages and an approval for each report.",
   "mpc": {
     "online": false,
     "url": "",
     "orbit_max_age_days": 30,
     "contact": "",
-    "submit_test_root": ""
+    "submit_test_root": "",
+    "submit_live_root": "",
+    "submission_status_url": ""
   },
   "database_about": "Optional until you use the review interface (milestone 4). Where Objectica's own MariaDB database is: a socket path, or a host and port, the database's name (objectica when empty) and the user. No password goes in this file: set the environment variable OBJECTICA_DB_PASSWORD, or name in password_file a file that holds it and that only you can read. 'objectica db init' makes the tables.",
   "database": {
