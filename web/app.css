@@ -77,6 +77,20 @@ td .cell { display: inline-block; min-width: 13rem; }
 button.yes { border-color: #36553a; color: var(--good); }
 button.no { border-color: #62352f; color: var(--bad); }
 .said { color: var(--bad); margin: 0.3rem 0 0; min-height: 1.2em; }
+pre.text {
+  background: #0b0e12;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.8rem;
+  overflow: auto;
+  max-height: 34rem;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  tab-size: 4;
+}
+ul.plain { margin: 0.3rem 0 0.8rem; padding-left: 1.2rem; }
+ul.plain li { margin: 0.15rem 0; }
+.sum { font-family: ui-monospace, monospace; font-size: 0.85rem; word-break: break-all; }
 main { padding: 1.2rem; max-width: 1500px; margin: 0 auto; }
 main:focus { outline: none; }
 h1 { font-size: 1.35rem; margin: 0 0 0.2rem; font-weight: 600; }

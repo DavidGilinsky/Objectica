@@ -37,6 +37,8 @@
 #include "night_store.hpp"
 #include "png_file.hpp"
 #include "projection.hpp"
+#include "observatory.hpp"
+#include "report_store.hpp"
 #include "review_server.hpp"
 #include "sha256.hpp"
 #include "synth_sky.hpp"
@@ -83,9 +85,13 @@ struct Running {
     // paths answer and keep their pictures there.
     explicit Running(std::function<std::unique_ptr<Database>()> open,
         const std::string &pictures_in = "",
-        const Dialect_table &dialects = Dialect_table())
+        const Dialect_table &dialects = Dialect_table(),
+        const Report_context *reports = nullptr)
         : server(std::move(open), "objectica test")
     {
+        if (reports != nullptr) {
+            server.set_reports(*reports);
+        }
         if (!pictures_in.empty()) {
             server.set_pictures(dialects, pictures_in);
         }
@@ -911,6 +917,384 @@ test_login_and_review(Database &db, const Db_config &config)
     db.execute("DELETE FROM user");
 }
 
+// An invented KNOWN table with every recorded column: `objects` numbered
+// near-Earth objects, each found and kept in each of `frames` frames 10
+// minutes apart on 1 night, from the rig "rig-a".
+Fits_table
+whole_known_table(int objects, int frames)
+{
+    Fits_table table;
+    table.name = "KNOWN";
+    const int rows = objects * frames;
+    for (const std::string &name : known_text_columns()) {
+        Table_column c;
+        c.is_text = true;
+        for (char &ch : c.name = name) {
+            ch = static_cast<char>(std::toupper(ch));
+        }
+        for (int r = 0; r < rows; ++r) {
+            const int object = r / frames;
+            const int frame = r % frames;
+            char text[64];
+            if (name == "object") {
+                std::snprintf(text, sizeof text, "%05d", 1001 + object);
+            } else if (name == "name") {
+                std::snprintf(text, sizeof text, "(%d)", 1001 + object);
+            } else if (name == "frame") {
+                std::snprintf(text, sizeof text, "f%d.sky.fits", frame);
+            } else if (name == "utc") {
+                std::snprintf(text, sizeof text,
+                    "2026-01-02T03:%02d:05.674", 4 + 10 * frame);
+            } else if (name == "outcome") {
+                std::snprintf(text, sizeof text, "found");
+            } else if (name == "rig") {
+                std::snprintf(text, sizeof text, "rig-a");
+            } else if (name == "catalog") {
+                std::snprintf(text, sizeof text, "Gaia3E");
+            } else if (name == "band") {
+                std::snprintf(text, sizeof text, "Gaia G");
+            } else {
+                std::snprintf(text, sizeof text, "MPCORB");
+            }
+            c.text.push_back(text);
+        }
+        table.columns.push_back(c);
+    }
+    for (const std::string &name : known_number_columns()) {
+        Table_column c;
+        for (char &ch : c.name = name) {
+            ch = static_cast<char>(std::toupper(ch));
+        }
+        for (int r = 0; r < rows; ++r) {
+            const int object = r / frames;
+            const int frame = r % frames;
+            double v = 0.0;
+            if (name == "mjd") {
+                v = 61042.1278 + frame / 144.0;
+            } else if (name == "ra" || name == "pred_ra") {
+                v = 10.5 + object + 0.001 * frame;
+            } else if (name == "dec" || name == "pred_dec") {
+                v = 20.5 + object;
+            } else if (name == "sigma_ra") {
+                v = 0.137;
+            } else if (name == "sigma_dec") {
+                v = 0.212;
+            } else if (name == "mag") {
+                v = 17.4;
+            } else if (name == "sigma_mag") {
+                v = 0.08;
+            } else if (name == "kept" || name == "judged" || name == "neo" ||
+                name == "numbered" || name == "trailed" ||
+                name == "inside") {
+                v = 1.0;
+            } else if (name == "exptime") {
+                v = 300.0;
+            } else if (name == "rmsfit") {
+                v = 0.04;
+            } else if (name == "nstars") {
+                v = 2345.0;
+            } else if (name == "pred_v") {
+                v = 17.2;
+            } else if (name == "rate") {
+                v = 0.5;
+            } else if (name == "seeing") {
+                v = 3.3;
+            } else if (name == "trail") {
+                v = 2.5;
+            }
+            c.values.push_back(v);
+        }
+        table.columns.push_back(c);
+    }
+    return table;
+}
+
+// A report is built from the accepted objects of the nights on record,
+// less the positions rejected, checked, written to 2 files and recorded;
+// what cannot be met is answered 409 with the reason, and a night a
+// report was built from is not recorded again unasked.
+void
+test_reports(Database &db, const Db_config &config,
+    const std::string &work, const std::string &values_path)
+{
+    db.execute("DELETE FROM report");
+    db.execute("DELETE FROM frame_set");
+    db.execute("DELETE FROM user");
+    add_user(db, "ada", "the first password", 1000);
+    const std::string known_path = work + "/api_test_known.fits";
+    const std::string folder = work + "/api_test_reports";
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    const Fits_table table = whole_known_table(3, 4);
+    write_fits_table(known_path, Header(), {}, {}, table);
+
+    Night night;
+    night.field = "Field A";
+    night.rig = "rig-a";
+    night.night = "2026-01-01";
+    night.filter = "CLEAR";
+    night.label = night_label(night.field, night.night, night.filter,
+        night.rig);
+    night.program = "objectica test";
+    for (int i = 0; i < 4; ++i) {
+        Night_frame f;
+        f.name = "f" + std::to_string(i) + ".fits";
+        f.table_name = "f" + std::to_string(i) + ".sky.fits";
+        f.table_path = "/invented/" + f.table_name;
+        f.table_sha256 = std::string(64, 'a');
+        f.solution.solved = true;
+        night.frames.push_back(f);
+    }
+    night.known = known_rows(table);
+    night.known_path = known_path;
+    night.known_sha256 = sha256_of_file(known_path);
+    record_night(db, night);
+    const std::string set = *db.one("SELECT id FROM frame_set");
+    const auto track_of = [&db](const char *object) {
+        return *db.one("SELECT id FROM track WHERE `object` = ?",
+            {std::string(object)});
+    };
+
+    Report_context context;
+    context.observatory = parse_observatory(R"({
+      "report": {"submitter": "E. X. Ample", "observers": ["E. X. Ample"],
+        "measurers": ["E. X. Ample"], "position_source": "GPS"},
+      "sites": [{"name": "Example Ridge", "latitude_deg": 31.5,
+        "longitude_deg": -111.25, "elevation_m": 700.4}],
+      "rigs": [{"name": "rig-a", "site": "Example Ridge",
+        "time": {"random_uncertainty_s": 0.1,
+          "systematic_uncertainty_s": 0.5},
+        "telescope": {"design": "Refractor", "aperture_m": 0.15,
+          "f_ratio": 8.5, "detector": "CMOS", "mode": "CMO"}}]
+    })");
+    context.values = load_ades_values(values_path);
+    context.folder = folder;
+    context.software = "Objectica test";
+
+    const httplib::Headers mark = {{"X-Objectica-Request", "1"}};
+    {
+        // Without reports set up, the path says so; reading still works.
+        Running bare([config] {
+            return std::make_unique<Database>(config);
+        });
+        httplib::Client asks("127.0.0.1", bare.port);
+        auto got = asks.Post("/api/reports", mark, "{}", "application/json");
+        test::check(got && got->status == 503, "reports: not set up, 503");
+        got = asks.Get("/api/reports");
+        test::check(got && got->status == 200 &&
+            Json::parse(got->body).at("reports").empty(),
+            "reports: none at first");
+    }
+    Running running([config] {
+        return std::make_unique<Database>(config);
+    }, "", Dialect_table(), &context);
+    httplib::Client client("127.0.0.1", running.port);
+    auto got = client.Post("/api/reports", mark, "{}", "application/json");
+    test::check(got && got->status == 401, "reports: no session, 401");
+    got = client.Post("/api/login", mark,
+        "{\"user\":\"ada\",\"password\":\"the first password\"}",
+        "application/json");
+    const std::string set_cookie =
+        got ? got->get_header_value("Set-Cookie") : "";
+    const httplib::Headers signed_in = {{"X-Objectica-Request", "1"},
+        {"Cookie", set_cookie.substr(0, set_cookie.find(';'))}};
+    const auto post = [&client, &signed_in](const std::string &path,
+        const std::string &body) {
+        return client.Post(path, signed_in, body, "application/json");
+    };
+    got = client.Post("/api/reports", {{"Cookie",
+        set_cookie.substr(0, set_cookie.find(';'))}}, "{}",
+        "application/json");
+    test::check(got && got->status == 403,
+        "reports: a session without the pages' header, 403");
+
+    got = post("/api/reports", "{}");
+    test::check(got && got->status == 409 &&
+        Json::parse(got->body).at("error").get<std::string>().find(
+        "accepted") != std::string::npos,
+        "reports: nothing accepted, 409 with the reason");
+    for (const char *body : {"[]", "{\"application\":\"yes\"}",
+        "{\"nights\":7}", "{\"nights\":[\"a\"]}", "{\"nights\":[0]}",
+        "{\"nights\":[1.5]}"}) {
+        got = post("/api/reports", body);
+        test::check(got && got->status == 400,
+            std::string("reports: 400 for '") + body + "'");
+    }
+    test::check_eq(*db.one("SELECT COUNT(*) FROM report"), std::string("0"),
+        "reports: nothing recorded by the refused requests");
+
+    // Object 1001 accepted, with its second position rejected; 1002
+    // accepted whole; 1003 rejected.
+    post("/api/review", "{\"kind\":\"track\",\"id\":" +
+        track_of("01001") + ",\"decision\":\"accept\"}");
+    // 1002 was rejected first and then accepted: the latest stands.
+    post("/api/review", "{\"kind\":\"track\",\"id\":" +
+        track_of("01002") + ",\"decision\":\"reject\"}");
+    post("/api/review", "{\"kind\":\"track\",\"id\":" +
+        track_of("01002") + ",\"decision\":\"accept\"}");
+    // 1003 was accepted first and then rejected.
+    post("/api/review", "{\"kind\":\"track\",\"id\":" +
+        track_of("01003") + ",\"decision\":\"accept\"}");
+    post("/api/review", "{\"kind\":\"track\",\"id\":" +
+        track_of("01003") + ",\"decision\":\"reject\"}");
+    const std::string rejected = *db.one("SELECT id FROM known_position"
+        " WHERE `object` = '01001' AND `frame` = 'f1.sky.fits'");
+    post("/api/review", "{\"kind\":\"position\",\"id\":" + rejected +
+        ",\"decision\":\"reject\"}");
+
+    got = post("/api/reports", "{\"nights\":[999999]}");
+    test::check(got && got->status == 409,
+        "reports: a night with nothing accepted, 409");
+    got = post("/api/reports", "{\"nights\":[" + set + "]}");
+    test::check(got && got->status == 200, "reports: built, 200");
+    if (!got || got->status != 200) {
+        return;
+    }
+    const Json built = Json::parse(got->body);
+    test::check_eq(built.at("positions").get<int>(), 7,
+        "reports: 3 of object 1001 and 4 of 1002");
+    test::check(built.at("valid") == false && built.at("errors") == 0,
+        "reports: no error, and not valid without the schema");
+    const std::string id = std::to_string(built.at("id").get<long long>());
+
+    got = client.Get("/api/reports");
+    const Json list = Json::parse(got->body).at("reports");
+    test::check(list.size() == 1 && list[0].at("kind") == "ordinary" &&
+        list[0].at("state") == "not checked" &&
+        list[0].at("objects") == 2 && list[0].at("positions") == 7 &&
+        list[0].at("built_by") == "ada", "reports: the list's row");
+    test::check(!list[0].contains("psv") && !list[0].contains("checks"),
+        "reports: the list carries no text");
+    got = client.Get("/api/reports/" + id);
+    test::check(got && got->status == 200, "report: 200");
+    const Json report = Json::parse(got->body);
+    const Json &checks = report.at("checks");
+    test::check(checks.at("schema_checked") == false &&
+        checks.at("rejected_left_out") == 1 &&
+        checks.at("findings").empty() && checks.at("progress").empty(),
+        "report: what the checks found, and the 1 rejected position");
+    test::check_eq(report.at("positions").size(), std::size_t(7),
+        "report: its 7 positions");
+    int of_1001 = 0;
+    bool has_rejected = false;
+    bool has_1003 = false;
+    for (const Json &p : report.at("positions")) {
+        of_1001 += p.at("object") == "01001";
+        has_rejected = has_rejected || (p.at("object") == "01001" &&
+            p.at("frame") == "f1.sky.fits");
+        has_1003 = has_1003 || p.at("object") == "01003";
+        test::check(p.at("known_position_id").is_number_integer() &&
+            p.at("night") == night.label,
+            "report: each position leads back to its row and night");
+    }
+    test::check(of_1001 == 3 && !has_rejected,
+        "report: the rejected position is left out");
+    test::check(!has_1003, "report: the rejected object is left out");
+    const std::string psv = report.at("psv").get<std::string>();
+    const std::string xml = report.at("xml").get<std::string>();
+    test::check(psv.find("permID") != std::string::npos &&
+        xml.find("<ades") != std::string::npos, "report: both texts");
+    test::check_eq(sha256_of(psv),
+        report.at("report").at("psv_sha256").get<std::string>(),
+        "report: the PSV's checksum is the text's");
+    test::check_eq(sha256_of(xml),
+        report.at("report").at("xml_sha256").get<std::string>(),
+        "report: and the XML's");
+    const std::string psv_path = *db.one("SELECT psv_path FROM report");
+    test::check(psv_path.rfind(folder + "/report_", 0) == 0 &&
+        std::filesystem::is_regular_file(psv_path),
+        "report: the file is in the folder for reports");
+    test::check_eq(*db.one("SELECT COUNT(*) FROM audit WHERE action ="
+        " 'report built'"), std::string("1"), "report: 1 audit row");
+
+    // The file edited afterward is not given as the report's text.
+    {
+        std::ofstream edit(psv_path, std::ios::app);
+        edit << "tampered\n";
+    }
+    got = client.Get("/api/reports/" + id);
+    test::check(got && Json::parse(got->body).at("psv").is_null() &&
+        !Json::parse(got->body).at("xml").is_null(),
+        "report: a changed file's text is not shown as the report");
+    got = client.Get("/api/reports/999999");
+    test::check(got && got->status == 404, "report: unknown id, 404");
+
+    // As a code application: the application's rules are applied and each
+    // object's standing is recorded.
+    got = post("/api/reports", "{\"application\":true}");
+    test::check(got && got->status == 200 &&
+        Json::parse(got->body).at("valid") == false &&
+        Json::parse(got->body).at("errors").get<int>() > 0,
+        "application: built, and not valid on 1 night of 2 objects");
+    const std::string app =
+        std::to_string(Json::parse(got->body).at("id").get<long long>());
+    got = client.Get("/api/reports");
+    const Json both = Json::parse(got->body).at("reports");
+    test::check(both.size() == 2 && std::to_string(
+        both[0].at("id").get<long long>()) == app &&
+        std::to_string(both[1].at("id").get<long long>()) == id,
+        "reports: the list has the newest first");
+    got = client.Get("/api/reports/" + app);
+    const Json application = Json::parse(got->body);
+    test::check(application.at("report").at("kind") == "application" &&
+        application.at("report").at("state") == "not valid" &&
+        application.at("checks").at("progress").size() == 2 &&
+        application.at("checks").at("progress")[0].at("needs_a_night") ==
+        true, "application: 2 objects, each needing a second night");
+
+    // The night's measurements are not replaced unasked while reports
+    // and decisions hang on them.
+    std::string said;
+    try {
+        record_night(db, night);
+    } catch (const std::runtime_error &e) {
+        said = e.what();
+    }
+    test::check(said.find("--discard-reviews") != std::string::npos,
+        "night: recording again is refused");
+    db.execute("DELETE FROM review");
+    said.clear();
+    try {
+        record_night(db, night);
+    } catch (const std::runtime_error &e) {
+        said = e.what();
+    }
+    test::check(said.find("2 reports were built") != std::string::npos,
+        "night: refused for the reports alone, saying how many");
+    record_night(db, night, true);
+    test::check_eq(*db.one("SELECT COUNT(*) FROM report"), std::string("2"),
+        "night: recorded again when told, the reports stay");
+    test::check_eq(*db.one("SELECT COUNT(*) FROM report_position WHERE"
+        " known_position_id IS NOT NULL"), std::string("0"),
+        "night: and no longer lead back to rows that are gone");
+    test::check_eq(*db.one("SELECT COUNT(*) FROM report_position WHERE"
+        " `object` = '01001'"), std::string("6"),
+        "night: but keep the object, frame and time of each position");
+
+    // The KNOWN table changed since the night was recorded: refused.
+    post("/api/review", "{\"kind\":\"track\",\"id\":" +
+        track_of("01001") + ",\"decision\":\"accept\"}");
+    write_fits_table(known_path, Header(), {}, {}, whole_known_table(3, 5));
+    got = post("/api/reports", "{}");
+    test::check(got && got->status == 409 &&
+        Json::parse(got->body).at("error").get<std::string>().find(
+        "has changed") != std::string::npos,
+        "reports: a KNOWN table that changed is refused");
+    std::remove(known_path.c_str());
+    got = post("/api/reports", "{}");
+    test::check(got && got->status == 409 &&
+        Json::parse(got->body).at("error").get<std::string>().find(
+        "not where it was recorded") != std::string::npos,
+        "reports: a KNOWN table that is gone is refused");
+    test::check_eq(*db.one("SELECT COUNT(*) FROM report"), std::string("2"),
+        "reports: and nothing more is recorded");
+
+    std::filesystem::remove_all(folder, ec);
+    db.execute("DELETE FROM report");
+    db.execute("DELETE FROM frame_set");
+    db.execute("DELETE FROM user");
+}
+
 // The review pages are given out as files of 1 folder and nothing outside
 // it: the index at "/", each file with its kind, a policy header that
 // lets a page load only from this server, 404 for what is not there and
@@ -1036,8 +1420,9 @@ test_pages(const std::string &work, const std::string &web)
 // Runs the tests of who may ask and of a server with no database always,
 // and the tests of real answers when OBJ_TEST_DB names a database whose
 // name ends in "_test". The arguments are a folder to write small files
-// in, the dialect table, which the mosaic test needs, and the folder of
-// the repository's own pages.
+// in, the dialect table, which the mosaic test needs, the folder of the
+// repository's own pages, and the MPC's lists of valid values, which the
+// report test needs.
 int
 main(int argc, char **argv)
 {
@@ -1070,6 +1455,9 @@ main(int argc, char **argv)
         test_server_with_database(config);
         test_pictures(db, config, work, dialects_path);
         test_login_and_review(db, config);
+        if (argc > 4) {
+            test_reports(db, config, work, argv[4]);
+        }
         empty_database(db);
     } catch (const std::exception &e) {
         test::check(false, std::string("unexpected: ") + e.what());

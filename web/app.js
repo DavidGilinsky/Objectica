@@ -13,6 +13,8 @@
 //   #/            the nights on record
 //   #/night/<id>  a night: its objects and its frames
 //   #/track/<id>  an object on a night: its frames blinked
+//   #/reports     the reports built from what was accepted
+//   #/report/<id> a report: what the checks found, and its text
 //
 // Looking needs no sign-in. Signed in, a person can accept or reject an
 // object's night or any 1 of its positions; each decision goes to the
@@ -901,6 +903,181 @@ async function showTrack(id) {
     await load();
 }
 
+// ---- Reports --------------------------------------------------------------
+
+// A report's state as a colored word: valid, not valid, or not checked
+// against the schema.
+function stateTag(state) {
+    return tag(state, state === 'valid' ? 'good'
+        : (state === 'not valid' ? 'bad' : 'warn'));
+}
+
+// Lists the reports built and, signed in, offers to build another from
+// every night's accepted objects.
+async function showReports() {
+    trail([]);
+    const data = await ask('/api/reports');
+    const nodes = [el('h1', {text: 'Reports'}),
+        el('p', {class: 'lede', text: 'A report is built from the objects ' +
+            'whose night was accepted, less any position that was ' +
+            'rejected, and is checked twice: against the Minor Planet ' +
+            'Center\'s schema and against its rules. Nothing here is ' +
+            'sent anywhere.'})];
+    if (signedIn) {
+        const application = el('input', {type: 'checkbox'});
+        const said = el('p', {class: 'said', role: 'status'});
+        const build = el('button', {type: 'button', class: 'main',
+            text: 'Build a report'});
+        build.addEventListener('click', async () => {
+            said.textContent = '';
+            build.disabled = true;
+            try {
+                const built = await send('/api/reports',
+                    {application: application.checked});
+                location.hash = '#/report/' + built.id;
+            } catch (failure) {
+                said.textContent = failure.message;
+                build.disabled = false;
+            }
+        });
+        nodes.push(el('section', {class: 'decide',
+            'aria-label': 'Build a report'},
+            el('div', {class: 'row'}, build,
+                el('label', {}, application,
+                    'as an observatory code application')),
+            el('p', {class: 'hint', text: 'From every night on record, ' +
+                'the objects whose night is accepted.'}), said));
+    } else {
+        nodes.push(el('p', {class: 'notice',
+            text: 'Sign in, top right, to build a report.'}));
+    }
+    if (data.reports.length === 0) {
+        nodes.push(el('p', {class: 'muted', text: 'No report has been ' +
+            'built yet.'}));
+    } else {
+        nodes.push(table([
+            {head: 'Report', cell: r => el('a', {href: '#/report/' + r.id,
+                text: 'Report ' + r.id})},
+            {head: 'Built (UTC)', cell: r => r.built_at},
+            {head: 'By', cell: r => r.built_by},
+            {head: 'Kind', cell: r => r.kind === 'application'
+                ? 'code application' : 'ordinary'},
+            {head: 'State', cell: r => stateTag(r.state)},
+            {head: 'Objects', num: true, cell: r => String(r.objects)},
+            {head: 'Positions', num: true, cell: r => String(r.positions)},
+            {head: 'Errors', num: true, cell: r => String(r.errors)},
+            {head: 'Warnings', num: true, cell: r => String(r.warnings)},
+        ], data.reports, r => ({class: 'pick',
+            'data-go': '#/report/' + r.id})));
+    }
+    show(...nodes);
+    view.querySelectorAll('tr.pick').forEach(row => {
+        row.addEventListener('click', event => {
+            if (!event.target.closest('a')) {
+                location.hash = row.dataset.go;
+            }
+        });
+    });
+}
+
+// Shows a report: its state, what each layer of checking found, what was
+// left out, where a code application stands, its positions and its text.
+async function showReport(id) {
+    const data = await ask('/api/reports/' + id);
+    const r = data.report;
+    const c = data.checks || {};
+    trail([['Report ' + r.id, null]]);
+    const nodes = [
+        el('h1', {}, 'Report ' + r.id + ' ', stateTag(r.state)),
+        el('p', {class: 'lede', text: (r.kind === 'application'
+            ? 'An observatory code application. ' : '') + 'Built ' +
+            r.built_at + ' UTC by ' + r.built_by + ' with ' + r.program +
+            '. Nothing has been sent.'}),
+        facts([
+            [String(r.objects), 'objects'],
+            [String(r.positions), 'positions'],
+            [String(r.errors), 'errors'],
+            [String(r.warnings), 'warnings'],
+            [String(c.rejected_left_out || 0), 'rejected positions left out'],
+        ]),
+    ];
+    nodes.push(el('h2', {text: 'The 2 layers of checking'}));
+    const checks = el('ul', {class: 'plain'});
+    if (!c.schema_checked) {
+        checks.append(el('li', {}, tag('not checked', 'warn'),
+            ' The Minor Planet Center\'s schema was not at hand, so the ' +
+            'report cannot be called valid. "objectica data fetch ades" ' +
+            'brings it.'));
+    } else if ((c.schema_errors || []).length === 0) {
+        checks.append(el('li', {}, tag('passed', 'good'),
+            ' The Minor Planet Center\'s schema.'));
+    } else {
+        checks.append(el('li', {}, tag('refused', 'bad'),
+            ' The Minor Planet Center\'s schema:'));
+        for (const line of c.schema_errors) {
+            checks.append(el('li', {text: line}));
+        }
+    }
+    const findings = c.findings || [];
+    if (findings.length === 0) {
+        checks.append(el('li', {}, tag('passed', 'good'),
+            ' The Minor Planet Center\'s other rules' +
+            (r.kind === 'application' ? ' and the application\'s' : '') +
+            ', against its lists of ' + (c.lists_of || '?') + '.'));
+    }
+    for (const f of findings) {
+        checks.append(el('li', {}, tag(f.error ? 'error' : 'warning',
+            f.error ? 'bad' : 'warn'), ' ' + f.text));
+    }
+    nodes.push(checks);
+    if ((c.notes || []).length > 0) {
+        nodes.push(el('h2', {text: 'What was left out'}));
+        const notes = el('ul', {class: 'plain'});
+        for (const note of c.notes) {
+            notes.append(el('li', {text: note}));
+        }
+        nodes.push(notes);
+    }
+    if ((c.progress || []).length > 0) {
+        nodes.push(el('h2', {text: 'Where the application stands'}));
+        const qualifying = c.progress.filter(o => o.qualifies).length;
+        nodes.push(el('p', {class: 'lede', text: qualifying +
+            ' of the 10 objects an application needs qualify.'}));
+        nodes.push(table([
+            {head: 'Object', cell: o => o.object},
+            {head: 'Numbered', cell: o => o.numbered ? 'yes' : 'no'},
+            {head: 'Near-Earth', cell: o => o.near_earth ? 'yes' : 'no'},
+            {head: 'V', num: true, cell: o => fixed(o.predicted_v, 1)},
+            {head: 'Positions by night',
+                cell: o => (o.positions || []).join(', ')},
+            {head: 'Standing', cell: o => o.qualifies
+                ? tag('qualifies', 'good') : (o.needs_a_night
+                    ? tag('needs a second night', 'warn')
+                    : tag('does not qualify', 'bad'))},
+        ], c.progress));
+    }
+    nodes.push(el('h2', {text: 'Positions'}));
+    nodes.push(table([
+        {head: 'Object', cell: p => p.object},
+        {head: 'UTC', cell: p => p.utc},
+        {head: 'Night', cell: p => p.night},
+        {head: 'Frame', cell: p => p.frame},
+        {head: 'Still on record', cell: p => p.known_position_id === null
+            ? tag('no', 'warn') : 'yes'},
+    ], data.positions));
+    nodes.push(el('h2', {text: 'The report as PSV'}));
+    if (data.psv === null) {
+        nodes.push(el('p', {class: 'notice bad', text: 'The file is gone ' +
+            'or is no longer the file that was recorded.'}));
+    } else {
+        nodes.push(el('p', {class: 'hint'}, 'SHA-256 ',
+            el('span', {class: 'sum', text: r.psv_sha256})));
+        nodes.push(el('pre', {class: 'text', tabindex: '0',
+            'aria-label': 'The report as PSV', text: data.psv}));
+    }
+    show(...nodes);
+}
+
 // ---- Which view -----------------------------------------------------------
 
 // Shows the view the address names, or says what went wrong.
@@ -915,6 +1092,10 @@ async function route() {
             await showNight(parts[1]);
         } else if (parts[0] === 'track' && /^\d+$/.test(parts[1] || '')) {
             await showTrack(parts[1]);
+        } else if (parts[0] === 'report' && /^\d+$/.test(parts[1] || '')) {
+            await showReport(parts[1]);
+        } else if (parts[0] === 'reports') {
+            await showReports();
         } else {
             await showNights();
         }

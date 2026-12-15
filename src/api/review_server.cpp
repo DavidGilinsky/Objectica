@@ -250,6 +250,8 @@ struct Review_server::Impl {
     bool pictures = false;
     Dialect_table dialects;
     std::string cache_dir;
+    bool reports = false;
+    Report_context report_context;
 };
 
 // Sets the routes; nothing listens until bind() and serve().
@@ -478,6 +480,90 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
             response.set_content(out.dump(), "application/json");
         });
 
+    // The reports built, and 1 of them.
+    server.Get("/api/reports",
+        [impl](const httplib::Request &, httplib::Response &response) {
+            const std::unique_ptr<Database> db = impl->open();
+            response.set_content(reports_json(*db), "application/json");
+        });
+    server.Get(R"(/api/reports/(\d+))",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            const std::unique_ptr<Database> db = impl->open();
+            const std::optional<std::string> found =
+                report_json(*db, id_of(request.matches[1]));
+            if (!found) {
+                refuse(response, 404, "no report has that id");
+                return;
+            }
+            response.set_content(*found, "application/json");
+        });
+    // Builds a report from what was accepted.
+    server.Post("/api/reports",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            if (!post_allowed(request, response, impl->port)) {
+                return;
+            }
+            if (!impl->reports) {
+                refuse(response, 503,
+                    "reports are not set up in this server");
+                return;
+            }
+            const std::unique_ptr<Database> db = impl->open();
+            const std::optional<std::string> user =
+                session_user(*db, cookie_token(request));
+            if (!user) {
+                refuse(response, 401, "sign in to build a report");
+                return;
+            }
+            const std::optional<Json> body = body_object(request);
+            if (!body) {
+                refuse(response, 400, "the body is not a JSON object");
+                return;
+            }
+            Report_asked asked;
+            asked.user = *user;
+            const auto application = body->find("application");
+            if (application != body->end()) {
+                if (!application->is_boolean()) {
+                    refuse(response, 400, "application is true or false");
+                    return;
+                }
+                asked.application = application->get<bool>();
+            }
+            const auto nights = body->find("nights");
+            if (nights != body->end()) {
+                if (!nights->is_array() || nights->size() > 1000) {
+                    refuse(response, 400, "nights is a list of ids");
+                    return;
+                }
+                for (const Json &night : *nights) {
+                    if (!night.is_number_integer() ||
+                        night.get<long long>() < 1) {
+                        refuse(response, 400, "nights is a list of ids");
+                        return;
+                    }
+                    asked.nights.push_back(night.get<long long>());
+                }
+            }
+            try {
+                const Report_built built = build_report_from_store(*db,
+                    impl->report_context, asked);
+                Json out;
+                out["id"] = built.id;
+                out["valid"] = built.valid;
+                out["errors"] = built.errors;
+                out["positions"] = built.positions;
+                response.set_content(out.dump(), "application/json");
+            } catch (const Db_error &) {
+                throw;
+            } catch (const std::exception &e) {
+                // Nothing accepted, a file changed, an observatory file
+                // that lacks what a report names: the request was well
+                // formed and cannot be met as things stand.
+                refuse(response, 409, e.what());
+            }
+        });
+
     // A picture of a frame around a place. One made before for the same
     // frame, solved table, place, size and stretch is given from the
     // folder of kept pictures.
@@ -583,6 +669,14 @@ Review_server::set_pictures(const Dialect_table &dialects,
         }
     }
     impl_->pictures = true;
+}
+
+// Turns the report paths on.
+void
+Review_server::set_reports(const Report_context &context)
+{
+    impl_->report_context = context;
+    impl_->reports = true;
 }
 
 // Mounts the folder at "/". The library serves only files inside it.

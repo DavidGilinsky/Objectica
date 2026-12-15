@@ -149,7 +149,9 @@ struct Night_recorded {
 // no frame. Decisions a person made about the earlier record's objects
 // belong to its measurements and would go with it: unless
 // `discard_reviews` is true, a night with any is refused with
-// std::runtime_error saying how many.
+// std::runtime_error saying how many. The same holds for a night a report
+// was built from: the report stays, but its positions would no longer lead
+// back to the rows they came from.
 Night_recorded record_night(Database &db, const Night &night,
     bool discard_reviews = false);
 
