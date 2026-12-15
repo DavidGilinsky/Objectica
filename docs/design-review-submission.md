@@ -8,7 +8,7 @@
                  the order of building.
   Created:       2026-12-14
   Last Modified: 2026-12-15
-  Version:       0.8 (draft; decisions made, steps 1 to 5 and 6a of 9 built)
+  Version:       0.9 (draft; decisions made, steps 1 to 6 of 9 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -770,6 +770,68 @@ Fault injection (`evidence/m4/review/`): all 35 faults are caught. The
 first pass caught 33; the other 2 (an unknown user logging in, and a
 change accepted from another origin) had not compiled, and were caught
 once rewritten.
+
+### As built (step 6b, 2026-12-15)
+
+Reports built from what was accepted, and the pages for them.
+
+- **`make_report`** (`src/report/report_builder.cpp`) does in 1 call
+  what `objectica report` does in steps: choose the positions, build the
+  ADES file, write it as XML and PSV, read the PSV back and require the
+  same report, check the schema, check the MPC's other rules and, for a
+  code application, the application's. A report is valid only when the
+  schema was checked and no error was found; with no schema at hand it is
+  "not checked", never valid. The command still has its own copy of
+  these steps; folding it onto this function is left for later.
+- **What goes in** (`src/api/report_store.cpp`), by the decision recorded
+  under step 6a: only objects whose night is accepted, less any position
+  that was rejected, then the report's own rules. The positions are read
+  again from each night's `KNOWN` table and not from the database's copy
+  of its rows, so the result is what `objectica report` would make of
+  that table. The file's SHA-256 is compared with the recorded one first;
+  a table that changed, or is gone, is refused.
+- **Migration step 4**: `report` and `report_position`. A report is
+  written to `<data dir>/work/reports/report_<start of the PSV's
+  SHA-256>.xml` and `.psv` whether or not it is valid, and recorded with
+  its state, what the checks found, both files' checksums, who built it
+  and when. An approval (step 7) will name a report by those checksums.
+- **A report outlives its night.** Each of its positions keeps the
+  object, frame and time as words; the link to the measured row goes
+  empty when the night is recorded again. `objectica night` refuses that
+  while a report leads back to the night's rows, as it does for
+  decisions, unless given `--discard-reviews`.
+- **Server paths**: `POST /api/reports` (signed in; `application` and
+  `nights` optional), `GET /api/reports`, `GET /api/reports/<id>`. What
+  cannot be met as things stand (nothing accepted, a changed table, an
+  observatory file that does not describe the rig) is answered 409 with
+  the reason.
+- **Pages**: a Reports list with a button to build one, and a report's
+  page: its state, each layer of checking, what was left out, where a
+  code application stands object by object, its positions and whether
+  each still leads back to a row, and the text as PSV with its SHA-256.
+  The text shown is the file's only while the file is still the one
+  recorded.
+
+Tried on the M104 night of 2026-04-07 (**observed**,
+`evidence/m4/reports/trial_2026-12-15.txt`): with 4 objects' nights
+accepted and 1 position rejected, the report came out valid, 20 positions
+of 4 objects with the rejected one left out, and the IAU's own validator
+passed the written XML. The same as a code application was not valid, as
+it should not be for main-belt objects on 1 night.
+
+Not done: choosing which nights go into a report from the page (the page
+builds from every night; the path takes a list), and removing a report.
+
+Tests: `tests/report_builder_test.cpp` (no database needed) and
+`tests/api_test.cpp`, which builds reports from an invented `KNOWN` table
+on disk through the server.
+
+Fault injection (`evidence/m4/reports/`): all 24 faults are caught. The
+first pass caught 20, missed 3 and 1 did not compile. The misses were
+gaps in the tests: nothing counted a schema refusal or told a warning
+from an error on its own, no track had 2 decisions so that the latest
+could be told from the first, and the list was never read with 2 reports
+in it.
 
 ## 13. Open questions
 

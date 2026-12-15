@@ -35,7 +35,16 @@
 //                 "accept", "reject" or "clear", "note"}: records a
 //                 decision; needs a session
 //
-// and GET /api/session says who is signed in: {"user": name or null}.
+//   /api/reports  {"application": true or false, "nights": [ids]}: builds
+//                 a report from the accepted objects of those nights (of
+//                 every night when none is named), checks it, writes its
+//                 files and records it; needs a session; 409 with the
+//                 reason when there is nothing to report
+//
+// and GET /api/session says who is signed in: {"user": name or null},
+// GET /api/reports lists the reports built, and GET /api/reports/<id>
+// gives 1 with what the checks found and its text. The report paths
+// answer 503 until set_reports() has been called.
 //
 // What guards a POST. Reading needs no login on the loopback address, by
 // decision; changing does. A POST is answered only when it carries the
@@ -73,6 +82,7 @@
 
 #include "database.hpp"
 #include "dialect.hpp"
+#include "report_store.hpp"
 
 namespace objectica {
 
@@ -102,6 +112,10 @@ public:
     // there (an empty name keeps none). Call before serve().
     void set_pictures(const Dialect_table &dialects,
         const std::string &cache_dir);
+
+    // Lets the report paths answer, with what a report names and is
+    // checked against. Call before serve().
+    void set_reports(const Report_context &context);
 
     // Serves the files of `folder` as the review pages. Throws
     // std::runtime_error when it holds no index.html. Call before serve().

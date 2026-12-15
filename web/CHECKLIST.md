@@ -78,3 +78,14 @@ Make a user first: `objectica user add <name>`.
   at a window 1300 pixels wide or more.
 - "Accept the night" changes the panel and leaves every row's own decision
   as it was; a row's buttons change that row and leave the panel as it was.
+
+## Reports
+
+- Signed out, the Reports page lists the reports and says to sign in to
+  build one.
+- With no night accepted, Build a report says there is nothing to report.
+- With nights accepted, it opens the new report's page: its state, both
+  layers of checking, what was left out, its positions and its text.
+- "As an observatory code application" adds each object's standing toward
+  the 10 needed.
+- A report's row in the list, and the row itself, both open it.

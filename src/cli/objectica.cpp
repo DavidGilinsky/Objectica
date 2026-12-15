@@ -7459,6 +7459,24 @@ cmd_serve(int argc, char **argv)
         server.set_pictures(
             load_dialect_table(find_dialect_table(dialects_option)),
             find_data_dir("", obs.data.dir) + "/work/cutouts");
+        // What a report names and is checked against. Without the MPC's
+        // schema in the data folder a report is built but never valid.
+        Report_context reports;
+        reports.observatory = obs;
+        reports.values = values_with_fetched_lists("",
+            find_data_dir("", obs.data.dir));
+        reports.schema_path =
+            data_path(find_data_dir("", obs.data.dir), "submit.xsd");
+        if (!readable(reports.schema_path)) {
+            std::fprintf(stderr, "objectica serve: the MPC's schema is not "
+                "at %s; reports will be built but not checked against it "
+                "('objectica data fetch ades' brings it)\n",
+                reports.schema_path.c_str());
+            reports.schema_path.clear();
+        }
+        reports.folder = find_data_dir("", obs.data.dir) + "/work/reports";
+        reports.software = "Objectica " OBJECTICA_VERSION;
+        server.set_reports(reports);
         // The review pages: the folder named, the installed copy, then
         // the copy in the source tree this program was built from.
         std::string pages = pages_option;

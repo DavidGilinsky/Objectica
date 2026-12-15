@@ -267,6 +267,7 @@ add_library(obj_report STATIC
     src/report/ades.cpp
     src/report/ades_check.cpp
     src/report/report.cpp
+    src/report/report_builder.cpp
     src/report/submit.cpp)
 target_include_directories(obj_report PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/report)
@@ -298,10 +299,11 @@ if(OBJ_WITH_DB)
         src/api/api_queries.cpp
         src/api/cutout.cpp
         src/api/frame_pictures.cpp
+        src/api/report_store.cpp
         src/api/review_server.cpp)
     target_include_directories(obj_api PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src/api)
-    target_link_libraries(obj_api PUBLIC obj_store obj_solve
+    target_link_libraries(obj_api PUBLIC obj_store obj_solve obj_report
         PRIVATE obj_json obj_httplib)
 endif()
 
@@ -427,7 +429,8 @@ if(OBJ_BUILD_TESTS)
         add_test(NAME api_test COMMAND api_test
             ${CMAKE_CURRENT_BINARY_DIR}
             ${CMAKE_CURRENT_SOURCE_DIR}/config/dialects.json
-            ${CMAKE_CURRENT_SOURCE_DIR}/web)
+            ${CMAKE_CURRENT_SOURCE_DIR}/web
+            ${CMAKE_CURRENT_SOURCE_DIR}/config/ades_values.json)
         # The pages' script must at least parse. Node is not needed to
         # build or run Objectica; without it this check is left out.
         find_program(OBJ_NODE node)
@@ -445,6 +448,12 @@ if(OBJ_BUILD_TESTS)
         set_tests_properties(store_test night_store_test api_test
             accounts_test PROPERTIES RESOURCE_LOCK test_database)
     endif()
+    add_executable(report_builder_test tests/report_builder_test.cpp)
+    target_include_directories(report_builder_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(report_builder_test PRIVATE obj_report)
+    add_test(NAME report_builder_test COMMAND report_builder_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/config/ades_values.json)
     # The downloader against a web server inside the test, on loopback.
     add_executable(download_test tests/download_test.cpp)
     target_include_directories(download_test PRIVATE

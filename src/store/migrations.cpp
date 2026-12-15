@@ -277,6 +277,45 @@ migrations()
             "  REFERENCES known_position (id) ON DELETE CASCADE"
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         }},
+        // Reports built from what was accepted. A report is a record of
+        // what was built and when, so it outlives the night it came from:
+        // each of its positions keeps the object, frame and time as
+        // words, and its link to the measured position goes empty when
+        // that position is removed. The checksums are of the files as
+        // written; an approval will name a report by them.
+        {4, "reports and the positions in them", {
+            "CREATE TABLE IF NOT EXISTS report ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " kind VARCHAR(20) NOT NULL,"
+            " state VARCHAR(20) NOT NULL,"
+            " errors INT NOT NULL,"
+            " warnings INT NOT NULL,"
+            " objects INT NOT NULL,"
+            " positions INT NOT NULL,"
+            " xml_path TEXT NOT NULL,"
+            " xml_sha256 CHAR(64) NOT NULL,"
+            " psv_path TEXT NOT NULL,"
+            " psv_sha256 CHAR(64) NOT NULL,"
+            " checks MEDIUMTEXT NOT NULL,"
+            " built_by VARCHAR(60) NOT NULL,"
+            " built_at DATETIME NOT NULL,"
+            " program VARCHAR(40) NOT NULL"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS report_position ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " report_id BIGINT NOT NULL,"
+            " known_position_id BIGINT NULL,"
+            " night_label VARCHAR(250) NOT NULL,"
+            " `object` VARCHAR(20) NOT NULL,"
+            " `frame` VARCHAR(250) NOT NULL,"
+            " `utc` VARCHAR(40) NOT NULL,"
+            " KEY report_position_report (report_id),"
+            " CONSTRAINT report_position_fk FOREIGN KEY (report_id)"
+            "  REFERENCES report (id) ON DELETE CASCADE,"
+            " CONSTRAINT report_known_fk FOREIGN KEY (known_position_id)"
+            "  REFERENCES known_position (id) ON DELETE SET NULL"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        }},
     };
     return steps;
 }

@@ -251,7 +251,15 @@ position, each a new row, the latest in force; the audit trail);
 `objectica user`. A server path that changes anything goes through
 `post_allowed` in `review_server.cpp` (the `X-Objectica-Request` header,
 the Origin, a JSON body) and needs a session; keep both for every new
-POST. Tests store passwords with 1000 iterations, never the default. The 3 tests that use the test database share the
+POST. Tests store passwords with 1000 iterations, never the default.
+Step 6b: `make_report` in `src/report/report_builder.cpp` builds and
+checks a report in 1 call (valid only when the schema was checked and no
+error found); `src/api/report_store.cpp` builds one from the accepted
+objects of the recorded nights, less rejected positions, reading each
+night's `KNOWN` table again after comparing its SHA-256, writes it under
+the data folder's `work/reports/` and records it (migration step 4).
+Reports outlive their nights. `cmd_report` still has its own copy of the
+steps `make_report` takes; change both or fold one onto the other. The 3 tests that use the test database share the
 `test_database` resource lock; give any new one the same.
 `tests/store_test.cpp` runs its server tests only when `OBJ_TEST_DB`
 names a database ending in `_test`, which it empties; never point it at a

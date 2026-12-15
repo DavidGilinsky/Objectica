@@ -258,6 +258,19 @@ record_night(Database &db, const Night &night, bool discard_reviews)
                 " and would be lost with its earlier measurements; record "
                 "it again only with --discard-reviews");
         }
+        // A report built from these measurements keeps its own record of
+        // them, but would no longer lead back to the rows it came from.
+        const long reports = std::atol(db.one("SELECT COUNT(DISTINCT"
+            " rp.report_id) FROM report_position rp JOIN known_position k"
+            " ON k.id = rp.known_position_id WHERE k.frame_set_id = ?",
+            {*earlier}).value_or("0").c_str());
+        if (reports > 0 && !discard_reviews) {
+            throw std::runtime_error(std::to_string(reports) +
+                (reports == 1 ? " report was" : " reports were") +
+                " built from the measurements of " + night.label +
+                "; record it again only with --discard-reviews, after "
+                "which those reports no longer lead back to their rows");
+        }
         out.replaced = true;
         db.execute("DELETE FROM frame_set WHERE id = ?", {*earlier});
     }
