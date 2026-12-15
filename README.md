@@ -5,7 +5,7 @@
                  architecture summary, requirements summary, current
                  status, what each command does, building, the documents.
   Created:       2026-12-10
-  Last Modified: 2026-12-14
+  Last Modified: 2026-12-15
   Version:       0.3.0
   License:       GPL-3.0-or-later
 -->
@@ -304,7 +304,7 @@ the MPC's live endpoints.
 | 1 | Reading frames, rigs and sites, sequences, master frames, calibration | Done |
 | 2 | Source extraction, star catalog, plate solving, photometry, checked uncertainties | Done |
 | 3 | Known objects: predict, measure, report, plan targets | Done. Stacking along an object's motion moved to milestone 6 and comets to milestone 9 |
-| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database, the recording of a night a review server with pictures and the pages to look at a night on (steps 1 to 5 of 9) are built; review decisions, approval and live submission are not |
+| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database, the recording of a night a review server with pictures, the pages to look at a night on, and signed-in accepting and rejecting of positions (steps 1 to 5 and the first half of 6, of 9) are built; reports from what was accepted, approval and live submission are not |
 | 5 | Finding unknown moving objects, single-night orbits | Not started |
 | 6 | Stacking (along a known object's motion too) and GPU synthetic tracking; reprocessing the archive | Not started |
 | 7 | Daemon, NightWatcher2 tab, ingest hook, Debian package | Not started |
@@ -669,8 +669,15 @@ and an object's page, where its frames are blinked around a fixed point of
 sky so that the stars stay still and the object moves, with its predicted
 and measured places marked and its residuals plotted and listed beside
 them. The pages need no build step and load nothing from any other site.
-They change nothing yet: accepting and rejecting positions is the next
-step. (From another computer, forward the port, for example
+Looking needs no sign-in. To accept or reject what was measured, make a
+user with `objectica user add <name>` (the password is asked for unseen,
+and only a key derived from it is stored) and sign in at the top of the
+page. An object's night, or any 1 of its positions, can then be accepted
+or rejected, with a note; each decision is recorded with who made it and
+when, and can be taken back. Because a decision belongs to the
+measurement it was made about, `objectica night` refuses to record a night
+again while decisions about it are on record, unless told to discard
+them. (From another computer, forward the port, for example
 `ssh -L 8765:127.0.0.1:8765 <the machine>`, and keep the same port number
 at both ends.)
 

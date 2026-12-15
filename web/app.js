@@ -4,7 +4,7 @@
 // Purpose:       The review pages: the nights on record, a night, and an
 //                object's frames blinked around a fixed point of sky.
 // Created:       2026-12-14
-// Last Modified: 2026-12-14
+// Last Modified: 2026-12-15
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -13,6 +13,10 @@
 //   #/            the nights on record
 //   #/night/<id>  a night: its objects and its frames
 //   #/track/<id>  an object on a night: its frames blinked
+//
+// Looking needs no sign-in. Signed in, a person can accept or reject an
+// object's night or any 1 of its positions; each decision goes to the
+// server at once and is recorded with their name.
 //
 // Everything shown comes from the server's JSON paths and is put on the
 // page as text, never as markup: names of objects and files come from
@@ -27,6 +31,8 @@ const crumbs = document.getElementById('crumbs');
 const svgNs = 'http://www.w3.org/2000/svg';
 // What the open view must stop when another view replaces it.
 let leaveView = null;
+// The name of the user signed in, or null.
+let signedIn = null;
 
 // An element with attributes and children. A child that is a string
 // becomes text. The attribute 'text' sets the element's text.
@@ -93,6 +99,87 @@ async function ask(path) {
             : 'the server answered ' + answer.status);
     }
     return body;
+}
+
+// Sends a change to the server as JSON. The header marks the request as
+// coming from these pages; the server refuses a change without it. Throws
+// an Error carrying the server's own words when the answer is not a
+// success.
+async function send(path, body) {
+    const answer = await fetch(path, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json',
+            'X-Objectica-Request': '1', Accept: 'application/json'},
+        body: JSON.stringify(body || {}),
+    });
+    let said = null;
+    try {
+        said = await answer.json();
+    } catch (failure) {
+        said = null;
+    }
+    if (!answer.ok) {
+        throw new Error(said && said.error ? said.error
+            : 'the server answered ' + answer.status);
+    }
+    return said;
+}
+
+// A decision as a small colored word, or a dash for none.
+function decisionTag(decision) {
+    if (decision === 'accept') {
+        return tag('accepted', 'good');
+    }
+    if (decision === 'reject') {
+        return tag('rejected', 'bad');
+    }
+    return el('span', {class: 'muted', text: '–'});
+}
+
+// Draws the account corner: who is signed in and a way out, or the form
+// to sign in. Signing in or out shows the open view again, since what it
+// offers depends on it.
+function drawAccount() {
+    const box = document.getElementById('account');
+    if (signedIn) {
+        const out = el('button', {type: 'button', text: 'Sign out'});
+        out.addEventListener('click', async () => {
+            try {
+                await send('/api/logout');
+            } catch (failure) {
+                // Signed out here whatever the server said.
+            }
+            signedIn = null;
+            drawAccount();
+            route();
+        });
+        box.replaceChildren(el('span', {class: 'muted',
+            text: 'Signed in as ' + signedIn}), out);
+        return;
+    }
+    const name = el('input', {type: 'text', name: 'user',
+        autocomplete: 'username', 'aria-label': 'User', placeholder: 'user'});
+    const password = el('input', {type: 'password', name: 'password',
+        autocomplete: 'current-password', 'aria-label': 'Password',
+        placeholder: 'password'});
+    const said = el('span', {class: 'muted', role: 'status'});
+    const form = el('form', {}, name, password,
+        el('button', {type: 'submit', text: 'Sign in'}), said);
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        said.textContent = 'Checking…';
+        try {
+            const answer = await send('/api/login', {user: name.value,
+                password: password.value});
+            signedIn = answer.user;
+            drawAccount();
+            route();
+        } catch (failure) {
+            password.value = '';
+            said.textContent = failure.message;
+        }
+    });
+    box.replaceChildren(form);
 }
 
 // Replaces the view's content and moves focus to it, so a screen reader
@@ -246,6 +333,7 @@ async function showNight(id) {
                 cell: t => fixed(t.rms_along, 2)},
             {head: 'Scatter across', num: true,
                 cell: t => fixed(t.rms_across, 2)},
+            {head: 'Decision', cell: t => decisionTag(t.decision)},
             {head: '', cell: t => t.neo === 1 ? tag('near-Earth', 'warn')
                 : ''},
         ], data.tracks, t => ({class: 'pick', 'data-go': '#/track/' + t.id})));
@@ -574,6 +662,10 @@ async function showTrack(id) {
         } else if (event.key === 'ArrowLeft') {
             event.preventDefault();
             step(-1);
+        } else if (signedIn && (event.key === 'a' || event.key === 'x')) {
+            // Signed in: a accepts and x rejects the position shown.
+            decide(frames[state.index], event.key === 'a' ? 'accept'
+                : 'reject', '');
         }
     };
     document.addEventListener('keydown', onKey);
@@ -672,7 +764,102 @@ async function showTrack(id) {
         el('p', {class: 'hint', text: 'North is up and east is left, to ' +
             'the nearest quarter turn. A picture pixel is ' +
             scale.toFixed(2) + '″. Pictures are for looking, not for ' +
-            'measuring. Space plays or pauses; ← and → step a frame.'}));
+            'measuring. Space plays or pauses; ← and → step a frame; ' +
+            'signed in, a accepts and x rejects the position shown.'}));
+
+    // Sends a decision about the track or about 1 frame's position, and
+    // shows it. `frame` is null for the track.
+    const said = el('p', {class: 'said', role: 'status'});
+    async function decide(frame, decision, note) {
+        said.textContent = '';
+        try {
+            await send('/api/review', {kind: frame ? 'position' : 'track',
+                id: frame ? frame.id : t.id, decision: decision,
+                note: note || ''});
+        } catch (failure) {
+            said.textContent = failure.message;
+            return;
+        }
+        const target = frame || t;
+        target.decision = decision === 'clear' ? null : decision;
+        target.decided_by = decision === 'clear' ? null : signedIn;
+        target.decision_note = decision === 'clear' ? null : (note || '');
+        if (frame) {
+            drawDecisionCell(frames.indexOf(frame));
+        } else {
+            drawTrackDecision();
+        }
+    }
+    // A small button that sends a decision.
+    const decideButton = (text, label, kind, frame, decision, noteOf) => {
+        const button = el('button', {type: 'button', class: 'small ' + kind,
+            text: text, 'aria-label': label, title: label});
+        button.addEventListener('click', event => {
+            event.stopPropagation();
+            decide(frame, decision, noteOf ? noteOf() : '');
+        });
+        return button;
+    };
+    // The cell of a position's row that shows its decision and, signed
+    // in, the buttons to make one.
+    const decisionCells = [];
+    function drawDecisionCell(k) {
+        const f = frames[k];
+        const cell = decisionCells[k];
+        if (!cell) {
+            return;
+        }
+        cell.replaceChildren(decisionTag(f.decision));
+        if (signedIn) {
+            const n = k + 1;
+            cell.append(' ',
+                decideButton('✓', 'Accept position ' + n, 'yes', f, 'accept'),
+                ' ',
+                decideButton('✗', 'Reject position ' + n, 'no', f, 'reject'));
+            if (f.decision) {
+                cell.append(' ', decideButton('clear',
+                    'Take back the decision about position ' + n, '', f,
+                    'clear'));
+            }
+        }
+    }
+    // The panel for the decision about the whole track.
+    const trackPanel = el('section', {class: 'decide',
+        'aria-label': 'Decision about this object\'s night'});
+    function drawTrackDecision() {
+        const nodes = [el('strong', {text: 'This object\'s night: '}),
+            decisionTag(t.decision)];
+        if (t.decision) {
+            nodes.push(el('span', {class: 'muted', text: ' by ' +
+                (t.decided_by || '?') +
+                (t.decision_note ? ': ' + t.decision_note : '')}));
+        }
+        if (signedIn) {
+            const note = el('input', {type: 'text', maxlength: '2000',
+                'aria-label': 'Note for the decision',
+                placeholder: 'a note, if any'});
+            const row = el('div', {class: 'row'}, note,
+                decideButton('Accept the night',
+                    'Accept this object\'s night, all its frames together',
+                    'yes', null, 'accept', () => note.value),
+                decideButton('Reject the night',
+                    'Reject this object\'s night, all its frames together',
+                    'no', null, 'reject', () => note.value));
+            if (t.decision) {
+                row.append(decideButton('Clear', 'Take the decision back',
+                    '', null, 'clear'));
+            }
+            nodes.push(row);
+            nodes.push(el('p', {class: 'hint', text: 'This decides the ' +
+                'object\'s whole night. The ✓ and ✗ on a row of the ' +
+                'table below decide that 1 position only; a rejected ' +
+                'position is left out of an accepted night.'}));
+        } else {
+            nodes.push(el('p', {class: 'hint',
+                text: 'Sign in, top right, to accept or reject.'}));
+        }
+        trackPanel.replaceChildren(...nodes, said);
+    }
 
     const positions = table([
         {head: '#', num: true, cell: f => String(frames.indexOf(f) + 1)},
@@ -687,20 +874,30 @@ async function showTrack(id) {
         {head: '± Dec ″', num: true, cell: f => fixed(f.sigma_dec, 2)},
         {head: 'Mag', num: true, cell: f => fixed(f.mag, 2)},
         {head: 'Trail ″', num: true, cell: f => fixed(f.trail, 1)},
+        // Last, and of a set width, so that a decision's words and
+        // buttons appearing in it move no other column.
+        {head: 'Decision', cell: () => el('span', {class: 'cell'})},
     ], frames, () => ({class: 'pick'}));
     positions.querySelectorAll('tbody tr').forEach((row, k) => {
         rows.push(row);
         row.addEventListener('click', () => step(k - state.index));
+        decisionCells.push(row.querySelector('span.cell'));
+        drawDecisionCell(k);
     });
+    drawTrackDecision();
     const notShown = data.positions.length - frames.length;
-    const side = el('section', {'aria-label': 'Residuals and positions'},
-        el('h2', {text: 'Residuals, measured less predicted'}), plot,
+    const side = el('section', {'aria-label': 'Decision and residuals'},
+        trackPanel,
+        el('h2', {text: 'Residuals, measured less predicted'}), plot);
+    // The table has the page's full width, below the viewer: beside it,
+    // in a narrow column, its later columns slid out of sight.
+    const listed = el('section', {'aria-label': 'Positions'},
         el('h2', {text: 'Positions'}),
         notShown > 0 ? el('p', {class: 'notice', text: notShown +
             ' more of this object\'s rows belong to frames with no plate ' +
             'solution on record and are not shown.'}) : null,
         positions);
-    show(...head, el('div', {class: 'review'}, viewer, side));
+    show(...head, el('div', {class: 'review'}, viewer, side), listed);
     await load();
 }
 
@@ -733,4 +930,12 @@ window.addEventListener('hashchange', route);
 ask('/api/health').then(health => {
     document.getElementById('version').textContent = health.program;
 }).catch(() => {});
-route();
+// Who is signed in is asked once, before the first view is shown.
+ask('/api/session').then(session => {
+    signedIn = session.user;
+}).catch(() => {
+    signedIn = null;
+}).finally(() => {
+    drawAccount();
+    route();
+});

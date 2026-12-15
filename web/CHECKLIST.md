@@ -58,3 +58,23 @@ in a browser is tried by hand, with at least 1 real night on record. Run
   1.
 - An address with an id that is on no record says what could not be shown
   and offers the way back.
+
+## Signed in
+
+Make a user first: `objectica user add <name>`.
+
+- A wrong name or password says so and signs nobody in; the right ones
+  show "Signed in as" in the header on every view.
+- On an object's page, Accept and Reject with a note show the decision,
+  who made it and the note; Clear takes it back.
+- The buttons on a position's row do the same for that position without
+  the pictures loading again; `a` and `x` decide the position shown.
+- A night's list of objects shows each decision.
+- Signed out, the buttons are gone and the page says to sign in.
+- After Sign out, the browser's back button does not bring the buttons
+  back to life: a decision then is refused.
+- A decision appearing in a row moves no other column: found or not found,
+  the residuals and the rest stay where they were, with no sideways scroll
+  at a window 1300 pixels wide or more.
+- "Accept the night" changes the panel and leaves every row's own decision
+  as it was; a row's buttons change that row and leave the panel as it was.

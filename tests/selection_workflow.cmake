@@ -1236,6 +1236,20 @@ else()
     run(fail "no database layer" ${OBJECTICA} serve)
 endif()
 
+# Users. The argument checks reach no server.
+run(0 "objectica user add <name>" ${OBJECTICA} user --help)
+run(fail "say 'add <name>'" ${OBJECTICA} user)
+run(fail "say 'add <name>'" ${OBJECTICA} user add)
+run(fail "say 'add <name>'" ${OBJECTICA} user list extra)
+run(fail "say 'add <name>'" ${OBJECTICA} user forget someone)
+run(fail "unknown option" ${OBJECTICA} user list --all)
+if(WITH_DB)
+    run(fail "letters, digits" ${OBJECTICA} user add "two words")
+    run(fail "has no 'database' section" ${OBJECTICA} user list)
+else()
+    run(fail "no database layer" ${OBJECTICA} user list)
+endif()
+
 # Recording a night. The argument checks reach no server.
 run(0 "objectica night --run" ${OBJECTICA} night --help)
 run(fail "give solved tables, or --run" ${OBJECTICA} night)
@@ -1292,6 +1306,41 @@ if(WITH_DB AND DEFINED ENV{OBJ_TEST_DB})
     endif()
     run(0 "tables                at step" ${OBJECTICA} db init)
     run(0 "tables                at step" ${OBJECTICA} db status)
+    # A user is added with the password read from standard input, listed,
+    # refused a second time, given another password, and removed.
+    execute_process(COMMAND ${OBJECTICA} user remove workflow-user
+        OUTPUT_QUIET ERROR_QUIET)
+    file(WRITE ${WORK}/password.txt "an invented password\n")
+    file(WRITE ${WORK}/short.txt "short\n")
+    execute_process(COMMAND ${OBJECTICA} user add workflow-user
+        INPUT_FILE ${WORK}/short.txt RESULT_VARIABLE code
+        OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(code EQUAL 0 OR NOT "${err}" MATCHES "at least 10 characters")
+        message(FATAL_ERROR "user add took a short password:\n${out}${err}")
+    endif()
+    execute_process(COMMAND ${OBJECTICA} user add workflow-user
+        INPUT_FILE ${WORK}/password.txt RESULT_VARIABLE code
+        OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT code EQUAL 0 OR NOT "${out}" MATCHES "added +workflow-user")
+        message(FATAL_ERROR "user add failed:\n${out}${err}")
+    endif()
+    run(0 "workflow-user" ${OBJECTICA} user list)
+    execute_process(COMMAND ${OBJECTICA} user add workflow-user
+        INPUT_FILE ${WORK}/password.txt RESULT_VARIABLE code
+        OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(code EQUAL 0 OR NOT "${err}" MATCHES "already")
+        message(FATAL_ERROR "user add took a name twice:\n${out}${err}")
+    endif()
+    execute_process(COMMAND ${OBJECTICA} user password workflow-user
+        INPUT_FILE ${WORK}/password.txt RESULT_VARIABLE code
+        OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT code EQUAL 0 OR NOT "${out}" MATCHES "open sessions were closed")
+        message(FATAL_ERROR "user password failed:\n${out}${err}")
+    endif()
+    run(0 "removed               workflow-user" ${OBJECTICA} user remove
+        workflow-user)
+    run(fail "there is no user" ${OBJECTICA} user remove workflow-user)
+
     # A folder that does not hold the pages stops the server before it
     # listens.
     run(fail "no index.html there" ${OBJECTICA} serve --port 0

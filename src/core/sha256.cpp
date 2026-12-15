@@ -188,10 +188,10 @@ Sha256::add(const void *data, std::size_t size)
     }
 }
 
-// Pads the message as the standard says, then gives the state as 64
-// lower-case hexadecimal digits.
-std::string
-Sha256::hex()
+// Ends the digest and writes its 32 bytes to `out`. The object is not to
+// be added to afterward.
+void
+Sha256::finish(unsigned char *out)
 {
     // A 1 bit, zeros to 56 bytes past a block's start, then the length in
     // bits as 8 bytes, most significant first.
@@ -204,9 +204,23 @@ Sha256::hex()
             static_cast<unsigned char>(bits >> (56 - 8 * i));
     }
     add(tail, 1 + zeros + 8);
-    char text[65];
     for (int i = 0; i < 8; ++i) {
-        std::snprintf(text + 8 * i, 9, "%08x", state_[i]);
+        out[4 * i] = static_cast<unsigned char>(state_[i] >> 24);
+        out[4 * i + 1] = static_cast<unsigned char>(state_[i] >> 16);
+        out[4 * i + 2] = static_cast<unsigned char>(state_[i] >> 8);
+        out[4 * i + 3] = static_cast<unsigned char>(state_[i]);
+    }
+}
+
+// Ends the digest and gives it as 64 hexadecimal digits.
+std::string
+Sha256::hex()
+{
+    unsigned char bytes[32];
+    finish(bytes);
+    char text[65];
+    for (int i = 0; i < 32; ++i) {
+        std::snprintf(text + 2 * i, 3, "%02x", bytes[i]);
     }
     return text;
 }

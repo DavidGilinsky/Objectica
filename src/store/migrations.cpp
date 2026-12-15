@@ -235,6 +235,48 @@ migrations()
             "  REFERENCES frame_set (id) ON DELETE CASCADE"
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         }},
+        // Who may change things, their open sessions, and what they
+        // decided about a night's objects. A decision hangs on the night
+        // it was made about and goes with it; the latest decision about a
+        // track or a position is the one in force, and the earlier ones
+        // stay as its history.
+        {3, "users, sessions and review decisions", {
+            "CREATE TABLE IF NOT EXISTS user ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " name VARCHAR(60) NOT NULL,"
+            " password_hash VARCHAR(255) NOT NULL,"
+            " created_at DATETIME NOT NULL,"
+            " UNIQUE KEY user_name (name)"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS session ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " user_id BIGINT NOT NULL,"
+            " token_sha256 CHAR(64) NOT NULL,"
+            " created_at DATETIME NOT NULL,"
+            " last_seen_at DATETIME NOT NULL,"
+            " UNIQUE KEY session_token (token_sha256),"
+            " CONSTRAINT session_user_fk FOREIGN KEY (user_id)"
+            "  REFERENCES user (id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS review ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " frame_set_id BIGINT NOT NULL,"
+            " track_id BIGINT NULL,"
+            " known_position_id BIGINT NULL,"
+            " decision VARCHAR(10) NOT NULL,"
+            " note TEXT NOT NULL,"
+            " user_name VARCHAR(60) NOT NULL,"
+            " decided_at DATETIME(3) NOT NULL,"
+            " KEY review_track (track_id, id),"
+            " KEY review_position (known_position_id, id),"
+            " CONSTRAINT review_set_fk FOREIGN KEY (frame_set_id)"
+            "  REFERENCES frame_set (id) ON DELETE CASCADE,"
+            " CONSTRAINT review_track_fk FOREIGN KEY (track_id)"
+            "  REFERENCES track (id) ON DELETE CASCADE,"
+            " CONSTRAINT review_position_fk FOREIGN KEY (known_position_id)"
+            "  REFERENCES known_position (id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        }},
     };
     return steps;
 }

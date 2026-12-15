@@ -82,6 +82,40 @@ const std::set<std::string> k_track_numbers = {"id", "frame_set_id",
     "predicted", "found", "kept", "judged", "pred_v", "rate", "mean_along",
     "mean_across", "rms_along", "rms_across", "neo", "numbered"};
 
+// The decision in force about a track, who made it and their note: the
+// latest row of the review table for it.
+const char *const k_track_decision =
+    "(SELECT r.decision FROM review r WHERE r.track_id = t.id"
+    " ORDER BY r.id DESC LIMIT 1) AS decision,"
+    " (SELECT r.user_name FROM review r WHERE r.track_id = t.id"
+    " ORDER BY r.id DESC LIMIT 1) AS decided_by,"
+    " (SELECT r.note FROM review r WHERE r.track_id = t.id"
+    " ORDER BY r.id DESC LIMIT 1) AS decision_note";
+
+// The same about a position.
+const char *const k_position_decision =
+    "(SELECT r.decision FROM review r WHERE r.known_position_id = k.id"
+    " ORDER BY r.id DESC LIMIT 1) AS decision,"
+    " (SELECT r.user_name FROM review r WHERE r.known_position_id = k.id"
+    " ORDER BY r.id DESC LIMIT 1) AS decided_by,"
+    " (SELECT r.note FROM review r WHERE r.known_position_id = k.id"
+    " ORDER BY r.id DESC LIMIT 1) AS decision_note";
+
+// Rows in which a decision that was taken back ("clear") reads as no
+// decision at all.
+Json
+cleared(Json rows)
+{
+    for (Json &row : rows) {
+        if (row.contains("decision") && row["decision"] == "clear") {
+            row["decision"] = nullptr;
+            row["decided_by"] = nullptr;
+            row["decision_note"] = nullptr;
+        }
+    }
+    return rows;
+}
+
 }  // namespace
 
 // Every frame set, newest night first.
@@ -123,12 +157,13 @@ night_json(Database &db, long long id)
         "distortion_order", "sources", "stars_matched", "stars_fitted",
         "fwhm_px", "zero_point", "limiting_mag", "position_factor",
         "position_floor_arcsec"});
-    const Db_rows tracks = db.query(
+    const Db_rows tracks = db.query(std::string(
         "SELECT id, frame_set_id, `object`, `name`, predicted, found, kept,"
         " judged, pred_v, rate, mean_along, mean_across, rms_along,"
-        " rms_across, neo, numbered FROM track WHERE frame_set_id = ?"
+        " rms_across, neo, numbered, ") + k_track_decision +
+        " FROM track t WHERE frame_set_id = ?"
         " ORDER BY pred_v IS NULL, pred_v, `object`", {key});
-    out["tracks"] = rows_json(tracks, k_track_numbers);
+    out["tracks"] = cleared(rows_json(tracks, k_track_numbers));
     return out.dump();
 }
 
@@ -136,16 +171,16 @@ night_json(Database &db, long long id)
 std::optional<std::string>
 track_json(Database &db, long long id)
 {
-    const Db_rows track = db.query(
+    const Db_rows track = db.query(std::string(
         "SELECT id, frame_set_id, `object`, `name`, predicted, found, kept,"
         " judged, pred_v, rate, mean_along, mean_across, rms_along,"
-        " rms_across, neo, numbered FROM track WHERE id = ?",
-        {std::to_string(id)});
+        " rms_across, neo, numbered, ") + k_track_decision +
+        " FROM track t WHERE id = ?", {std::to_string(id)});
     if (track.rows.empty()) {
         return std::nullopt;
     }
     Json out;
-    out["track"] = rows_json(track, k_track_numbers).at(0);
+    out["track"] = cleared(rows_json(track, k_track_numbers)).at(0);
     const Db_value set_id = track.rows.at(0).at(1);
     const Db_value object = track.rows.at(0).at(2);
     const Db_rows set = db.query(std::string("SELECT ") + k_set_columns +
@@ -162,11 +197,12 @@ track_json(Database &db, long long id)
         columns += ", k.`" + name + "`";
         numbers.insert(name);
     }
-    const Db_rows positions = db.query("SELECT " + columns +
+    const Db_rows positions = db.query("SELECT " + columns + ", " +
+        k_position_decision +
         " FROM known_position k LEFT JOIN frame f ON f.id = k.frame_id"
         " WHERE k.frame_set_id = ? AND k.`object` = ?"
         " ORDER BY k.`mjd`, k.id", {set_id, object});
-    out["positions"] = rows_json(positions, numbers);
+    out["positions"] = cleared(rows_json(positions, numbers));
     return out.dump();
 }
 

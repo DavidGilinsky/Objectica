@@ -9,6 +9,7 @@
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include <sys/stat.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -80,6 +81,8 @@
 #ifdef OBJ_WITH_DB
 #include "db_settings.hpp"
 #include "migrations.hpp"
+#include "accounts.hpp"
+#include "review_store.hpp"
 #include "night_store.hpp"
 #include "review_server.hpp"
 #endif
@@ -6807,6 +6810,7 @@ cmd_night(int argc, char **argv)
     std::string forget_label;
     bool list = false;
     bool check = false;
+    bool discard_reviews = false;
     bool solve_only = false;
     long jobs = 0;
     for (int i = 0; i < argc; ++i) {
@@ -6853,6 +6857,10 @@ cmd_night(int argc, char **argv)
                 "[8]\n"
                 "  --work <dir>        with --run: where tables and logs "
                 "go\n"
+                "  --discard-reviews   record again a night about whose "
+                "objects a person has\n"
+                "                      made decisions; they are lost with "
+                "the old measurements\n"
                 "  --list              show the nights on record\n"
                 "  --forget <label>    remove a night's record (its label is "
                 "shown when it is\n"
@@ -6869,6 +6877,8 @@ cmd_night(int argc, char **argv)
             list = true;
         } else if (arg == "--check") {
             check = true;
+        } else if (arg == "--discard-reviews") {
+            discard_reviews = true;
         } else if (arg == "--forget" && has_value) {
             forget_label = argv[++i];
         } else if (arg == "--solve-only") {
@@ -6928,6 +6938,8 @@ cmd_night(int argc, char **argv)
         return EXIT_FAILURE;
     }
 #ifndef OBJ_WITH_DB
+    // Read only where there is a database to record in.
+    static_cast<void>(discard_reviews);
     std::cerr << "objectica night: this build has no database layer; it "
         "was configured with -DOBJ_WITH_DB=OFF\n";
     return EXIT_FAILURE;
@@ -7145,7 +7157,8 @@ cmd_night(int argc, char **argv)
 
         const Night night =
             gather_night(entries, known_path, dialects, obs);
-        const Night_recorded did = record_night(*db, night);
+        const Night_recorded did =
+            record_night(*db, night, discard_reviews);
         std::printf("%-22s%s%s\n", "recorded", night.label.c_str(),
             did.replaced ? " (replacing its earlier record)" : "");
         std::printf("%-22s%d, %d with a plate solution\n", "frames",
@@ -7171,6 +7184,157 @@ cmd_night(int argc, char **argv)
         return EXIT_SUCCESS;
     } catch (const std::exception &e) {
         std::cerr << "objectica night: " << e.what() << "\n";
+        return EXIT_FAILURE;
+    }
+#endif
+}
+
+#ifdef OBJ_WITH_DB
+// Reads a password. At a terminal it is asked for twice with the typing
+// hidden, and the 2 must agree; otherwise 1 line is read from standard
+// input, for a script. Throws std::runtime_error when the 2 differ or
+// nothing can be read.
+std::string
+read_new_password(const std::string &name)
+{
+    if (isatty(STDIN_FILENO) == 0) {
+        std::string line;
+        if (!std::getline(std::cin, line)) {
+            throw std::runtime_error("no password was given on standard "
+                "input");
+        }
+        return line;
+    }
+    // Asks once with the terminal's echo turned off, and puts it back.
+    const auto ask = [](const std::string &prompt) {
+        std::fprintf(stderr, "%s", prompt.c_str());
+        std::fflush(stderr);
+        termios before;
+        tcgetattr(STDIN_FILENO, &before);
+        termios hidden = before;
+        hidden.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &hidden);
+        std::string line;
+        std::getline(std::cin, line);
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &before);
+        std::fprintf(stderr, "\n");
+        return line;
+    };
+    const std::string first = ask("Password for " + name + ": ");
+    const std::string second = ask("The same again: ");
+    if (first != second) {
+        throw std::runtime_error("the 2 passwords differ");
+    }
+    return first;
+}
+#endif
+
+// 'objectica user' adds, lists and removes the users who may change things
+// through the review pages, and sets a password.
+int
+cmd_user(int argc, char **argv)
+{
+    using namespace objectica;
+    std::vector<std::string> words;
+    std::string observatory_option;
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "-h" || arg == "--help") {
+            std::cout <<
+                "Usage: objectica user add <name>\n"
+                "       objectica user password <name>\n"
+                "       objectica user remove <name>\n"
+                "       objectica user list\n\n"
+                "The users who may change things through the review pages: "
+                "accept or reject\na position, and later approve a "
+                "report. Looking needs no user.\n\n"
+                "A name is 1 to 60 letters, digits, '.', '_' and '-'. A "
+                "password is at least 10\ncharacters. At a terminal it is "
+                "asked for twice, unseen; otherwise 1 line is\nread from "
+                "standard input. Only a key derived from it is stored. "
+                "Setting a\npassword closes that user's open sessions.\n\n"
+                "  --observatory <file>\n";
+            return EXIT_SUCCESS;
+        }
+        if (arg == "--observatory" && i + 1 < argc) {
+            observatory_option = argv[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::cerr << "objectica user: unknown option '" << arg << "'\n";
+            return EXIT_FAILURE;
+        } else {
+            words.push_back(arg);
+        }
+    }
+    const std::string action = words.empty() ? "" : words[0];
+    const bool named = action == "add" || action == "password" ||
+        action == "remove";
+    if (!(action == "list" && words.size() == 1) &&
+        !(named && words.size() == 2)) {
+        std::cerr << "objectica user: say 'add <name>', 'password <name>', "
+            "'remove <name>' or 'list' (objectica user --help)\n";
+        return EXIT_FAILURE;
+    }
+#ifndef OBJ_WITH_DB
+    std::cerr << "objectica user: this build has no database layer; it "
+        "was configured with -DOBJ_WITH_DB=OFF\n";
+    return EXIT_FAILURE;
+#else
+    try {
+        if (action == "add") {
+            const std::string fault = user_name_fault(words[1]);
+            if (!fault.empty()) {
+                std::cerr << "objectica user: " << fault << "\n";
+                return EXIT_FAILURE;
+            }
+        }
+        const std::string obs_path = find_observatory(observatory_option);
+        const Observatory obs =
+            obs_path.empty() ? Observatory() : load_observatory(obs_path);
+        std::unique_ptr<Database> db = open_store(obs, obs_path);
+        if (action == "list") {
+            const std::vector<User_listed> users = list_users(*db);
+            if (users.empty()) {
+                std::printf("there is no user; 'objectica user add <name>' "
+                    "makes one\n");
+                return EXIT_SUCCESS;
+            }
+            std::printf("%-24s %-20s %s\n", "name", "made (UTC)",
+                "open sessions");
+            for (const User_listed &u : users) {
+                std::printf("%-24s %-20s %d\n", u.name.c_str(),
+                    u.created_at.c_str(), u.sessions);
+            }
+            return EXIT_SUCCESS;
+        }
+        const std::string &name = words[1];
+        if (action == "remove") {
+            if (!remove_user(*db, name)) {
+                std::cerr << "objectica user: there is no user '" << name
+                    << "'\n";
+                return EXIT_FAILURE;
+            }
+            audit(*db, "command line", "user removed", name, "");
+            std::printf("%-22s%s\n", "removed", name.c_str());
+            return EXIT_SUCCESS;
+        }
+        const std::string password = read_new_password(name);
+        if (action == "add") {
+            add_user(*db, name, password);
+            audit(*db, "command line", "user added", name, "");
+            std::printf("%-22s%s\n", "added", name.c_str());
+        } else {
+            if (!set_password(*db, name, password)) {
+                std::cerr << "objectica user: there is no user '" << name
+                    << "'\n";
+                return EXIT_FAILURE;
+            }
+            audit(*db, "command line", "password set", name, "");
+            std::printf("%-22s%s; open sessions were closed\n",
+                "password set for", name.c_str());
+        }
+        return EXIT_SUCCESS;
+    } catch (const std::exception &e) {
+        std::cerr << "objectica user: " << e.what() << "\n";
         return EXIT_FAILURE;
     }
 #endif
@@ -7479,6 +7643,8 @@ const Command k_commands[] = {
         cmd_db},
     {"night", "record a night's results in the database, after solving "
         "and measuring it if asked", cmd_night},
+    {"user", "add, list or remove the users who may change things through "
+        "the review pages", cmd_user},
     {"serve", "run the review server: what is on record, as JSON, to this "
         "machine only", cmd_serve},
     {"solve", "match a frame's sources to reference stars and fit the "

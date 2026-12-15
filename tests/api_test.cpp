@@ -25,6 +25,7 @@
 #include <string>
 #include <thread>
 
+#include "accounts.hpp"
 #include "api_queries.hpp"
 #include "cutout.hpp"
 #include "database.hpp"
@@ -728,6 +729,188 @@ test_pictures(Database &db, const Db_config &config,
     db.execute("DELETE FROM frame_set");
 }
 
+// Signing in, deciding and signing out through the server, and every way
+// a request that changes something is turned away: without the header
+// that marks it as the pages' own, from another origin, with a body that
+// is not JSON, without a session, with a session that is over.
+void
+test_login_and_review(Database &db, const Db_config &config)
+{
+    db.execute("DELETE FROM frame_set");
+    db.execute("DELETE FROM user");
+    add_user(db, "ada", "the first password", 1000);
+    record_night(db, invented_night("2026-04-07"));
+    const std::string track = *db.one(
+        "SELECT id FROM track WHERE `object` = '00007'");
+    const std::string position = *db.one("SELECT id FROM known_position"
+        " WHERE `object` = '00007' ORDER BY `mjd` LIMIT 1");
+    const std::string night = *db.one("SELECT id FROM frame_set");
+
+    Running running([config] {
+        return std::make_unique<Database>(config);
+    });
+    httplib::Client client("127.0.0.1", running.port);
+    const std::string own = "http://127.0.0.1:" +
+        std::to_string(running.port);
+    const auto post = [&client](const std::string &path,
+        const std::string &body, httplib::Headers headers) {
+        return client.Post(path, headers, body, "application/json");
+    };
+    const httplib::Headers mark = {{"X-Objectica-Request", "1"}};
+    const std::string login =
+        "{\"user\":\"ada\",\"password\":\"the first password\"}";
+    const std::string accept = "{\"kind\":\"track\",\"id\":" + track +
+        ",\"decision\":\"accept\",\"note\":\"clean\"}";
+
+    auto got = client.Get("/api/session");
+    test::check(got && Json::parse(got->body).at("user").is_null(),
+        "session: nobody at first");
+    got = client.Get("/api/session", httplib::Headers{{"Cookie",
+        "objectica_session=not-a-token; other=1"}});
+    test::check(got && got->status == 200 &&
+        Json::parse(got->body).at("user").is_null(),
+        "session: a cookie that is no token names nobody");
+
+    // Turned away before anything is looked at.
+    got = post("/api/login", login, {});
+    test::check(got && got->status == 403,
+        "login: without the pages' header, 403");
+    got = post("/api/login", login, {{"X-Objectica-Request", "1"},
+        {"Origin", "http://evil.example"}});
+    test::check(got && got->status == 403, "login: another origin, 403");
+    got = post("/api/login", login, {{"X-Objectica-Request", "1"},
+        {"Origin", "https://127.0.0.1:" + std::to_string(running.port)}});
+    test::check(got && got->status == 403,
+        "login: this address under another scheme, 403");
+    got = client.Post("/api/login", mark, login, "text/plain");
+    test::check(got && got->status == 415, "login: a body not JSON, 415");
+    got = post("/api/login", login, {{"X-Objectica-Request", "1"},
+        {"Origin", own}});
+    test::check(got && got->status == 200,
+        "login: this server's own origin passes");
+
+    got = post("/api/login", "{\"user\":\"ada\",\"password\":\"wrong one\"}",
+        mark);
+    test::check(got && got->status == 401, "login: a wrong password, 401");
+    const std::string wrong = got ? got->body : std::string();
+    got = post("/api/login",
+        "{\"user\":\"nobody\",\"password\":\"the first password\"}", mark);
+    test::check(got && got->status == 401 && got->body == wrong,
+        "login: an unknown user is answered as a wrong password is");
+    test::check(got && !got->has_header("Set-Cookie"),
+        "login: a refused login sets no cookie");
+    for (const char *body : {"", "[]", "{\"user\":\"ada\"}", "not json",
+        "{\"user\":7,\"password\":true}"}) {
+        got = post("/api/login", body, mark);
+        test::check(got && got->status == 400,
+            std::string("login: 400 for the body '") + body + "'");
+    }
+    got = post("/api/login", "{\"user\":\"ada\",\"password\":\"" +
+        std::string(70000, 'p') + "\"}", mark);
+    test::check(got && got->status == 413, "login: a body over 64 kB, 413");
+
+    got = post("/api/login", login, mark);
+    test::check(got && got->status == 200 &&
+        Json::parse(got->body).at("user") == "ada", "login: 200, as ada");
+    const std::string set = got ? got->get_header_value("Set-Cookie") : "";
+    test::check(set.rfind("objectica_session=", 0) == 0,
+        "login: the session cookie is set");
+    test::check(set.find("HttpOnly") != std::string::npos &&
+        set.find("SameSite=Strict") != std::string::npos &&
+        set.find("Path=/") != std::string::npos,
+        "login: no script reads it and no other site sends it");
+    const std::string cookie = set.substr(0, set.find(';'));
+    test::check_eq(cookie.size(),
+        std::string("objectica_session=").size() + 64,
+        "login: the token is 64 characters");
+    const httplib::Headers signed_in = {{"X-Objectica-Request", "1"},
+        {"Cookie", cookie}};
+    got = client.Get("/api/session", httplib::Headers{{"Cookie", cookie}});
+    test::check(got && Json::parse(got->body).at("user") == "ada",
+        "session: the cookie names ada");
+
+    // Deciding.
+    got = post("/api/review", accept, mark);
+    test::check(got && got->status == 401, "review: no session, 401");
+    got = post("/api/review", accept, {{"Cookie", cookie}});
+    test::check(got && got->status == 403,
+        "review: a session without the pages' header, 403");
+    got = post("/api/review", accept, {{"X-Objectica-Request", "1"},
+        {"Cookie", cookie}, {"Origin", "http://evil.example"}});
+    test::check(got && got->status == 403,
+        "review: a session from another origin, 403");
+    test::check_eq(*db.one("SELECT COUNT(*) FROM review"), std::string("0"),
+        "review: nothing recorded by the refused requests");
+    got = post("/api/review", accept, signed_in);
+    test::check(got && got->status == 200 &&
+        Json::parse(got->body).at("night").get<long long>() ==
+        std::atoll(night.c_str()), "review: recorded, 200");
+    got = post("/api/review", "{\"kind\":\"position\",\"id\":" + position +
+        ",\"decision\":\"reject\",\"note\":\"on a star\"}", signed_in);
+    test::check(got && got->status == 200, "review: a position, 200");
+    for (const char *body : {"{}", "[1]", "nonsense",
+        "{\"kind\":\"track\",\"id\":1,\"decision\":\"maybe\"}",
+        "{\"kind\":\"frame\",\"id\":1,\"decision\":\"accept\"}",
+        "{\"kind\":\"track\",\"id\":\"1\",\"decision\":\"accept\"}",
+        "{\"kind\":\"track\",\"id\":1.5,\"decision\":\"accept\"}"}) {
+        got = post("/api/review", body, signed_in);
+        test::check(got && got->status == 400,
+            std::string("review: 400 for '") + body + "'");
+    }
+    got = post("/api/review",
+        "{\"kind\":\"track\",\"id\":999999,\"decision\":\"accept\"}",
+        signed_in);
+    test::check(got && got->status == 404, "review: an unknown id, 404");
+
+    // What the pages are then told.
+    Json shown = Json::parse(*night_json(db, std::atoll(night.c_str())));
+    test::check(shown.at("tracks")[0].at("decision") == "accept" &&
+        shown.at("tracks")[0].at("decided_by") == "ada" &&
+        shown.at("tracks")[0].at("decision_note") == "clean",
+        "decisions: the night shows the track accepted, by whom, and why");
+    test::check(shown.at("tracks")[1].at("decision").is_null(),
+        "decisions: another track has none");
+    shown = Json::parse(*track_json(db, std::atoll(track.c_str())));
+    test::check(shown.at("track").at("decision") == "accept",
+        "decisions: the track's page shows it");
+    test::check(shown.at("positions")[0].at("decision") == "reject" &&
+        shown.at("positions")[0].at("decision_note") == "on a star" &&
+        shown.at("positions")[1].at("decision").is_null(),
+        "decisions: 1 position rejected, the other untouched");
+    got = post("/api/review", "{\"kind\":\"position\",\"id\":" + position +
+        ",\"decision\":\"clear\"}", signed_in);
+    shown = Json::parse(*track_json(db, std::atoll(track.c_str())));
+    test::check(got && got->status == 200 &&
+        shown.at("positions")[0].at("decision").is_null() &&
+        shown.at("positions")[0].at("decided_by").is_null(),
+        "decisions: taken back, it reads as no decision");
+
+    // Signing out ends it.
+    got = post("/api/logout", "{}", {{"Cookie", cookie}});
+    test::check(got && got->status == 403,
+        "logout: without the pages' header, 403");
+    got = post("/api/logout", "{}", signed_in);
+    test::check(got && got->status == 200 &&
+        got->get_header_value("Set-Cookie").find("Max-Age=0") !=
+        std::string::npos, "logout: 200, and the cookie is taken back");
+    got = client.Get("/api/session", httplib::Headers{{"Cookie", cookie}});
+    test::check(got && Json::parse(got->body).at("user").is_null(),
+        "logout: the old cookie names nobody");
+    got = post("/api/review", accept, signed_in);
+    test::check(got && got->status == 401,
+        "logout: and decides nothing more");
+    // Every step left its mark.
+    test::check(*db.one("SELECT COUNT(*) FROM audit WHERE action ="
+        " 'login refused'") == "2" && *db.one("SELECT COUNT(*) FROM audit"
+        " WHERE action = 'login'") == "2" && *db.one("SELECT COUNT(*) FROM"
+        " audit WHERE action = 'logout'") == "1" && *db.one("SELECT COUNT(*)"
+        " FROM audit WHERE action LIKE '% track' OR action LIKE"
+        " '% position'") == "3",
+        "audit: 2 refused logins, 2 logins, 1 logout and 3 decisions");
+    db.execute("DELETE FROM frame_set");
+    db.execute("DELETE FROM user");
+}
+
 // The review pages are given out as files of 1 folder and nothing outside
 // it: the index at "/", each file with its kind, a policy header that
 // lets a page load only from this server, 404 for what is not there and
@@ -886,6 +1069,7 @@ main(int argc, char **argv)
         test_queries(db);
         test_server_with_database(config);
         test_pictures(db, config, work, dialects_path);
+        test_login_and_review(db, config);
         empty_database(db);
     } catch (const std::exception &e) {
         test::check(false, std::string("unexpected: ") + e.what());
