@@ -304,7 +304,7 @@ the MPC's live endpoints.
 | 1 | Reading frames, rigs and sites, sequences, master frames, calibration | Done |
 | 2 | Source extraction, star catalog, plate solving, photometry, checked uncertainties | Done |
 | 3 | Known objects: predict, measure, report, plan targets | Done. Stacking along an object's motion moved to milestone 6 and comets to milestone 9 |
-| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database, the recording of a night and a read-only review server with pictures (steps 1 to 4 of 9) are built; the review pages, approval and live submission are not |
+| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database, the recording of a night a review server with pictures and the pages to look at a night on (steps 1 to 5 of 9) are built; review decisions, approval and live submission are not |
 | 5 | Finding unknown moving objects, single-night orbits | Not started |
 | 6 | Stacking (along a known object's motion too) and GPU synthetic tracking; reprocessing the archive | Not started |
 | 7 | Daemon, NightWatcher2 tab, ingest hook, Debian package | Not started |
@@ -661,8 +661,18 @@ known object was predicted and measured, and the frame's stars and other
 sources. Only the rows needed are read, so a picture of a 61-megapixel
 frame takes 0.04 second to make and is kept for the next time. On a real
 night in which the mount changed sides, the stars fall on the same picture
-pixels before and after, and the asteroid moves across them. The pages a
-person will review on are not built yet.
+pixels before and after, and the asteroid moves across them.
+
+Open the address `serve` prints in a browser on the same machine for the
+review pages: the nights on record, a night with its objects and frames,
+and an object's page, where its frames are blinked around a fixed point of
+sky so that the stars stay still and the object moves, with its predicted
+and measured places marked and its residuals plotted and listed beside
+them. The pages need no build step and load nothing from any other site.
+They change nothing yet: accepting and rejecting positions is the next
+step. (From another computer, forward the port, for example
+`ssh -L 8765:127.0.0.1:8765 <the machine>`, and keep the same port number
+at both ends.)
 
 The `objectica orbits` command reads the MPC's orbit file and shows what
 it holds, or 1 object's orbit.

@@ -1,0 +1,30 @@
+<!doctype html>
+<!--
+  Author:        David Gilinsky
+  File:          web/index.html
+  Purpose:       The review pages' single document. The script fills the
+                 main region according to the address after the '#'.
+  Created:       2026-12-14
+  Last Modified: 2026-12-14
+  Version:       0.1.0
+  License:       GPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Objectica</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/">Objectica</a>
+  <nav id="crumbs" aria-label="Where you are"></nav>
+  <span id="version" class="muted"></span>
+</header>
+<main id="view" tabindex="-1"></main>
+<noscript><p class="notice">These pages need JavaScript, which is served
+from this machine only.</p></noscript>
+<script src="app.js"></script>
+</body>
+</html>

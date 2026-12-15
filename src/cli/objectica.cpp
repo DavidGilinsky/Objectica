@@ -7210,6 +7210,7 @@ cmd_serve(int argc, char **argv)
     using namespace objectica;
     std::string observatory_option;
     std::string dialects_option;
+    std::string pages_option;
     std::string address = "127.0.0.1";
     long port = 8765;
     for (int i = 0; i < argc; ++i) {
@@ -7219,9 +7220,11 @@ cmd_serve(int argc, char **argv)
             std::cout <<
                 "Usage: objectica serve [--port <n>] [--bind <address>] "
                 "[--observatory <file>]\n\n"
-                "Runs the review server until interrupted (Ctrl-C). It "
-                "answers, as JSON, what\nis on record in Objectica's "
-                "database:\n\n"
+                "Runs the review server until interrupted (Ctrl-C). Open "
+                "the address it prints\nin a browser on this machine for "
+                "the review pages: the nights on record, a\nnight, and "
+                "an object's frames blinked. The same is answered as "
+                "JSON:\n\n"
                 "  /api/health        that it runs, and its version\n"
                 "  /api/nights        the nights on record\n"
                 "  /api/nights/<id>   1 night: frames, plate solutions, "
@@ -7235,18 +7238,21 @@ cmd_serve(int argc, char **argv)
                 "  /api/frames/<id>/overlay?ra=&dec=  what is in that "
                 "picture\n\n"
                 "It changes nothing, and only this machine can reach it: "
-                "it binds a loopback\naddress and refuses any other. The "
-                "review pages are not built yet.\n\n"
+                "it binds a loopback\naddress and refuses any other.\n\n"
                 "  --port <n>       the port [8765]; 0 takes any free "
                 "one\n"
                 "  --bind <address> 127.0.0.1, ::1 or localhost "
-                "[127.0.0.1]\n";
+                "[127.0.0.1]\n"
+                "  --pages <folder> the review pages, when not the "
+                "installed ones\n";
             return EXIT_SUCCESS;
         }
         if (arg == "--observatory" && has_value) {
             observatory_option = argv[++i];
         } else if (arg == "--dialects" && has_value) {
             dialects_option = argv[++i];
+        } else if (arg == "--pages" && has_value) {
+            pages_option = argv[++i];
         } else if (arg == "--bind" && has_value) {
             address = argv[++i];
         } else if (arg == "--port" && has_value) {
@@ -7289,11 +7295,30 @@ cmd_serve(int argc, char **argv)
         server.set_pictures(
             load_dialect_table(find_dialect_table(dialects_option)),
             find_data_dir("", obs.data.dir) + "/work/cutouts");
+        // The review pages: the folder named, the installed copy, then
+        // the copy in the source tree this program was built from.
+        std::string pages = pages_option;
+        if (pages.empty()) {
+            for (const char *folder : {OBJ_INSTALL_DATA_DIR "/web",
+                OBJ_SOURCE_CONFIG_DIR "/../web"}) {
+                if (pages.empty() &&
+                    readable(std::string(folder) + "/index.html")) {
+                    pages = folder;
+                }
+            }
+        }
+        if (pages.empty()) {
+            std::fprintf(stderr, "objectica serve: the review pages were "
+                "not found; only the JSON paths will answer (--pages "
+                "<folder> names them)\n");
+        } else {
+            server.set_pages(pages);
+        }
         const int bound = server.bind(address, static_cast<int>(port));
         g_serving = &server;
         std::signal(SIGINT, stop_serving);
         std::signal(SIGTERM, stop_serving);
-        std::printf("%-22shttp://%s:%d/api/nights\n", "serving",
+        std::printf("%-22shttp://%s:%d/\n", "serving",
             address == "::1" ? "[::1]" : address.c_str(), bound);
         std::printf("%-22sthis machine only; nothing is changed; Ctrl-C "
             "stops\n", "");

@@ -1292,6 +1292,10 @@ if(WITH_DB AND DEFINED ENV{OBJ_TEST_DB})
     endif()
     run(0 "tables                at step" ${OBJECTICA} db init)
     run(0 "tables                at step" ${OBJECTICA} db status)
+    # A folder that does not hold the pages stops the server before it
+    # listens.
+    run(fail "no index.html there" ${OBJECTICA} serve --port 0
+        --pages ${WORK}/dark)
     foreach(label ${night_labels})
         execute_process(COMMAND ${OBJECTICA} night --forget ${label}
             OUTPUT_QUIET ERROR_QUIET)

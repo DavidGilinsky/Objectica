@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -727,20 +728,143 @@ test_pictures(Database &db, const Db_config &config,
     db.execute("DELETE FROM frame_set");
 }
 
+// The review pages are given out as files of 1 folder and nothing outside
+// it: the index at "/", each file with its kind, a policy header that
+// lets a page load only from this server, 404 for what is not there and
+// for a path that climbs out of the folder; and a folder with no index is
+// refused. `web` is the repository's own pages, which must be servable.
+void
+test_pages(const std::string &work, const std::string &web)
+{
+    const std::string folder = work + "/api_test_pages";
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    std::filesystem::create_directories(folder + "/sub");
+    {
+        std::ofstream(folder + "/index.html") << "<!doctype html><p>index";
+        std::ofstream(folder + "/app.js") << "'use strict';";
+        std::ofstream(folder + "/app.css") << "body{}";
+        std::ofstream(folder + "/sub/note.txt") << "inside";
+        std::ofstream(work + "/api_test_outside.txt") << "outside";
+    }
+    Review_server refused([]() -> std::unique_ptr<Database> {
+        return nullptr;
+    }, "x");
+    bool threw = false;
+    try {
+        refused.set_pages(folder + "/sub");
+    } catch (const std::runtime_error &) {
+        threw = true;
+    }
+    test::check(threw, "pages: a folder with no index.html is refused");
+
+    Review_server server([]() -> std::unique_ptr<Database> {
+        throw Db_error("database: invented failure");
+    }, "objectica test");
+    server.set_pages(folder);
+    const int port = server.bind("127.0.0.1", 0);
+    std::thread serving([&server] {
+        server.serve();
+    });
+    httplib::Client client("127.0.0.1", port);
+    for (int i = 0; i < 200 && !client.Get("/api/health"); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    auto got = client.Get("/");
+    test::check(got && got->status == 200 &&
+        got->body == "<!doctype html><p>index", "pages: the index at /");
+    if (got) {
+        test::check(got->get_header_value("Content-Type").rfind("text/html",
+            0) == 0, "pages: the index is HTML");
+        const std::string policy =
+            got->get_header_value("Content-Security-Policy");
+        test::check(policy.find("default-src 'none'") != std::string::npos &&
+            policy.find("script-src 'self'") != std::string::npos &&
+            policy.find("frame-ancestors 'none'") != std::string::npos,
+            "pages: a policy that loads from this server only");
+        test::check(policy.find("unsafe-inline") == std::string::npos &&
+            policy.find("unsafe-eval") == std::string::npos,
+            "pages: no script written into a page may run");
+        test::check_eq(got->get_header_value("X-Content-Type-Options"),
+            std::string("nosniff"), "pages: nosniff");
+    }
+    got = client.Get("/app.js");
+    test::check(got && got->status == 200 &&
+        got->get_header_value("Content-Type").find("javascript") !=
+        std::string::npos, "pages: the script, as a script");
+    got = client.Get("/app.css");
+    test::check(got && got->status == 200 &&
+        got->get_header_value("Content-Type").rfind("text/css", 0) == 0,
+        "pages: the style sheet, as one");
+    got = client.Get("/sub/note.txt");
+    test::check(got && got->status == 200 && got->body == "inside",
+        "pages: a file in a folder inside");
+    for (const char *path : {"/no_such_page.html", "/../api_test_outside.txt",
+        "/sub/../../api_test_outside.txt", "/%2e%2e/api_test_outside.txt",
+        "/..%2fapi_test_outside.txt"}) {
+        got = client.Get(path);
+        test::check(got && got->status != 200 &&
+            got->body.find("outside") == std::string::npos,
+            std::string("pages: nothing outside the folder for ") + path);
+    }
+    // The JSON paths still answer beside the pages, and a wrong Host is
+    // refused for a page as for anything else.
+    got = client.Get("/api/health");
+    test::check(got && got->status == 200, "pages: the JSON paths remain");
+    got = client.Get("/", httplib::Headers{{"Host", "evil.example"}});
+    test::check(got && got->status == 403, "pages: a wrong Host is refused");
+    server.stop();
+    serving.join();
+    std::filesystem::remove_all(folder, ec);
+    std::remove((work + "/api_test_outside.txt").c_str());
+
+    // The repository's own pages: a folder the server accepts, holding
+    // the 3 files the index names, with no script or style written in.
+    if (web.empty()) {
+        return;
+    }
+    Review_server own([]() -> std::unique_ptr<Database> {
+        return nullptr;
+    }, "x");
+    own.set_pages(web);
+    std::stringstream index;
+    index << std::ifstream(web + "/index.html").rdbuf();
+    const std::string html = index.str();
+    test::check(html.find("src=\"app.js\"") != std::string::npos &&
+        html.find("href=\"app.css\"") != std::string::npos,
+        "own pages: the index names its script and style sheet");
+    test::check(std::filesystem::is_regular_file(web + "/app.js") &&
+        std::filesystem::is_regular_file(web + "/app.css"),
+        "own pages: both are there");
+    test::check(html.find("<style") == std::string::npos &&
+        html.find("style=") == std::string::npos &&
+        html.find("onclick") == std::string::npos &&
+        html.find("javascript:") == std::string::npos,
+        "own pages: nothing written into the page that the policy forbids");
+    std::stringstream script;
+    script << std::ifstream(web + "/app.js").rdbuf();
+    test::check(script.str().find("innerHTML") == std::string::npos &&
+        script.str().find("eval(") == std::string::npos,
+        "own pages: the script puts data on the page as text only");
+}
+
 }  // namespace
 
 // Runs the tests of who may ask and of a server with no database always,
 // and the tests of real answers when OBJ_TEST_DB names a database whose
 // name ends in "_test". The arguments are a folder to write small files
-// in and the dialect table, which the mosaic test needs.
+// in, the dialect table, which the mosaic test needs, and the folder of
+// the repository's own pages.
 int
 main(int argc, char **argv)
 {
     const std::string work = argc > 1 ? argv[1] : ".";
     const std::string dialects_path = argc > 2 ? argv[2] : "";
+    const std::string web = argc > 3 ? argv[3] : "";
     test_who_may_ask();
     test_without_database();
     test_picture_requests(work);
+    test_pages(work, web);
 
     const char *spec = std::getenv("OBJ_TEST_DB");
     if (spec == nullptr || *spec == '\0') {

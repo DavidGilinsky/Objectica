@@ -233,7 +233,16 @@ the picture's own sky and noise; `frame_pictures.cpp` serves it as
 `/api/frames/<id>/cutout` and lists what is in it as `.../overlay`. A
 request names a frame by id, never a file. Pictures are for looking,
 never for measuring. Do not run the tests against a database a server is
-showing someone: they empty it. The 3 tests that use the test database share the
+showing someone: they empty it. Step 5: the review pages are `web/`
+(`index.html`, `app.css`, `app.js`; no build step, nothing loaded from
+another site), given out by `serve` from the installed copy, the source
+tree or `--pages`. The script builds the page with text nodes only (never
+`innerHTML`: names come from files on disk), and the server's
+Content-Security-Policy header forbids script or style written into a
+page, so keep both in their own files. What the pages do in a browser has
+no automatic test: after changing them, load them (Chrome is on this
+machine: `google-chrome --headless=new --screenshot`) and go through
+`web/CHECKLIST.md`. The 3 tests that use the test database share the
 `test_database` resource lock; give any new one the same.
 `tests/store_test.cpp` runs its server tests only when `OBJ_TEST_DB`
 names a database ending in `_test`, which it empties; never point it at a
@@ -376,6 +385,8 @@ src/api/      the review server: JSON answers about what is on record,
 src/data/     the outside data files: registry, state on disk, fetching
               with checks, the leap second table from fetched files
 src/cli/      the objectica program; one row in k_commands per subcommand
+web/          the review pages the server gives out: 1 document, 1 style
+              sheet, 1 script, and the checklist for trying them by hand
 config/       data files read at run time: the dialect table, the MPC's
               lists of valid ADES values, and an example observatory file
               with invented values

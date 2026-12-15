@@ -1,0 +1,736 @@
+// ---------------------------------------------------------------------------
+// Author:        David Gilinsky
+// File:          web/app.js
+// Purpose:       The review pages: the nights on record, a night, and an
+//                object's frames blinked around a fixed point of sky.
+// Created:       2026-12-14
+// Last Modified: 2026-12-14
+// Version:       0.1.0
+// License:       GPL-3.0-or-later
+// ---------------------------------------------------------------------------
+//
+// One document, 3 views, chosen by what follows '#' in the address:
+//   #/            the nights on record
+//   #/night/<id>  a night: its objects and its frames
+//   #/track/<id>  an object on a night: its frames blinked
+//
+// Everything shown comes from the server's JSON paths and is put on the
+// page as text, never as markup: names of objects and files come from
+// files on disk and are not trusted to be harmless.
+//
+// Units, as the server gives them: degrees on the sky, arcseconds for
+// residuals, picture pixels for positions in a picture.
+'use strict';
+
+const view = document.getElementById('view');
+const crumbs = document.getElementById('crumbs');
+const svgNs = 'http://www.w3.org/2000/svg';
+// What the open view must stop when another view replaces it.
+let leaveView = null;
+
+// An element with attributes and children. A child that is a string
+// becomes text. The attribute 'text' sets the element's text.
+function el(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    for (const [name, value] of Object.entries(attrs || {})) {
+        if (name === 'text') {
+            node.textContent = value;
+        } else if (name === 'class') {
+            node.className = value;
+        } else if (value !== null && value !== undefined && value !== false) {
+            node.setAttribute(name, value === true ? '' : value);
+        }
+    }
+    for (const child of children) {
+        if (child !== null && child !== undefined) {
+            node.append(child);
+        }
+    }
+    return node;
+}
+
+// An SVG element with attributes.
+function svg(tag, attrs) {
+    const node = document.createElementNS(svgNs, tag);
+    for (const [name, value] of Object.entries(attrs || {})) {
+        node.setAttribute(name, value);
+    }
+    return node;
+}
+
+// A number with `digits` decimals, or a dash when there is none.
+function fixed(value, digits) {
+    return typeof value === 'number' && isFinite(value)
+        ? value.toFixed(digits) : '–';
+}
+
+// A number with its sign always shown, or a dash.
+function signed(value, digits) {
+    if (typeof value !== 'number' || !isFinite(value)) {
+        return '–';
+    }
+    return (value >= 0 ? '+' : '−') + Math.abs(value).toFixed(digits);
+}
+
+// The time of day of "2026-04-08T03:36:38.371", to the second.
+function clock(utc) {
+    const at = typeof utc === 'string' ? utc.indexOf('T') : -1;
+    return at < 0 ? (utc || '–') : utc.slice(at + 1, at + 9);
+}
+
+// Asks the server for JSON. Throws an Error carrying the server's own
+// words when the answer is not a success.
+async function ask(path) {
+    const answer = await fetch(path, {headers: {Accept: 'application/json'}});
+    let body = null;
+    try {
+        body = await answer.json();
+    } catch (failure) {
+        body = null;
+    }
+    if (!answer.ok) {
+        throw new Error(body && body.error ? body.error
+            : 'the server answered ' + answer.status);
+    }
+    return body;
+}
+
+// Replaces the view's content and moves focus to it, so a screen reader
+// starts at the new page.
+function show(...nodes) {
+    view.replaceChildren(...nodes);
+    view.focus({preventScroll: true});
+    window.scrollTo(0, 0);
+}
+
+// Sets the trail of links under the title. Each part is [text, address];
+// the last has no address.
+function trail(parts) {
+    crumbs.replaceChildren();
+    for (const [text, address] of parts) {
+        crumbs.append(el('span', {text: '›', 'aria-hidden': 'true'}));
+        crumbs.append(address ? el('a', {href: address, text: text})
+            : el('span', {text: text}));
+    }
+}
+
+// A table from column descriptions and rows. A column is
+// {head, num, cell(row)}; cell returns a string or a node.
+function table(columns, rows, rowAttrs) {
+    const head = el('tr', {});
+    for (const c of columns) {
+        head.append(el('th', {class: c.num ? 'num' : '', scope: 'col',
+            text: c.head}));
+    }
+    const body = el('tbody', {});
+    for (const row of rows) {
+        const tr = el('tr', rowAttrs ? rowAttrs(row) : {});
+        for (const c of columns) {
+            const value = c.cell(row);
+            const td = el('td', {class: (c.num ? 'num ' : '') +
+                (c.wrap ? 'wrap' : '')});
+            td.append(value === null || value === undefined ? '–' : value);
+            tr.append(td);
+        }
+        body.append(tr);
+    }
+    return el('div', {class: 'scroll'},
+        el('table', {}, el('thead', {}, head), body));
+}
+
+// A list of figures with their labels.
+function facts(pairs) {
+    const list = el('ul', {class: 'facts'});
+    for (const [figure, label] of pairs) {
+        list.append(el('li', {},
+            el('span', {class: 'figure', text: figure}),
+            el('span', {class: 'label', text: label})));
+    }
+    return list;
+}
+
+// A small colored word.
+function tag(text, kind) {
+    return el('span', {class: 'tag ' + (kind || ''), text: text});
+}
+
+// The ratio of scatter to claimed uncertainty, colored by how far it is
+// from 1, which is what it should be.
+function ratioTag(ratio) {
+    if (typeof ratio !== 'number') {
+        return '–';
+    }
+    const kind = ratio <= 1.25 ? 'good' : (ratio <= 1.6 ? 'warn' : 'bad');
+    return tag(ratio.toFixed(2), kind);
+}
+
+// ---- The nights on record -------------------------------------------------
+
+// Lists every night, newest first.
+async function showNights() {
+    trail([]);
+    const data = await ask('/api/nights');
+    const nights = data.nights;
+    const title = el('h1', {text: 'Nights on record'});
+    if (nights.length === 0) {
+        show(title, el('p', {class: 'notice', text:
+            'No night is on record yet. Record one with "objectica night".'}));
+        return;
+    }
+    const lede = el('p', {class: 'lede', text:
+        'Each row is 1 sequence: 1 field, rig, night and filter. The ratio ' +
+        'is scatter over claimed uncertainty for the known objects ' +
+        'measured; 1 means the claims are right.'});
+    show(title, lede, table([
+        {head: 'Night', cell: n => el('a', {href: '#/night/' + n.id,
+            text: n.night || '(no date)'})},
+        {head: 'Field', cell: n => n.field},
+        {head: 'Rig', cell: n => n.rig},
+        {head: 'Filter', cell: n => n.filter},
+        {head: 'Frames', num: true, cell: n => String(n.frames)},
+        {head: 'Solved', num: true, cell: n => String(n.solved)},
+        {head: 'Objects', num: true,
+            cell: n => n.objects === null ? '–' : String(n.objects)},
+        {head: 'Positions kept', num: true,
+            cell: n => n.objects === null ? '–' : String(n.positions)},
+        {head: 'Ratio', num: true, cell: n => ratioTag(n.scatter_ratio)},
+    ], nights));
+}
+
+// ---- A night --------------------------------------------------------------
+
+// Shows a night: its summary, its objects and its frames.
+async function showNight(id) {
+    const data = await ask('/api/nights/' + id);
+    const n = data.night;
+    trail([[n.night + ' ' + n.field, null]]);
+    const unsolved = data.frames.filter(f => f.solved !== 1).length;
+    const nodes = [
+        el('h1', {text: n.field + ', ' + n.night}),
+        el('p', {class: 'lede', text: n.rig + ', filter ' + n.filter +
+            (typeof n.exposure_s === 'number'
+                ? ', ' + n.exposure_s.toFixed(0) + ' s exposures' : '')}),
+        facts([
+            [String(n.frames), 'frames'],
+            [String(n.solved), 'with a plate solution'],
+            [n.objects === null ? '–' : String(n.objects), 'known objects'],
+            [n.objects === null ? '–' : String(n.positions), 'positions kept'],
+            [fixed(n.scatter_ratio, 2), 'scatter over claim (1 is right)'],
+            [typeof n.clock_s === 'number'
+                ? signed(n.clock_s, 1) + ' ± ' + fixed(n.clock_sigma_s, 1) + ' s'
+                : '–', 'clock offset the objects imply'],
+        ]),
+    ];
+    nodes.push(el('h2', {text: 'Known objects'}));
+    if (data.tracks.length === 0) {
+        nodes.push(el('p', {class: 'notice', text: n.objects === null
+            ? 'Known objects were not measured for this night.'
+            : 'No known object was predicted in these frames.'}));
+    } else {
+        nodes.push(el('p', {class: 'lede', text:
+            'Brightest predicted first. Residuals are measured less ' +
+            'predicted, in arcseconds, along and across the direction of ' +
+            'motion; the scatter is about the track\'s own mean.'}));
+        nodes.push(table([
+            {head: 'Object', cell: t => el('a', {href: '#/track/' + t.id,
+                text: t.name || t.object})},
+            {head: 'V', num: true, cell: t => fixed(t.pred_v, 1)},
+            {head: '″/min', num: true, cell: t => fixed(t.rate, 2)},
+            {head: 'Predicted', num: true, cell: t => String(t.predicted)},
+            {head: 'Found', num: true, cell: t => String(t.found)},
+            {head: 'Kept', num: true, cell: t => String(t.kept)},
+            {head: 'Mean along', num: true, cell: t => signed(t.mean_along, 2)},
+            {head: 'Mean across', num: true,
+                cell: t => signed(t.mean_across, 2)},
+            {head: 'Scatter along', num: true,
+                cell: t => fixed(t.rms_along, 2)},
+            {head: 'Scatter across', num: true,
+                cell: t => fixed(t.rms_across, 2)},
+            {head: '', cell: t => t.neo === 1 ? tag('near-Earth', 'warn')
+                : ''},
+        ], data.tracks, t => ({class: 'pick', 'data-go': '#/track/' + t.id})));
+    }
+    nodes.push(el('h2', {text: 'Frames'}));
+    if (unsolved > 0) {
+        nodes.push(el('p', {class: 'notice', text: unsolved +
+            (unsolved === 1 ? ' frame has' : ' frames have') +
+            ' no plate solution; the reason is given in its row.'}));
+    }
+    nodes.push(table([
+        {head: 'Mid-exposure (UTC)', cell: f => clock(f.mid_utc)},
+        {head: 'Solution', cell: f => f.solved === 1
+            ? tag('solved', 'good') : tag('not solved', 'bad')},
+        {head: 'Stars matched', num: true,
+            cell: f => f.stars_matched === null ? '–' : String(f.stars_matched)},
+        {head: 'Scatter ″', num: true, cell: f =>
+            typeof f.rms_ra_arcsec === 'number'
+                ? fixed(Math.hypot(f.rms_ra_arcsec, f.rms_dec_arcsec) /
+                    Math.SQRT2, 2) : '–'},
+        {head: 'Star width px', num: true, cell: f => fixed(f.fwhm_px, 1)},
+        {head: 'Limiting mag', num: true, cell: f => fixed(f.limiting_mag, 1)},
+        {head: 'Timing', cell: f => f.timing_suspect === 1
+            ? tag('suspect', 'warn') : ''},
+        {head: 'Frame, or why it was not solved', wrap: true,
+            cell: f => f.solved === 1 ? f.name : (f.reason || f.name)},
+    ], data.frames));
+    show(...nodes);
+    view.querySelectorAll('tr.pick').forEach(row => {
+        row.addEventListener('click', event => {
+            if (!event.target.closest('a')) {
+                location.hash = row.dataset.go;
+            }
+        });
+    });
+}
+
+// ---- An object on a night -------------------------------------------------
+
+// The address of a frame's picture or of the list of what is in it.
+function pictureAddress(kind, frame, place, size) {
+    return '/api/frames/' + frame + '/' + kind + '?ra=' +
+        place.ra.toFixed(7) + '&dec=' + place.dec.toFixed(7) +
+        '&size=' + size + (kind === 'cutout' ? '&stretch=12' : '');
+}
+
+// The marks of 1 picture, drawn as SVG over it. Each kind has its own
+// shape as well as its own color, so that neither is needed alone.
+function drawMarks(layer, items, shown) {
+    layer.replaceChildren();
+    for (const item of items) {
+        if (!shown[item.kind]) {
+            continue;
+        }
+        const x = item.x + 0.5;
+        const y = item.y + 0.5;
+        if (item.kind === 'predicted') {
+            layer.append(svg('circle', {cx: x, cy: y, r: 7, fill: 'none',
+                stroke: 'var(--mark-predicted)', 'stroke-width': 0.9}));
+            const label = svg('text', {x: x + 9, y: y - 7,
+                fill: 'var(--mark-predicted)', 'font-size': 8});
+            label.textContent = item.label || item.object;
+            layer.append(label);
+        } else if (item.kind === 'measured') {
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                layer.append(svg('line', {x1: x + 3 * dx, y1: y + 3 * dy,
+                    x2: x + 6.5 * dx, y2: y + 6.5 * dy,
+                    stroke: 'var(--mark-measured)', 'stroke-width': 0.9}));
+            }
+        } else if (item.kind === 'star') {
+            layer.append(svg('rect', {x: x - 4, y: y - 4, width: 8,
+                height: 8, fill: 'none', stroke: 'var(--mark-star)',
+                'stroke-width': 0.6}));
+        } else {
+            layer.append(svg('path', {d: 'M' + x + ' ' + (y - 4.5) + 'L' +
+                (x + 4.5) + ' ' + y + 'L' + x + ' ' + (y + 4.5) + 'L' +
+                (x - 4.5) + ' ' + y + 'Z', fill: 'none',
+                stroke: 'var(--mark-source)', 'stroke-width': 0.6}));
+        }
+    }
+}
+
+// A plot of the residuals along (filled circles) and across (open
+// squares) the motion, frame by frame, with a line at the frame shown.
+function residualPlot(frames, current) {
+    const width = 520;
+    const height = 190;
+    const left = 44;
+    const right = 10;
+    const top = 14;
+    const bottom = 26;
+    const values = [];
+    for (const f of frames) {
+        for (const v of [f.res_along, f.res_across]) {
+            if (typeof v === 'number') {
+                values.push(Math.abs(v));
+            }
+        }
+    }
+    const reach = Math.max(0.5, Math.ceil(Math.max(0, ...values) * 2.2) / 2);
+    const plot = svg('svg', {viewBox: '0 0 ' + width + ' ' + height,
+        class: 'plot', role: 'img', 'aria-label':
+        'Residuals along and across the motion, in arcseconds, by frame'});
+    const xOf = i => left + (frames.length < 2 ? 0.5
+        : i / (frames.length - 1)) * (width - left - right);
+    const yOf = v => top + (1 - (v + reach) / (2 * reach)) *
+        (height - top - bottom);
+    plot.append(svg('line', {x1: left, y1: top, x2: left,
+        y2: height - bottom, class: 'axis'}));
+    plot.append(svg('line', {x1: left, y1: yOf(0), x2: width - right,
+        y2: yOf(0), class: 'zero'}));
+    for (const v of [reach, 0, -reach]) {
+        const label = svg('text', {x: left - 6, y: yOf(v) + 4,
+            'text-anchor': 'end'});
+        label.textContent = (v > 0 ? '+' : '') + v.toFixed(1) + '″';
+        plot.append(label);
+    }
+    const cursor = svg('line', {x1: xOf(current), y1: top, x2: xOf(current),
+        y2: height - bottom, class: 'cursor'});
+    plot.append(cursor);
+    frames.forEach((f, i) => {
+        if (typeof f.res_along === 'number') {
+            plot.append(svg('circle', {cx: xOf(i), cy: yOf(f.res_along),
+                r: 3.2, class: 'along'}));
+        }
+        if (typeof f.res_across === 'number') {
+            plot.append(svg('rect', {x: xOf(i) - 3, y: yOf(f.res_across) - 3,
+                width: 6, height: 6, class: 'across'}));
+        }
+    });
+    const key = svg('text', {x: left + 4, y: height - 8});
+    key.textContent = '● along the motion   □ across it   (kept or not)';
+    plot.append(key);
+    plot.moveCursor = i => {
+        cursor.setAttribute('x1', xOf(i));
+        cursor.setAttribute('x2', xOf(i));
+    };
+    return plot;
+}
+
+// Shows an object on a night: the blink viewer, its controls, the
+// residual plot and the table of positions.
+async function showTrack(id) {
+    const data = await ask('/api/tracks/' + id);
+    const t = data.track;
+    const night = data.night;
+    trail([[night.night + ' ' + night.field, '#/night/' + night.id],
+        [t.name || t.object, null]]);
+    // The frames the object can be shown in: those with a solved table.
+    const frames = data.positions.filter(p => p.frame_id !== null);
+    const head = [
+        el('h1', {text: (t.name || t.object) + ', ' + night.night}),
+        el('p', {class: 'lede', text: night.field + ', ' + night.rig +
+            '. Predicted V ' + fixed(t.pred_v, 1) + ', moving ' +
+            fixed(t.rate, 2) + '″ a minute. Found in ' + t.found + ' of ' +
+            t.predicted + ' frames; ' + t.kept + ' positions kept.'}),
+    ];
+    if (frames.length === 0) {
+        show(...head, el('p', {class: 'notice', text:
+            'None of this object\'s frames has a plate solution on record, ' +
+            'so there is nothing to show.'}));
+        return;
+    }
+
+    // A fixed point of sky to hold still: the middle of the predicted
+    // places. Right ascension is unwrapped about the first frame's.
+    const ra0 = frames[0].pred_ra;
+    const unwrap = ra => ra - ra0 > 180 ? ra - 360
+        : (ra - ra0 < -180 ? ra + 360 : ra);
+    const ras = frames.map(f => unwrap(f.pred_ra));
+    const decs = frames.map(f => f.pred_dec);
+    const middle = {
+        ra: ((Math.min(...ras) + Math.max(...ras)) / 2 + 360) % 360,
+        dec: (Math.min(...decs) + Math.max(...decs)) / 2,
+    };
+    const cosDec = Math.cos(middle.dec * Math.PI / 180);
+    const spanArcsec = 3600 * Math.max(
+        (Math.max(...ras) - Math.min(...ras)) * cosDec,
+        Math.max(...decs) - Math.min(...decs));
+
+    // The scale of a picture pixel, from the first frame's own answer;
+    // then a picture wide enough for the whole path and some sky around.
+    const probe = await ask(pictureAddress('overlay', frames[0].frame_id,
+        middle, 64));
+    const scale = probe.picture.arcsec_per_pixel || 1;
+    const sizeFor = span => Math.min(640,
+        Math.max(192, 32 * Math.ceil((span / scale + 120) / 32)));
+    const state = {
+        index: 0,
+        playing: false,
+        timer: null,
+        rate: 3,
+        zoom: 2,
+        hold: 'stars',
+        shown: {predicted: true, measured: true, star: false, source: false},
+        size: sizeFor(spanArcsec),
+        pictures: [],
+        marks: [],
+    };
+
+    const image = el('img', {alt: ''});
+    const layer = svg('svg', {});
+    const wait = el('div', {class: 'wait', text: 'Loading pictures…'});
+    const stage = el('div', {class: 'stage', tabindex: '0', role: 'group',
+        'aria-label': 'Blink viewer. Space plays or pauses; the left and ' +
+        'right arrows step a frame.'}, image, layer, wait);
+    const captionLeft = el('span', {});
+    const captionRight = el('span', {class: 'muted'});
+    const play = el('button', {class: 'main', type: 'button', text: 'Play'});
+    const slider = el('input', {type: 'range', class: 'wide', min: '0',
+        max: String(frames.length - 1), step: '1', value: '0',
+        'aria-label': 'Frame'});
+    const plot = residualPlot(frames, 0);
+    const rows = [];
+
+    // Sizes the picture and its marks for the zoom chosen.
+    function fit() {
+        const shownSize = state.size * state.zoom;
+        image.width = shownSize;
+        image.height = shownSize;
+        layer.setAttribute('width', shownSize);
+        layer.setAttribute('height', shownSize);
+        layer.setAttribute('viewBox', '0 0 ' + state.size + ' ' + state.size);
+    }
+
+    // Shows frame i: its picture, marks, caption, and its row and place in
+    // the plot.
+    function go(i) {
+        state.index = (i + frames.length) % frames.length;
+        const f = frames[state.index];
+        // A frame whose picture could not be made shows as a blank
+        // square of the same size.
+        const picture = state.pictures[state.index];
+        if (picture) {
+            image.src = picture.src;
+        }
+        image.style.visibility = picture ? 'visible' : 'hidden';
+        image.alt = 'Frame ' + (state.index + 1) + ' of ' + frames.length +
+            ', ' + clock(f.utc) + ' UTC, object ' + f.outcome;
+        drawMarks(layer, state.marks[state.index] || [], state.shown);
+        captionLeft.textContent = 'Frame ' + (state.index + 1) + ' of ' +
+            frames.length + '   ' + clock(f.utc) + ' UTC';
+        captionRight.textContent = f.outcome + (f.kept === 1 ? ', kept'
+            : (f.outcome === 'found' ? ', not kept' : ''));
+        slider.value = String(state.index);
+        plot.moveCursor(state.index);
+        rows.forEach((row, k) => row.classList.toggle('now',
+            k === state.index));
+    }
+
+    // Starts or stops the blinking.
+    function setPlaying(on) {
+        state.playing = on;
+        play.textContent = on ? 'Pause' : 'Play';
+        play.setAttribute('aria-pressed', on ? 'true' : 'false');
+        clearInterval(state.timer);
+        state.timer = on ? setInterval(() => go(state.index + 1),
+            1000 / state.rate) : null;
+    }
+
+    // Fetches every frame's picture and marks for the way of holding
+    // chosen, then shows the frame that was open.
+    async function load() {
+        setPlaying(false);
+        wait.hidden = false;
+        fit();
+        const size = state.size;
+        const placeOf = f => state.hold === 'stars' ? middle
+            : {ra: f.pred_ra, dec: f.pred_dec};
+        let done = 0;
+        const jobs = frames.map(async (f, k) => {
+            const place = placeOf(f);
+            const picture = new Image();
+            const loaded = new Promise(resolve => {
+                picture.onload = () => resolve(true);
+                picture.onerror = () => resolve(false);
+            });
+            picture.src = pictureAddress('cutout', f.frame_id, place, size);
+            let marks = [];
+            try {
+                marks = (await ask(pictureAddress('overlay', f.frame_id,
+                    place, size))).items;
+            } catch (failure) {
+                marks = [];
+            }
+            const ok = await loaded;
+            state.pictures[k] = ok ? picture : null;
+            state.marks[k] = marks;
+            done += 1;
+            wait.textContent = 'Loading pictures… ' + done + ' of ' +
+                frames.length;
+        });
+        await Promise.all(jobs);
+        // With no picture at all there is nothing to blink, and the
+        // likely reason is said; with some, the rest are simply blank.
+        const missing = state.pictures.filter(p => !p).length;
+        if (missing === frames.length) {
+            wait.textContent = 'No picture could be made: are the ' +
+                'frames\' files where they were when the night was ' +
+                'recorded?';
+        } else {
+            wait.hidden = true;
+        }
+        go(state.index);
+    }
+
+    play.addEventListener('click', () => setPlaying(!state.playing));
+    slider.addEventListener('input', () => {
+        setPlaying(false);
+        go(Number(slider.value));
+    });
+    const step = by => {
+        setPlaying(false);
+        go(state.index + by);
+    };
+    const onKey = event => {
+        if (event.target.closest('input, select, button, a')) {
+            return;
+        }
+        if (event.key === ' ') {
+            event.preventDefault();
+            setPlaying(!state.playing);
+        } else if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            step(1);
+        } else if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            step(-1);
+        }
+    };
+    document.addEventListener('keydown', onKey);
+    leaveView = () => {
+        clearInterval(state.timer);
+        document.removeEventListener('keydown', onKey);
+    };
+
+    // A labelled range input that calls `change` with its number.
+    const range = (label, min, max, stepBy, value, change) => {
+        const input = el('input', {type: 'range', min: String(min),
+            max: String(max), step: String(stepBy), value: String(value)});
+        input.addEventListener('input', () => change(Number(input.value)));
+        return el('label', {}, label, input);
+    };
+    // A labelled checkbox that calls `change` with whether it is on.
+    const check = (label, on, change, keyColor) => {
+        const input = el('input', {type: 'checkbox', checked: on});
+        input.addEventListener('change', () => change(input.checked));
+        return el('label', {}, input, label);
+    };
+    const look = {bright: 1, contrast: 1, invert: false};
+    const applyLook = () => {
+        image.style.filter = 'brightness(' + look.bright + ') contrast(' +
+            look.contrast + ')' + (look.invert ? ' invert(1)' : '');
+    };
+    const zoom = el('select', {'aria-label': 'Zoom'},
+        ...[1, 2, 3, 4].map(z => el('option', {value: String(z),
+            selected: z === state.zoom, text: z + '×'})));
+    zoom.addEventListener('change', () => {
+        state.zoom = Number(zoom.value);
+        fit();
+    });
+    const hold = el('select', {'aria-label': 'What stays still'},
+        el('option', {value: 'stars', selected: true,
+            text: 'Stars stay still'}),
+        el('option', {value: 'object', text: 'Object stays still'}));
+    hold.addEventListener('change', () => {
+        state.hold = hold.value;
+        state.size = state.hold === 'stars' ? sizeFor(spanArcsec)
+            : sizeFor(0);
+        load();
+    });
+    const marksRow = el('div', {class: 'row'},
+        el('span', {class: 'muted', text: 'Mark:'}),
+        check('predicted (circle)', true, on => {
+            state.shown.predicted = on;
+            go(state.index);
+        }),
+        check('measured (cross)', true, on => {
+            state.shown.measured = on;
+            go(state.index);
+        }),
+        check('reference stars (square)', false, on => {
+            state.shown.star = on;
+            go(state.index);
+        }),
+        check('other sources (diamond)', false, on => {
+            state.shown.source = on;
+            go(state.index);
+        }));
+    const prev = el('button', {type: 'button', text: '◀',
+        'aria-label': 'Previous frame'});
+    const next = el('button', {type: 'button', text: '▶',
+        'aria-label': 'Next frame'});
+    prev.addEventListener('click', () => step(-1));
+    next.addEventListener('click', () => step(1));
+
+    const viewer = el('section', {class: 'viewer', 'aria-label': 'Frames'},
+        stage,
+        el('div', {class: 'caption'}, captionLeft, captionRight),
+        el('div', {class: 'controls'},
+            el('div', {class: 'row'}, play, prev, next, slider),
+            el('div', {class: 'row'},
+                range('Frames a second', 1, 10, 1, state.rate, v => {
+                    state.rate = v;
+                    if (state.playing) {
+                        setPlaying(true);
+                    }
+                }),
+                el('label', {}, 'Zoom', zoom), hold),
+            el('div', {class: 'row'},
+                range('Brightness', 0.4, 3, 0.05, 1, v => {
+                    look.bright = v;
+                    applyLook();
+                }),
+                range('Contrast', 0.4, 3, 0.05, 1, v => {
+                    look.contrast = v;
+                    applyLook();
+                }),
+                check('Invert', false, on => {
+                    look.invert = on;
+                    applyLook();
+                })),
+            marksRow),
+        el('p', {class: 'hint', text: 'North is up and east is left, to ' +
+            'the nearest quarter turn. A picture pixel is ' +
+            scale.toFixed(2) + '″. Pictures are for looking, not for ' +
+            'measuring. Space plays or pauses; ← and → step a frame.'}));
+
+    const positions = table([
+        {head: '#', num: true, cell: f => String(frames.indexOf(f) + 1)},
+        {head: 'UTC', cell: f => clock(f.utc)},
+        {head: 'Outcome', cell: f => f.outcome === 'found'
+            ? tag('found', f.kept === 1 ? 'good' : 'warn')
+            : tag(f.outcome || '–', 'bad')},
+        {head: 'Kept', cell: f => f.kept === 1 ? 'yes' : 'no'},
+        {head: 'Along ″', num: true, cell: f => signed(f.res_along, 2)},
+        {head: 'Across ″', num: true, cell: f => signed(f.res_across, 2)},
+        {head: '± RA ″', num: true, cell: f => fixed(f.sigma_ra, 2)},
+        {head: '± Dec ″', num: true, cell: f => fixed(f.sigma_dec, 2)},
+        {head: 'Mag', num: true, cell: f => fixed(f.mag, 2)},
+        {head: 'Trail ″', num: true, cell: f => fixed(f.trail, 1)},
+    ], frames, () => ({class: 'pick'}));
+    positions.querySelectorAll('tbody tr').forEach((row, k) => {
+        rows.push(row);
+        row.addEventListener('click', () => step(k - state.index));
+    });
+    const notShown = data.positions.length - frames.length;
+    const side = el('section', {'aria-label': 'Residuals and positions'},
+        el('h2', {text: 'Residuals, measured less predicted'}), plot,
+        el('h2', {text: 'Positions'}),
+        notShown > 0 ? el('p', {class: 'notice', text: notShown +
+            ' more of this object\'s rows belong to frames with no plate ' +
+            'solution on record and are not shown.'}) : null,
+        positions);
+    show(...head, el('div', {class: 'review'}, viewer, side));
+    await load();
+}
+
+// ---- Which view -----------------------------------------------------------
+
+// Shows the view the address names, or says what went wrong.
+async function route() {
+    if (leaveView) {
+        leaveView();
+        leaveView = null;
+    }
+    const parts = location.hash.replace(/^#\/?/, '').split('/');
+    try {
+        if (parts[0] === 'night' && /^\d+$/.test(parts[1] || '')) {
+            await showNight(parts[1]);
+        } else if (parts[0] === 'track' && /^\d+$/.test(parts[1] || '')) {
+            await showTrack(parts[1]);
+        } else {
+            await showNights();
+        }
+    } catch (failure) {
+        trail([]);
+        show(el('h1', {text: 'That could not be shown'}),
+            el('p', {class: 'notice bad', text: failure.message}),
+            el('p', {}, el('a', {href: '#/', text: 'Back to the nights'})));
+    }
+}
+
+window.addEventListener('hashchange', route);
+ask('/api/health').then(health => {
+    document.getElementById('version').textContent = health.program;
+}).catch(() => {});
+route();

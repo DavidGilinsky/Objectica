@@ -26,6 +26,12 @@
 // white is, 1 to 1000, 12 unless given) may be left out. The 2 frame paths
 // answer 503 until set_pictures() has been called.
 //
+// Every other path is looked for among the review pages, a folder of
+// static files (set_pages()): "/" is its index.html. The pages are told,
+// by a Content-Security-Policy header, to load scripts, styles and
+// pictures from this server only and to run no script written into a
+// page.
+//
 // A path not listed, or an id that is on no record, answers 404 with
 // {"error": "..."}; a database that cannot be used answers 503.
 //
@@ -76,6 +82,10 @@ public:
     // there (an empty name keeps none). Call before serve().
     void set_pictures(const Dialect_table &dialects,
         const std::string &cache_dir);
+
+    // Serves the files of `folder` as the review pages. Throws
+    // std::runtime_error when it holds no index.html. Call before serve().
+    void set_pages(const std::string &folder);
 
     // Binds the address and port; a port of 0 takes any free one. Returns
     // the port bound. Throws std::runtime_error for an address that is not

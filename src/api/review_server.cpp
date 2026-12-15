@@ -190,6 +190,13 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
         [impl](const httplib::Request &request, httplib::Response &response) {
             response.set_header("X-Content-Type-Options", "nosniff");
             response.set_header("Cache-Control", "no-store");
+            // A page may load only what this server gives it, and runs no
+            // script written into it; nothing may put it in a frame.
+            response.set_header("Content-Security-Policy",
+                "default-src 'none'; script-src 'self'; style-src 'self'; "
+                "img-src 'self'; connect-src 'self'; base-uri 'none'; "
+                "form-action 'none'; frame-ancestors 'none'");
+            response.set_header("Referrer-Policy", "no-referrer");
             if (!host_allowed(request.get_header_value("Host"),
                     impl->port)) {
                 response.status = 403;
@@ -374,6 +381,21 @@ Review_server::set_pictures(const Dialect_table &dialects,
         }
     }
     impl_->pictures = true;
+}
+
+// Mounts the folder at "/". The library serves only files inside it.
+void
+Review_server::set_pages(const std::string &folder)
+{
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(folder + "/index.html", ec)) {
+        throw std::runtime_error("the review pages are not in " + folder +
+            " (no index.html there)");
+    }
+    if (!impl_->server.set_mount_point("/", folder)) {
+        throw std::runtime_error("cannot serve the review pages from " +
+            folder);
+    }
 }
 
 // Binds a loopback address; refuses any other.

@@ -1,0 +1,181 @@
+/*
+  Author:        David Gilinsky
+  File:          web/app.css
+  Purpose:       How the review pages look: a dark page, since what is
+                 looked at is the night sky, with tables of figures and
+                 the blink viewer.
+  Created:       2026-12-14
+  Last Modified: 2026-12-14
+  Version:       0.1.0
+  License:       GPL-3.0-or-later
+*/
+:root {
+  --page: #101317;
+  --panel: #181c22;
+  --line: #2b323c;
+  --text: #e3e7ec;
+  --muted: #9aa5b3;
+  --accent: #7cc4ff;
+  --good: #8fd694;
+  --warn: #f0c36a;
+  --bad: #ff9a8a;
+  --mark-predicted: #ffd24a;
+  --mark-measured: #6ef0c0;
+  --mark-star: #7cc4ff;
+  --mark-source: #c9a0ff;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+/* The hidden attribute wins over any display set below. */
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  line-height: 1.45;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover, a:focus-visible { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.top {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0.6rem 1.2rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.brand { font-weight: 650; font-size: 1.1rem; color: var(--text); }
+#crumbs { flex: 1; color: var(--muted); }
+#crumbs a { margin-right: 0.35rem; }
+#crumbs span { margin-right: 0.35rem; }
+.muted { color: var(--muted); }
+main { padding: 1.2rem; max-width: 1500px; margin: 0 auto; }
+main:focus { outline: none; }
+h1 { font-size: 1.35rem; margin: 0 0 0.2rem; font-weight: 600; }
+h2 { font-size: 1.05rem; margin: 1.6rem 0 0.5rem; font-weight: 600; }
+.lede { color: var(--muted); margin: 0 0 1rem; max-width: 70ch; }
+.notice {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  padding: 0.7rem 0.9rem;
+  border-radius: 4px;
+  max-width: 80ch;
+}
+.notice.bad { border-left-color: var(--bad); }
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0.8rem 0 0.4rem;
+  padding: 0;
+  list-style: none;
+}
+.facts li {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.45rem 0.8rem;
+  min-width: 7.5rem;
+}
+.facts .figure { display: block; font-size: 1.15rem; font-weight: 600; }
+.facts .label { display: block; color: var(--muted); font-size: 0.85rem; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 0.32rem 0.7rem; text-align: left; white-space: nowrap; }
+th {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.85rem;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  background: var(--page);
+}
+td { border-bottom: 1px solid #1f252d; }
+td.num, th.num { text-align: right; }
+td.wrap { white-space: normal; min-width: 16rem; }
+tr.pick { cursor: pointer; }
+tr.pick:hover td { background: #1b212a; }
+tr.now td { background: #20303f; }
+.tag {
+  display: inline-block;
+  padding: 0 0.45rem;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  font-size: 0.82rem;
+}
+.tag.good { color: var(--good); border-color: #36553a; }
+.tag.warn { color: var(--warn); border-color: #5d4c22; }
+.tag.bad { color: var(--bad); border-color: #62352f; }
+
+/* The object page: the viewer beside the figures. */
+.review {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(22rem, 1fr);
+  gap: 1.4rem;
+  align-items: start;
+}
+@media (max-width: 1000px) { .review { grid-template-columns: 1fr; } }
+.viewer {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.8rem;
+}
+.stage {
+  position: relative;
+  background: #000;
+  line-height: 0;
+  overflow: auto;
+  width: fit-content;
+  max-width: 100%;
+  max-height: 78vh;
+}
+.stage img {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.stage svg { position: absolute; left: 0; top: 0; pointer-events: none; }
+.stage .wait {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--muted); line-height: 1.4; background: rgba(0, 0, 0, 0.6);
+}
+.caption {
+  display: flex; justify-content: space-between; gap: 1rem;
+  margin: 0.5rem 0 0.2rem; font-variant-numeric: tabular-nums;
+}
+.controls { display: grid; gap: 0.55rem; margin-top: 0.6rem; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.row label { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--muted); }
+button, select {
+  font: inherit;
+  color: var(--text);
+  background: #232a33;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+}
+button:hover, select:hover { background: #2b3440; }
+button.main { background: #1f4b70; border-color: #2c6594; min-width: 5.5rem; }
+button.main:hover { background: #265a86; }
+input[type="range"] { accent-color: var(--accent); }
+input[type="range"].wide { flex: 1; min-width: 10rem; }
+input[type="checkbox"] { accent-color: var(--accent); }
+.key {
+  display: inline-block; width: 0.9rem; height: 0.9rem; vertical-align: -0.1rem;
+}
+.hint { color: var(--muted); font-size: 0.85rem; margin: 0.3rem 0 0; }
+.plot { width: 100%; height: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.plot text { fill: var(--muted); font-size: 11px; }
+.plot .axis { stroke: var(--line); }
+.plot .zero { stroke: #44505e; stroke-dasharray: 3 3; }
+.plot .along { fill: var(--mark-predicted); }
+.plot .across { fill: none; stroke: var(--mark-measured); stroke-width: 1.5; }
+.plot .cursor { stroke: var(--accent); }
