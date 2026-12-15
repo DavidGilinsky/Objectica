@@ -304,7 +304,7 @@ the MPC's live endpoints.
 | 1 | Reading frames, rigs and sites, sequences, master frames, calibration | Done |
 | 2 | Source extraction, star catalog, plate solving, photometry, checked uncertainties | Done |
 | 3 | Known objects: predict, measure, report, plan targets | Done. Stacking along an object's motion moved to milestone 6 and comets to milestone 9 |
-| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database, the recording of a night a review server with pictures, the pages to look at a night on, signed-in accepting and rejecting of positions, and reports built from what was accepted (steps 1 to 6 of 9) are built; approval and live submission are not |
+| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database, the recording of a night a review server with pictures, the pages to look at a night on, signed-in accepting and rejecting of positions, reports built from what was accepted, and approval and sending to the MPC's test endpoint (steps 1 to 6 and the first half of 7, of 9) are built; the live endpoint with its 2 locks is not |
 | 5 | Finding unknown moving objects, single-night orbits | Not started |
 | 6 | Stacking (along a known object's motion too) and GPU synthetic tracking; reprocessing the archive | Not started |
 | 7 | Daemon, NightWatcher2 tab, ingest hook, Debian package | Not started |
@@ -686,7 +686,15 @@ as XML and PSV under the data folder, and kept on record with its
 checksums; its page shows what each check found, what was left out, where
 a code application stands, and the text. On a real night with 4 objects
 accepted it gave a valid report of 20 positions that the IAU's validator
-also passes. Nothing is sent from the pages yet. (From another computer, forward the port, for example
+also passes.
+
+A valid report can then be approved and sent to the MPC's test endpoint
+from its page. An approval is a signed-in person's record against the
+exact text of the report, by its SHA-256, and sending needs one that
+matches the file as it is at that moment; a report changed, or whose
+positions were rejected, since it was approved is refused. What was sent
+and what came back are kept on record. The MPC's live endpoints are still
+not in the program. (From another computer, forward the port, for example
 `ssh -L 8765:127.0.0.1:8765 <the machine>`, and keep the same port number
 at both ends.)
 

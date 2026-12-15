@@ -7477,6 +7477,19 @@ cmd_serve(int argc, char **argv)
         reports.folder = find_data_dir("", obs.data.dir) + "/work/reports";
         reports.software = "Objectica " OBJECTICA_VERSION;
         server.set_reports(reports);
+        // Sending an approved report: through libcurl, with the address
+        // the MPC acknowledges to taken from the environment or the
+        // observatory file and never printed or recorded.
+        Send_context sending;
+        sending.http = [] {
+            return std::unique_ptr<Http>(new Curl_http());
+        };
+        const char *contact_env = std::getenv("OBJECTICA_MPC_CONTACT");
+        sending.contact = contact_env != nullptr && *contact_env != '\0' ?
+            contact_env : obs.mpc.contact;
+        sending.test_root = obs.mpc.submit_test_root;
+        sending.software = "Objectica " OBJECTICA_VERSION;
+        server.set_sending(sending);
         // The review pages: the folder named, the installed copy, then
         // the copy in the source tree this program was built from.
         std::string pages = pages_option;

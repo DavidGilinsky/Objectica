@@ -41,6 +41,13 @@
 //                 files and records it; needs a session; 409 with the
 //                 reason when there is nothing to report
 //
+//   /api/reports/<id>/approve  {"purpose": "test"}: records the signed-in
+//                 person's approval to send that report's text, named by
+//                 its SHA-256
+//   /api/reports/<id>/submit   {"endpoint": "test"}: sends the approved
+//                 report to the MPC's test endpoint and records what came
+//                 back; 409 with the reason when it may not be sent
+//
 // and GET /api/session says who is signed in: {"user": name or null},
 // GET /api/reports lists the reports built, and GET /api/reports/<id>
 // gives 1 with what the checks found and its text. The report paths
@@ -83,6 +90,7 @@
 #include "database.hpp"
 #include "dialect.hpp"
 #include "report_store.hpp"
+#include "submission_store.hpp"
 
 namespace objectica {
 
@@ -116,6 +124,10 @@ public:
     // Lets the report paths answer, with what a report names and is
     // checked against. Call before serve().
     void set_reports(const Report_context &context);
+
+    // Lets an approved report be sent: the doorway to the network, the
+    // contact address and the software's name. Call before serve().
+    void set_sending(const Send_context &context);
 
     // Serves the files of `folder` as the review pages. Throws
     // std::runtime_error when it holds no index.html. Call before serve().

@@ -252,6 +252,8 @@ struct Review_server::Impl {
     std::string cache_dir;
     bool reports = false;
     Report_context report_context;
+    bool sending = false;
+    Send_context send_context;
 };
 
 // Sets the routes; nothing listens until bind() and serve().
@@ -564,6 +566,88 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
             }
         });
 
+    // A signed-in person's approval to send a report.
+    server.Post(R"(/api/reports/(\d+)/approve)",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            if (!post_allowed(request, response, impl->port)) {
+                return;
+            }
+            const std::unique_ptr<Database> db = impl->open();
+            const std::optional<std::string> user =
+                session_user(*db, cookie_token(request));
+            if (!user) {
+                refuse(response, 401, "sign in to approve a report");
+                return;
+            }
+            const std::optional<Json> body = body_object(request);
+            const std::string purpose =
+                body ? text_member(*body, "purpose") : std::string();
+            if (purpose != "test" && purpose != "live") {
+                refuse(response, 400, "purpose is 'test' or 'live'");
+                return;
+            }
+            try {
+                const std::optional<long long> approval = approve_report(*db,
+                    id_of(request.matches[1]), purpose, *user,
+                    impl->program);
+                if (!approval) {
+                    refuse(response, 404, "no report has that id");
+                    return;
+                }
+                Json out;
+                out["approval"] = *approval;
+                response.set_content(out.dump(), "application/json");
+            } catch (const Send_refused &e) {
+                refuse(response, 409, e.what());
+            }
+        });
+    // Sends an approved report and says what came back.
+    server.Post(R"(/api/reports/(\d+)/submit)",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            if (!post_allowed(request, response, impl->port)) {
+                return;
+            }
+            if (!impl->sending) {
+                refuse(response, 503, "sending is not set up in this "
+                    "server");
+                return;
+            }
+            const std::unique_ptr<Database> db = impl->open();
+            const std::optional<std::string> user =
+                session_user(*db, cookie_token(request));
+            if (!user) {
+                refuse(response, 401, "sign in to send a report");
+                return;
+            }
+            const std::optional<Json> body = body_object(request);
+            const std::string endpoint =
+                body ? text_member(*body, "endpoint") : std::string();
+            if (endpoint != "test" && endpoint != "live") {
+                refuse(response, 400, "endpoint is 'test' or 'live'");
+                return;
+            }
+            try {
+                const std::optional<Sent_report> sent = send_report(*db,
+                    impl->send_context, id_of(request.matches[1]), endpoint,
+                    *user);
+                if (!sent) {
+                    refuse(response, 404, "no report has that id");
+                    return;
+                }
+                Json out;
+                out["submission"] = sent->submission_id;
+                out["received"] = sent->received;
+                out["status"] = sent->status;
+                out["answer"] = sent->answer;
+                out["mpc_id"] = sent->mpc_id.empty() ? Json(nullptr) :
+                    Json(sent->mpc_id);
+                out["error"] = sent->error;
+                response.set_content(out.dump(), "application/json");
+            } catch (const Send_refused &e) {
+                refuse(response, 409, e.what());
+            }
+        });
+
     // A picture of a frame around a place. One made before for the same
     // frame, solved table, place, size and stretch is given from the
     // folder of kept pictures.
@@ -669,6 +753,14 @@ Review_server::set_pictures(const Dialect_table &dialects,
         }
     }
     impl_->pictures = true;
+}
+
+// Lets an approved report be sent.
+void
+Review_server::set_sending(const Send_context &context)
+{
+    impl_->send_context = context;
+    impl_->sending = true;
 }
 
 // Turns the report paths on.

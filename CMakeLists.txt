@@ -300,7 +300,8 @@ if(OBJ_WITH_DB)
         src/api/cutout.cpp
         src/api/frame_pictures.cpp
         src/api/report_store.cpp
-        src/api/review_server.cpp)
+        src/api/review_server.cpp
+        src/api/submission_store.cpp)
     target_include_directories(obj_api PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src/api)
     target_link_libraries(obj_api PUBLIC obj_store obj_solve obj_report

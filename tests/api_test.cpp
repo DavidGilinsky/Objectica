@@ -40,6 +40,8 @@
 #include "observatory.hpp"
 #include "report_store.hpp"
 #include "review_server.hpp"
+#include "review_store.hpp"
+#include "submission_store.hpp"
 #include "sha256.hpp"
 #include "synth_sky.hpp"
 #include "wcs_cards.hpp"
@@ -1295,6 +1297,449 @@ test_reports(Database &db, const Db_config &config,
     db.execute("DELETE FROM user");
 }
 
+// A doorway that reaches no network: it writes down each form it is asked
+// to post and answers as told. Whatever address the code under test asks
+// for, nothing leaves the test.
+class Recording_doorway : public Http {
+public:
+    // What every doorway made from the same log shares.
+    struct Log {
+        std::vector<std::string> urls;
+        std::vector<Form_fields> forms;
+        long status = 200;
+        std::string answer = "[note]. Submission ID is "
+            "2026-12-15T01:02:03.456_0000abcd";
+    };
+    // A doorway writing to `log`.
+    explicit Recording_doorway(Log *log) : log_(log) {}
+    // Not used by the code under test; answers as nothing came back.
+    Http_response
+    post_form(const std::string &, const Form_fields &, double) override
+    {
+        return Http_response();
+    }
+    // Writes the form down and gives the answer the log holds.
+    Http_response
+    post_multipart(const std::string &url, const Form_fields &fields,
+        double) override
+    {
+        log_->urls.push_back(url);
+        log_->forms.push_back(fields);
+        Http_response out;
+        out.status = log_->status;
+        out.body = log_->answer;
+        if (log_->status == 0) {
+            out.error = "invented: no route";
+        }
+        return out;
+    }
+
+private:
+    Log *log_;
+};
+
+// The value of a form's field, or empty.
+std::string
+field_of(const Form_fields &fields, const std::string &name)
+{
+    for (const auto &field : fields) {
+        if (field.first == name) {
+            return field.second;
+        }
+    }
+    return std::string();
+}
+
+// A valid report is approved by a signed-in person and sent to the test
+// endpoint, each step recorded; and every way it may not be is refused
+// with nothing sent: not signed in, not approved, no contact address, a
+// report that is not valid, a file changed after approval, a position
+// rejected or a night no longer accepted since it was built, a night
+// recorded again, and the live endpoint.
+void
+test_approve_and_send(Database &db, const Db_config &config,
+    const std::string &work, const std::string &values_path)
+{
+    db.execute("DELETE FROM report");
+    db.execute("DELETE FROM frame_set");
+    db.execute("DELETE FROM user");
+    add_user(db, "ada", "the first password", 1000);
+    const std::string known_path = work + "/api_test_send_known.fits";
+    const std::string folder = work + "/api_test_send_reports";
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    const Fits_table table = whole_known_table(2, 4);
+    write_fits_table(known_path, Header(), {}, {}, table);
+    Night night;
+    night.field = "Field S";
+    night.rig = "rig-a";
+    night.night = "2026-01-01";
+    night.filter = "CLEAR";
+    night.label = night_label(night.field, night.night, night.filter,
+        night.rig);
+    night.program = "objectica test";
+    for (int i = 0; i < 4; ++i) {
+        Night_frame f;
+        f.name = "f" + std::to_string(i) + ".fits";
+        f.table_name = "f" + std::to_string(i) + ".sky.fits";
+        f.table_path = "/invented/" + f.table_name;
+        f.table_sha256 = std::string(64, 'a');
+        f.solution.solved = true;
+        night.frames.push_back(f);
+    }
+    night.known = known_rows(table);
+    night.known_path = known_path;
+    night.known_sha256 = sha256_of_file(known_path);
+    record_night(db, night);
+
+    // Reports are made here directly, so that 1 can be recorded as valid:
+    // the server's own builder calls none valid without the MPC's schema.
+    Report_context reports;
+    reports.observatory = parse_observatory(R"({
+      "report": {"submitter": "E. X. Ample", "observers": ["E. X. Ample"],
+        "measurers": ["E. X. Ample"], "position_source": "GPS"},
+      "sites": [{"name": "Example Ridge", "latitude_deg": 31.5,
+        "longitude_deg": -111.25, "elevation_m": 700.4}],
+      "rigs": [{"name": "rig-a", "site": "Example Ridge",
+        "time": {"random_uncertainty_s": 0.1,
+          "systematic_uncertainty_s": 0.5},
+        "telescope": {"design": "Refractor", "aperture_m": 0.15,
+          "f_ratio": 8.5, "detector": "CMOS", "mode": "CMO"}}]
+    })");
+    reports.values = load_ades_values(values_path);
+    reports.folder = folder;
+    reports.software = "Objectica test";
+    const auto accept_all = [&db] {
+        const Db_rows tracks = db.query("SELECT id FROM track");
+        for (const auto &row : tracks.rows) {
+            Review_request r;
+            r.kind = "track";
+            r.id = std::atoll(row.at(0)->c_str());
+            r.decision = "accept";
+            r.user = "ada";
+            record_review(db, r);
+        }
+    };
+    accept_all();
+    // A report as built here is "not checked"; mark_valid records it as
+    // if the schema had passed, which is all that is under test.
+    const auto build = [&](bool mark_valid) {
+        Report_asked asked;
+        asked.user = "ada";
+        const Report_built built = build_report_from_store(db, reports,
+            asked);
+        if (mark_valid) {
+            db.execute("UPDATE report SET state = 'valid' WHERE id = ?",
+                {std::to_string(built.id)});
+        }
+        return std::to_string(built.id);
+    };
+
+    Recording_doorway::Log log;
+    Send_context sending;
+    sending.http = [&log] {
+        return std::unique_ptr<Http>(new Recording_doorway(&log));
+    };
+    sending.contact = "invented-address@example.invalid";
+    sending.test_root = "http://stand-in.invalid";
+    sending.software = "Objectica test";
+
+    const httplib::Headers mark = {{"X-Objectica-Request", "1"}};
+    Review_server server([config] {
+        return std::make_unique<Database>(config);
+    }, "objectica test");
+    server.set_reports(reports);
+    server.set_sending(sending);
+    const int port = server.bind("127.0.0.1", 0);
+    std::thread serving([&server] {
+        server.serve();
+    });
+    httplib::Client client("127.0.0.1", port);
+    for (int i = 0; i < 200 && !client.Get("/api/health"); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    auto got = client.Post("/api/login", mark,
+        "{\"user\":\"ada\",\"password\":\"the first password\"}",
+        "application/json");
+    const std::string set_cookie =
+        got ? got->get_header_value("Set-Cookie") : "";
+    const httplib::Headers signed_in = {{"X-Objectica-Request", "1"},
+        {"Cookie", set_cookie.substr(0, set_cookie.find(';'))}};
+    const auto post = [&client, &signed_in](const std::string &path,
+        const std::string &body) {
+        return client.Post(path, signed_in, body, "application/json");
+    };
+    const auto refused = [](const httplib::Result &result, int status,
+        const std::string &words) {
+        return result && result->status == status &&
+            Json::parse(result->body).at("error").get<std::string>().find(
+            words) != std::string::npos;
+    };
+    const std::string test_purpose = "{\"purpose\":\"test\"}";
+    const std::string test_endpoint = "{\"endpoint\":\"test\"}";
+
+    // A report that is not valid can be neither approved nor sent.
+    const std::string unchecked = build(false);
+    got = post("/api/reports/" + unchecked + "/approve", test_purpose);
+    test::check(refused(got, 409, "not checked"),
+        "approve: a report not checked against the schema is refused");
+    got = post("/api/reports/" + unchecked + "/submit", test_endpoint);
+    test::check(refused(got, 409, "not checked"),
+        "send: and cannot be sent");
+
+    const std::string id = build(true);
+    const std::string base = "/api/reports/" + id;
+    got = client.Post(base + "/approve", mark, test_purpose,
+        "application/json");
+    test::check(got && got->status == 401, "approve: no session, 401");
+    got = client.Post(base + "/submit", mark, test_endpoint,
+        "application/json");
+    test::check(got && got->status == 401, "send: no session, 401");
+    got = client.Post(base + "/submit", {{"Cookie",
+        set_cookie.substr(0, set_cookie.find(';'))}}, test_endpoint,
+        "application/json");
+    test::check(got && got->status == 403,
+        "send: a session without the pages' header, 403");
+    for (const char *body : {"{}", "{\"purpose\":\"both\"}", "[]"}) {
+        got = post(base + "/approve", body);
+        test::check(got && got->status == 400,
+            std::string("approve: 400 for '") + body + "'");
+    }
+    got = post(base + "/submit", "{\"endpoint\":\"everywhere\"}");
+    test::check(got && got->status == 400, "send: 400 for a bad endpoint");
+    got = post("/api/reports/999999/approve", test_purpose);
+    test::check(got && got->status == 404, "approve: unknown report, 404");
+    got = post("/api/reports/999999/submit", test_endpoint);
+    test::check(got && got->status == 404, "send: unknown report, 404");
+
+    // Not approved: nothing is sent.
+    got = post(base + "/submit", test_endpoint);
+    test::check(refused(got, 409, "has not been approved"),
+        "send: not approved, 409");
+    // The live endpoint is not built.
+    got = post(base + "/approve", "{\"purpose\":\"live\"}");
+    test::check(refused(got, 409, "not built"),
+        "approve: for the live endpoint, refused");
+    got = post(base + "/submit", "{\"endpoint\":\"live\"}");
+    test::check(refused(got, 409, "not built"),
+        "send: to the live endpoint, refused");
+    test::check(log.urls.empty(), "nothing has been sent so far");
+
+    // Approved, then sent: the bytes of the file, to the test address,
+    // with the contact address, and all of it recorded.
+    got = post(base + "/approve", test_purpose);
+    test::check(got && got->status == 200, "approve: 200");
+    const std::string psv_path = *db.one("SELECT psv_path FROM report"
+        " WHERE id = ?", {id});
+    const std::string psv_sum = *db.one("SELECT psv_sha256 FROM report"
+        " WHERE id = ?", {id});
+    test::check_eq(*db.one("SELECT CONCAT(purpose, ' ', sha256, ' ',"
+        " user_name) FROM approval WHERE report_id = ?", {id}),
+        "test " + psv_sum + " ada",
+        "approve: recorded with the purpose, the checksum and who");
+    got = post(base + "/submit", test_endpoint);
+    test::check(got && got->status == 200, "send: 200");
+    if (got && got->status == 200) {
+        const Json sent = Json::parse(got->body);
+        test::check(sent.at("received") == true && sent.at("status") == 200 &&
+            sent.at("mpc_id") == "2026-12-15T01:02:03.456_0000abcd",
+            "send: received, with the MPC's submission ID read out");
+    }
+    test::check_eq(log.urls.size(), std::size_t(1), "send: 1 request left");
+    if (log.urls.size() == 1) {
+        test::check_eq(log.urls[0],
+            std::string("http://stand-in.invalid/submit_psv_test"),
+            "send: to the test address, as PSV");
+        std::stringstream file;
+        file << std::ifstream(psv_path, std::ios::binary).rdbuf();
+        test::check(field_of(log.forms[0], "source") == file.str() &&
+            sha256_of(field_of(log.forms[0], "source")) == psv_sum,
+            "send: the bytes sent are the bytes approved");
+        test::check_eq(field_of(log.forms[0], "ac2"),
+            std::string("invented-address@example.invalid"),
+            "send: the contact address goes with it");
+        test::check(field_of(log.forms[0], "ack").find("report " + id) !=
+            std::string::npos, "send: the message names the report");
+    }
+    const Db_rows row = db.query("SELECT endpoint, sha256, received,"
+        " http_status, mpc_id, user_name, url FROM submission"
+        " WHERE report_id = ?", {id});
+    test::check(row.rows.size() == 1 && *row.rows[0][0] == "test" &&
+        *row.rows[0][1] == psv_sum && *row.rows[0][2] == "1" &&
+        *row.rows[0][3] == "200" && *row.rows[0][5] == "ada",
+        "send: recorded with the endpoint, the checksum, the outcome and "
+        "who");
+    // The contact address is in no table.
+    bool leaked = false;
+    for (const char *statement : {
+        "SELECT COUNT(*) FROM submission WHERE CONCAT_WS(' ', url, answer,"
+        " error, user_name) LIKE '%invented-address%'",
+        "SELECT COUNT(*) FROM audit WHERE CONCAT_WS(' ', who, action,"
+        " record, detail) LIKE '%invented-address%'",
+        "SELECT COUNT(*) FROM approval WHERE user_name LIKE"
+        " '%invented-address%'"}) {
+        leaked = leaked || *db.one(statement) != "0";
+    }
+    test::check(!leaked, "send: the contact address is recorded nowhere");
+    test::check(*db.one("SELECT COUNT(*) FROM audit WHERE action ="
+        " 'report approved for test'") == "1" && *db.one("SELECT COUNT(*)"
+        " FROM audit WHERE action = 'report sent to test'") == "1",
+        "send: the approval and the sending are in the audit trail");
+    // The report's page is told all of it.
+    got = client.Get(base);
+    const Json page = Json::parse(got->body).at("sending");
+    test::check(page.at("approvals").size() == 1 &&
+        page.at("submissions").size() == 1 && page.at("fault").is_null() &&
+        page.at("submissions")[0].at("received") == true,
+        "page: the approval, the submission, and nothing in the way");
+
+    // An answer that is not 200, and no answer at all, are recorded as
+    // not received.
+    log.status = 500;
+    log.answer = "server error";
+    got = post(base + "/submit", test_endpoint);
+    test::check(got && got->status == 200 &&
+        Json::parse(got->body).at("received") == false &&
+        Json::parse(got->body).at("mpc_id").is_null(),
+        "send: an answer of 500 is not a receipt");
+    log.status = 0;
+    got = post(base + "/submit", test_endpoint);
+    test::check(got && got->status == 200 &&
+        Json::parse(got->body).at("received") == false,
+        "send: no answer is not a receipt");
+    test::check_eq(*db.one("SELECT COUNT(*) FROM submission WHERE"
+        " received = 0"), std::string("2"), "send: both are recorded");
+    log.status = 200;
+    log.answer = "received with no id";
+    const std::size_t before = log.urls.size();
+
+    // The file edited after approval: the approval is of other bytes.
+    const std::string edited = build(true);
+    post("/api/reports/" + edited + "/approve", test_purpose);
+    const std::string edited_path = *db.one("SELECT psv_path FROM report"
+        " WHERE id = ?", {edited});
+    {
+        std::ofstream more(edited_path, std::ios::app);
+        more << "one more line\n";
+    }
+    got = post("/api/reports/" + edited + "/submit", test_endpoint);
+    test::check(refused(got, 409, "has changed"),
+        "send: a file changed after approval is refused");
+    got = post("/api/reports/" + edited + "/approve", test_purpose);
+    test::check(refused(got, 409, "has changed"),
+        "approve: and cannot be approved again as it is");
+    // Were the record made to agree with the edited file, the approval
+    // would still be of the bytes it named and not of these.
+    db.execute("UPDATE report SET psv_sha256 = ? WHERE id = ?",
+        {sha256_of_file(edited_path), edited});
+    got = post("/api/reports/" + edited + "/submit", test_endpoint);
+    test::check(refused(got, 409, "has not been approved"),
+        "send: an approval of other bytes does not cover these");
+
+    // A position rejected after the report was built.
+    const std::string late = build(true);
+    post("/api/reports/" + late + "/approve", test_purpose);
+    Review_request reject;
+    reject.kind = "position";
+    reject.id = std::atoll(db.one("SELECT known_position_id FROM"
+        " report_position WHERE report_id = ? LIMIT 1", {late})->c_str());
+    reject.decision = "reject";
+    reject.user = "ada";
+    record_review(db, reject);
+    got = post("/api/reports/" + late + "/submit", test_endpoint);
+    test::check(refused(got, 409, "rejected since"),
+        "send: a position rejected since the report was built");
+    reject.decision = "clear";
+    record_review(db, reject);
+    // The object's night no longer accepted.
+    Review_request track;
+    track.kind = "track";
+    track.id = std::atoll(db.one("SELECT id FROM track LIMIT 1")->c_str());
+    track.decision = "reject";
+    track.user = "ada";
+    record_review(db, track);
+    got = post("/api/reports/" + late + "/submit", test_endpoint);
+    test::check(refused(got, 409, "no longer accepted"),
+        "send: a night no longer accepted");
+    track.decision = "clear";
+    record_review(db, track);
+    got = post("/api/reports/" + late + "/submit", test_endpoint);
+    test::check(refused(got, 409, "no longer accepted"),
+        "send: a night whose acceptance was taken back");
+    // No decision on record at all is not an acceptance either. This
+    // cannot come about through the program, which never removes a
+    // decision; the rows are removed here to hold the guard to it.
+    db.execute("DELETE FROM review WHERE track_id = ?",
+        {std::to_string(track.id)});
+    got = post("/api/reports/" + late + "/submit", test_endpoint);
+    test::check(refused(got, 409, "no longer accepted"),
+        "send: a night with no decision on record");
+    track.decision = "accept";
+    record_review(db, track);
+    got = client.Get("/api/reports/" + late);
+    test::check(Json::parse(got->body).at("sending").at("fault").is_null(),
+        "page: accepted again, nothing stands in the way");
+    // The night recorded again: the report's positions lead nowhere.
+    record_night(db, night, true);
+    got = post("/api/reports/" + late + "/submit", test_endpoint);
+    test::check(refused(got, 409, "no longer lead back"),
+        "send: a night recorded again since");
+    got = client.Get("/api/reports/" + late);
+    test::check(Json::parse(got->body).at("sending").at("fault")
+        .get<std::string>().find("no longer lead back") != std::string::npos,
+        "page: and the report's page says why");
+    test::check_eq(log.urls.size(), before,
+        "none of the refused sendings left the machine");
+
+    // No contact address: nothing is sent.
+    server.stop();
+    serving.join();
+    accept_all();
+    const std::string again = build(true);
+    Send_context silent = sending;
+    silent.contact.clear();
+    Review_server other([config] {
+        return std::make_unique<Database>(config);
+    }, "objectica test");
+    other.set_sending(silent);
+    const int other_port = other.bind("127.0.0.1", 0);
+    std::thread other_serving([&other] {
+        other.serve();
+    });
+    httplib::Client other_client("127.0.0.1", other_port);
+    for (int i = 0; i < 200 && !other_client.Get("/api/health"); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    other_client.Post("/api/reports/" + again + "/approve", signed_in,
+        test_purpose, "application/json");
+    got = other_client.Post("/api/reports/" + again + "/submit", signed_in,
+        test_endpoint, "application/json");
+    test::check(refused(got, 409, "no contact address"),
+        "send: with no contact address set, refused");
+    test::check_eq(log.urls.size(), before, "and nothing left the machine");
+    other.stop();
+    other_serving.join();
+    // A server with sending not set up says so.
+    {
+        Running bare([config] {
+            return std::make_unique<Database>(config);
+        });
+        httplib::Client asks("127.0.0.1", bare.port);
+        got = asks.Post("/api/reports/" + again + "/submit", signed_in,
+            test_endpoint, "application/json");
+        test::check(got && got->status == 503, "send: not set up, 503");
+    }
+
+    test::check_eq(mpc_submission_id("x. Submission ID is abc_123\n"),
+        std::string("abc_123"), "id: read to the end of its word");
+    test::check(mpc_submission_id("no id here").empty(), "id: none");
+    std::remove(known_path.c_str());
+    std::filesystem::remove_all(folder, ec);
+    db.execute("DELETE FROM report");
+    db.execute("DELETE FROM frame_set");
+    db.execute("DELETE FROM user");
+}
+
 // The review pages are given out as files of 1 folder and nothing outside
 // it: the index at "/", each file with its kind, a policy header that
 // lets a page load only from this server, 404 for what is not there and
@@ -1457,6 +1902,7 @@ main(int argc, char **argv)
         test_login_and_review(db, config);
         if (argc > 4) {
             test_reports(db, config, work, argv[4]);
+            test_approve_and_send(db, config, work, argv[4]);
         }
         empty_database(db);
     } catch (const std::exception &e) {

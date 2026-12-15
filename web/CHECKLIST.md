@@ -89,3 +89,19 @@ Make a user first: `objectica user add <name>`.
 - "As an observatory code application" adds each object's standing toward
   the 10 needed.
 - A report's row in the list, and the row itself, both open it.
+
+## Approval and sending
+
+Try these only against a stand-in receiver (`mpc.submit_test_root` set to
+an address on this machine), never against the MPC without meaning to.
+
+- A report that is not valid says why it cannot be sent and offers no
+  button.
+- A valid report, signed in, offers "Approve for the test endpoint";
+  approving shows the approval in a table and changes the button to
+  "Send to the MPC's test endpoint".
+- Sending shows a row with the outcome, the status, the submission ID and
+  what came back.
+- Rejecting 1 of the report's positions afterward makes the report's page
+  say it cannot be sent and why.
+- Signed out, the page says to sign in and offers no button.
