@@ -7,8 +7,8 @@
                  Minor Planet Center, with the decisions still to make and
                  the order of building.
   Created:       2026-12-14
-  Last Modified: 2026-12-14
-  Version:       0.7 (draft; decisions made, steps 1 to 5 of 9 built)
+  Last Modified: 2026-12-15
+  Version:       0.8 (draft; decisions made, steps 1 to 5 and 6a of 9 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -688,6 +688,88 @@ that the script parses, where Node is installed. No fault injection was
 run for this step: the pages have no automatic test of their behavior to
 inject against, and the server's part is 1 call into the vendored
 library.
+
+### As built (step 6a, 2026-12-15)
+
+Step 6 is built in 2 parts. This is the first: the login and the review
+decisions. Reports built from what was accepted, and the report page, are
+6b.
+
+- **Password hashing written here**, in keeping with decision 3 of
+  section 11's spirit: HMAC-SHA-256 and PBKDF2 on the project's own
+  SHA-256 (`src/core/pbkdf2.cpp`), held to the test vectors of RFC 4231
+  and RFC 7914. The vectors in the test were copied from the saved RFCs
+  by a script, and `evidence/m4/auth/scripts/check_vectors.py` checks
+  each against the saved text and against Python's hashlib (6 HMAC cases
+  and 2 PBKDF2 vectors, 0 faults).
+- **A password is stored as a derived key**: PBKDF2-HMAC-SHA-256, a
+  random 16-byte salt, and 600000 iterations, the count OWASP's guidance
+  gives for this function (saved under `evidence/m4/auth/`). Deriving it
+  takes 0.54 s on the machine this was written on (**observed**,
+  `evidence/m4/auth/timing_600000.txt`), and the same key as Python's
+  hashlib comes out. Checking takes as long for a name that is unknown
+  as for one that is known.
+- **Sessions**: a login gives a token of 32 random bytes; the database
+  holds only its SHA-256. A session ends when closed, unused for 12
+  hours, or 7 days old.
+- **`objectica user add | password | remove | list`**. At a terminal the
+  password is asked for twice, unseen; otherwise 1 line is read from
+  standard input.
+- **Migration step 3**: `user`, `session` and `review`.
+- **Decisions**: about a track or about 1 position, "accept", "reject"
+  or "clear". Each is a new row with who and when; the latest stands and
+  the earlier ones are its history. Each writes a row of the audit trail,
+  as do logins, refused logins and logouts.
+- **A decision belongs to the measurement it was made about.** Recording
+  a night again makes new measurements, so `objectica night` refuses a
+  night with decisions on record unless given `--discard-reviews`.
+- **Server paths**: `POST /api/login`, `/api/logout`, `/api/review`, and
+  `GET /api/session`. Tracks and positions in the JSON now carry the
+  decision in force, who made it and their note.
+- **What guards a change** (decision 5: reading needs no login on the
+  loopback address, changing does). A POST must carry the header
+  `X-Objectica-Request`, which a page of another site cannot add without
+  this server's leave; its `Origin`, if it has one, must be this server's
+  own address; its body must be JSON of at most 64 kB. The session cookie
+  is `HttpOnly` and `SameSite=Strict`. It is not `Secure`, since the
+  server speaks plain HTTP on the loopback address only.
+- **The pages**: a sign-in form in the header; on an object's page a
+  panel to accept or reject its night with a note, and buttons on each
+  position's row. Signed in, `a` accepts and `x` rejects the position
+  shown. A decision is sent at once and the row updated in place, so the
+  pictures are not fetched again.
+
+Tried by David in a browser on 2026-12-15: he signed in and reached the
+accept and reject controls. 2 faults showed, both mended. A decision
+appearing in a row's cell widened it and slid the found or not found
+column out of sight, in the narrow column the table then sat in; the
+table now has the page's full width and the decision is its last column,
+of a set width. And the panel's buttons said only "Accept" and "Reject",
+which did not say whether a frame or the night was meant; they now say
+"the night", with a line on what the rows' buttons do.
+
+**What a decision will mean (David, 2026-12-15).** A report draws only
+from nights that were accepted. Within an accepted night, a position that
+was rejected is left out; a position with no decision of its own goes in,
+subject to the report's existing rules. Accepting the night does not mark
+each position, and need not: the 2 are separate records. This is what
+step 6b builds.
+
+Not done in 6a: the stale check of section 5 ("refuses when the record it
+acts on has changed since the page was loaded"). A decision names its
+track or position by id, and recording the night again gives new ids, so
+a decision made on a stale page is answered 404 and cannot land on a new
+measurement; nothing finer is built.
+
+Tests: `tests/pbkdf2_test.cpp`, `tests/accounts_test.cpp` (passwords
+always; users, sessions, decisions and the audit trail with
+`OBJ_TEST_DB`), and `tests/api_test.cpp` for the server paths with each
+refusal. The workflow test adds, lists and removes a user.
+
+Fault injection (`evidence/m4/review/`): all 35 faults are caught. The
+first pass caught 33; the other 2 (an unknown user logging in, and a
+change accepted from another origin) had not compiled, and were caught
+once rewritten.
 
 ## 13. Open questions
 

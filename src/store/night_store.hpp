@@ -146,8 +146,12 @@ struct Night_recorded {
 // Records the night, replacing any earlier record of the same label, in 1
 // transaction. Throws Db_error and leaves the database as it was when
 // anything fails, and std::invalid_argument for a night with no label or
-// no frame.
-Night_recorded record_night(Database &db, const Night &night);
+// no frame. Decisions a person made about the earlier record's objects
+// belong to its measurements and would go with it: unless
+// `discard_reviews` is true, a night with any is refused with
+// std::runtime_error saying how many.
+Night_recorded record_night(Database &db, const Night &night,
+    bool discard_reviews = false);
 
 // A recorded night, for a list.
 struct Night_listed {

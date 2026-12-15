@@ -75,6 +75,7 @@ add_library(obj_core STATIC
     src/core/build_info.cpp
     src/core/error_model.cpp
     src/core/parallel.cpp
+    src/core/pbkdf2.cpp
     src/core/run_program.cpp
     src/core/sha256.cpp)
 target_include_directories(obj_core PUBLIC
@@ -281,8 +282,10 @@ if(OBJ_WITH_DB)
     add_library(obj_store STATIC
         src/store/database.cpp
         src/store/migrations.cpp
+        src/store/accounts.cpp
         src/store/db_settings.cpp
-        src/store/night_store.cpp)
+        src/store/night_store.cpp
+        src/store/review_store.cpp)
     target_include_directories(obj_store PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src/store)
     target_link_libraries(obj_store PUBLIC obj_core obj_frame
@@ -384,6 +387,12 @@ if(OBJ_BUILD_TESTS)
     target_link_libraries(png_file_test PRIVATE obj_frame ZLIB::ZLIB)
     add_test(NAME png_file_test COMMAND png_file_test
         ${CMAKE_CURRENT_BINARY_DIR})
+    # HMAC-SHA-256 and PBKDF2 against the RFCs' test vectors.
+    add_executable(pbkdf2_test tests/pbkdf2_test.cpp)
+    target_include_directories(pbkdf2_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(pbkdf2_test PRIVATE obj_core)
+    add_test(NAME pbkdf2_test COMMAND pbkdf2_test)
     add_executable(run_program_test tests/run_program_test.cpp)
     target_include_directories(run_program_test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tests)
@@ -427,9 +436,14 @@ if(OBJ_BUILD_TESTS)
                 COMMAND ${OBJ_NODE} --check
                     ${CMAKE_CURRENT_SOURCE_DIR}/web/app.js)
         endif()
+        add_executable(accounts_test tests/accounts_test.cpp)
+        target_include_directories(accounts_test PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+        target_link_libraries(accounts_test PRIVATE obj_store)
+        add_test(NAME accounts_test COMMAND accounts_test)
         # These empty the same database, so they must not run together.
-        set_tests_properties(store_test night_store_test api_test PROPERTIES
-            RESOURCE_LOCK test_database)
+        set_tests_properties(store_test night_store_test api_test
+            accounts_test PROPERTIES RESOURCE_LOCK test_database)
     endif()
     # The downloader against a web server inside the test, on loopback.
     add_executable(download_test tests/download_test.cpp)
@@ -522,7 +536,7 @@ if(OBJ_BUILD_TESTS)
         # After the store's tests, which leave the test database empty, so
         # that the workflow meets tables not yet made.
         set_tests_properties(cli_selection_workflow PROPERTIES
-            DEPENDS "store_test;night_store_test;api_test")
+            DEPENDS "store_test;night_store_test;api_test;accounts_test")
     endif()
     # Every function has a comment directly before it. Needs only a
     # Python 3 interpreter; without one the check is left out.

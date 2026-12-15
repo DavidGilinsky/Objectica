@@ -26,6 +26,10 @@ public:
     // Adds `size` bytes at `data` to the message; may be called any number
     // of times.
     void add(const void *data, std::size_t size);
+    // Ends the digest and writes its 32 bytes to `out`, the most
+    // significant byte of each word first. Call once, and add nothing
+    // afterward.
+    void finish(unsigned char *out);
     // The digest of everything added. The object is spent afterward.
     std::string hex();
 

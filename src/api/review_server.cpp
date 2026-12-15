@@ -19,8 +19,10 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "accounts.hpp"
 #include "api_queries.hpp"
 #include "frame_pictures.hpp"
+#include "review_store.hpp"
 #include "httplib.h"
 #include "json.hpp"
 
@@ -129,6 +131,92 @@ keep_file(const std::string &path, const std::string &bytes)
     std::filesystem::rename(temporary, path, ec);
 }
 
+const char *const k_cookie = "objectica_session";
+
+// The session token a request's Cookie header carries, or empty.
+std::string
+cookie_token(const httplib::Request &request)
+{
+    const std::string cookies = request.get_header_value("Cookie");
+    const std::string name = std::string(k_cookie) + "=";
+    std::size_t at = 0;
+    while (at < cookies.size()) {
+        while (at < cookies.size() &&
+            (cookies[at] == ' ' || cookies[at] == ';')) {
+            ++at;
+        }
+        std::size_t end = cookies.find(';', at);
+        if (end == std::string::npos) {
+            end = cookies.size();
+        }
+        if (cookies.compare(at, name.size(), name) == 0) {
+            return cookies.substr(at + name.size(), end - at - name.size());
+        }
+        at = end;
+    }
+    return std::string();
+}
+
+// Answers a failure as JSON with a status.
+void
+refuse(httplib::Response &response, int status, const std::string &why)
+{
+    response.status = status;
+    response.set_content(error_json(why), "application/json");
+}
+
+// Whether a POST may be acted on at all: it carries the header a page of
+// another site cannot add, its Origin, if any, is this server's own, and
+// its body is declared as JSON. Answers 403 or 415 and returns false
+// otherwise.
+bool
+post_allowed(const httplib::Request &request, httplib::Response &response,
+    int port)
+{
+    if (!request.has_header("X-Objectica-Request")) {
+        refuse(response, 403, "a request that changes something must "
+            "carry the X-Objectica-Request header");
+        return false;
+    }
+    const std::string origin = request.get_header_value("Origin");
+    if (!origin.empty()) {
+        const std::string scheme = "http://";
+        if (origin.rfind(scheme, 0) != 0 ||
+            !host_allowed(origin.substr(scheme.size()), port)) {
+            refuse(response, 403, "a request that changes something must "
+                "come from this server's own pages");
+            return false;
+        }
+    }
+    if (request.get_header_value("Content-Type").rfind("application/json",
+            0) != 0) {
+        refuse(response, 415, "the body must be JSON");
+        return false;
+    }
+    return true;
+}
+
+// The body as a JSON object, or nothing when it is not one.
+std::optional<Json>
+body_object(const httplib::Request &request)
+{
+    const Json body = Json::parse(request.body, nullptr, false);
+    if (!body.is_object()) {
+        return std::nullopt;
+    }
+    return body;
+}
+
+// A string member of a JSON object, or empty when it is absent or not a
+// string.
+std::string
+text_member(const Json &object, const char *name)
+{
+    const auto at = object.find(name);
+    return at != object.end() && at->is_string() ?
+        at->get<std::string>() : std::string();
+}
+
 }  // namespace
 
 // Loopback names and addresses only.
@@ -172,6 +260,8 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
     impl_->program = program;
     Impl *impl = impl_.get();
     httplib::Server &server = impl_->server;
+    // No request body here is more than a name, a password or a note.
+    server.set_payload_max_length(64 * 1024);
 
     // The library's own default also asks for SO_REUSEPORT, which lets a
     // second program listen on the same port beside this one; a second
@@ -274,6 +364,118 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
                 return;
             }
             response.set_content(*found, "application/json");
+        });
+
+    // Who is signed in.
+    server.Get("/api/session",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            Json out;
+            out["user"] = nullptr;
+            const std::string token = cookie_token(request);
+            if (!token.empty()) {
+                const std::unique_ptr<Database> db = impl->open();
+                const std::optional<std::string> user =
+                    session_user(*db, token);
+                if (user) {
+                    out["user"] = *user;
+                }
+            }
+            response.set_content(out.dump(), "application/json");
+        });
+    // Opens a session. A wrong name and a wrong password are answered
+    // alike, and both are written to the audit trail.
+    server.Post("/api/login",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            if (!post_allowed(request, response, impl->port)) {
+                return;
+            }
+            const std::optional<Json> body = body_object(request);
+            const std::string name =
+                body ? text_member(*body, "user") : std::string();
+            const std::string password =
+                body ? text_member(*body, "password") : std::string();
+            if (name.empty() || password.empty()) {
+                refuse(response, 400, "give a user and a password");
+                return;
+            }
+            const std::unique_ptr<Database> db = impl->open();
+            const std::optional<std::string> token =
+                log_in(*db, name, password);
+            if (!token) {
+                audit(*db, name, "login refused", "", "");
+                refuse(response, 401, "the name or the password is wrong");
+                return;
+            }
+            audit(*db, name, "login", "", "");
+            // HttpOnly: no script reads it. SameSite=Strict: not sent with
+            // a request another site started. No Secure: the server speaks
+            // plain HTTP, on the loopback address only.
+            response.set_header("Set-Cookie", std::string(k_cookie) + "=" +
+                *token + "; Path=/; HttpOnly; SameSite=Strict; "
+                "Max-Age=604800");
+            Json out;
+            out["user"] = name;
+            response.set_content(out.dump(), "application/json");
+        });
+    server.Post("/api/logout",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            if (!post_allowed(request, response, impl->port)) {
+                return;
+            }
+            const std::string token = cookie_token(request);
+            if (!token.empty()) {
+                const std::unique_ptr<Database> db = impl->open();
+                const std::optional<std::string> user =
+                    session_user(*db, token);
+                if (log_out(*db, token) && user) {
+                    audit(*db, *user, "logout", "", "");
+                }
+            }
+            response.set_header("Set-Cookie", std::string(k_cookie) +
+                "=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+            response.set_content("{\"user\":null}", "application/json");
+        });
+    // Records a decision about a track or a position.
+    server.Post("/api/review",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            if (!post_allowed(request, response, impl->port)) {
+                return;
+            }
+            const std::unique_ptr<Database> db = impl->open();
+            const std::optional<std::string> user =
+                session_user(*db, cookie_token(request));
+            if (!user) {
+                refuse(response, 401, "sign in to record a decision");
+                return;
+            }
+            const std::optional<Json> body = body_object(request);
+            if (!body) {
+                refuse(response, 400, "the body is not a JSON object");
+                return;
+            }
+            Review_request asked;
+            asked.user = *user;
+            asked.kind = text_member(*body, "kind");
+            asked.decision = text_member(*body, "decision");
+            asked.note = text_member(*body, "note");
+            const auto id = body->find("id");
+            if (id != body->end() && id->is_number_integer()) {
+                asked.id = id->get<long long>();
+            }
+            const std::string fault = review_request_fault(asked);
+            if (!fault.empty()) {
+                refuse(response, 400, fault);
+                return;
+            }
+            const std::optional<long long> set = record_review(*db, asked);
+            if (!set) {
+                refuse(response, 404, "no " + asked.kind + " has that id");
+                return;
+            }
+            Json out;
+            out["ok"] = true;
+            out["night"] = *set;
+            response.set_content(out.dump(), "application/json");
         });
 
     // A picture of a frame around a place. One made before for the same

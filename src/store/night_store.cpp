@@ -232,7 +232,7 @@ one_sequence(const std::vector<std::string> &labels)
 
 // Records the night in 1 transaction, replacing an earlier record.
 Night_recorded
-record_night(Database &db, const Night &night)
+record_night(Database &db, const Night &night, bool discard_reviews)
 {
     if (night.label.empty()) {
         throw std::invalid_argument("a night to record needs a label");
@@ -247,6 +247,17 @@ record_night(Database &db, const Night &night)
     const Db_value earlier =
         db.one("SELECT id FROM frame_set WHERE label = ?", {night.label});
     if (earlier) {
+        // The review table comes with a later step of the schema; a
+        // database current at this program's step has it.
+        const long decided = std::atol(db.one("SELECT COUNT(*) FROM review"
+            " WHERE frame_set_id = ?", {*earlier}).value_or("0").c_str());
+        if (decided > 0 && !discard_reviews) {
+            throw std::runtime_error(std::to_string(decided) +
+                (decided == 1 ? " review decision is" :
+                " review decisions are") + " on record for " + night.label +
+                " and would be lost with its earlier measurements; record "
+                "it again only with --discard-reviews");
+        }
         out.replaced = true;
         db.execute("DELETE FROM frame_set WHERE id = ?", {*earlier});
     }

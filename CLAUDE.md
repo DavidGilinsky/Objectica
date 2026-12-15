@@ -242,7 +242,16 @@ Content-Security-Policy header forbids script or style written into a
 page, so keep both in their own files. What the pages do in a browser has
 no automatic test: after changing them, load them (Chrome is on this
 machine: `google-chrome --headless=new --screenshot`) and go through
-`web/CHECKLIST.md`. The 3 tests that use the test database share the
+`web/CHECKLIST.md`. Step 6a: `src/core/pbkdf2.cpp` (HMAC-SHA-256 and
+PBKDF2, written here; OpenSSL is not linked; test vectors copied from the
+saved RFCs by script), `src/store/accounts.cpp` (users, passwords stored
+as PBKDF2 keys with 600000 iterations, sessions whose tokens are stored
+only as SHA-256) and `review_store.cpp` (decisions about a track or a
+position, each a new row, the latest in force; the audit trail);
+`objectica user`. A server path that changes anything goes through
+`post_allowed` in `review_server.cpp` (the `X-Objectica-Request` header,
+the Origin, a JSON body) and needs a session; keep both for every new
+POST. Tests store passwords with 1000 iterations, never the default. The 3 tests that use the test database share the
 `test_database` resource lock; give any new one the same.
 `tests/store_test.cpp` runs its server tests only when `OBJ_TEST_DB`
 names a database ending in `_test`, which it empties; never point it at a

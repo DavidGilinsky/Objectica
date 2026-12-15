@@ -26,6 +26,26 @@
 // white is, 1 to 1000, 12 unless given) may be left out. The 2 frame paths
 // answer 503 until set_pictures() has been called.
 //
+// Paths that change something are POSTs with a JSON body:
+//
+//   /api/login    {"user", "password"}: opens a session, kept by the
+//                 browser as a cookie; 401 when either is wrong
+//   /api/logout   closes it
+//   /api/review   {"kind": "track" or "position", "id", "decision":
+//                 "accept", "reject" or "clear", "note"}: records a
+//                 decision; needs a session
+//
+// and GET /api/session says who is signed in: {"user": name or null}.
+//
+// What guards a POST. Reading needs no login on the loopback address, by
+// decision; changing does. A POST is answered only when it carries the
+// header "X-Objectica-Request" (a page of another site cannot add a header
+// of its own to a request without asking this server's leave first, which
+// is never given), when its Origin header, if it has one, is this server's
+// own address, and when its body is JSON of at most 64 kB. The session
+// cookie is HttpOnly, so no script can read it, and SameSite=Strict, so
+// the browser does not send it with a request another site started.
+//
 // Every other path is looked for among the review pages, a folder of
 // static files (set_pages()): "/" is its index.html. The pages are told,
 // by a Content-Security-Policy header, to load scripts, styles and

@@ -16,6 +16,10 @@
 // on the sky, arcseconds for residuals and uncertainties, pixels on the
 // detector, seconds, magnitudes.
 //
+// A track and a position each carry "decision" ("accept", "reject" or
+// null), "decided_by" and "decision_note": the latest decision a person
+// made about it, null when there is none or it was taken back.
+//
 // These only read. Each throws Db_error when the database fails.
 #pragma once
 

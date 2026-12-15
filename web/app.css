@@ -5,7 +5,7 @@
                  looked at is the night sky, with tables of figures and
                  the blink viewer.
   Created:       2026-12-14
-  Last Modified: 2026-12-14
+  Last Modified: 2026-12-15
   Version:       0.1.0
   License:       GPL-3.0-or-later
 */
@@ -52,6 +52,31 @@ a:hover, a:focus-visible { text-decoration: underline; }
 #crumbs a { margin-right: 0.35rem; }
 #crumbs span { margin-right: 0.35rem; }
 .muted { color: var(--muted); }
+#account { display: flex; align-items: center; gap: 0.5rem; }
+#account form { display: flex; align-items: center; gap: 0.4rem; }
+input[type="text"], input[type="password"] {
+  font: inherit;
+  color: var(--text);
+  background: #11151a;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.25rem 0.5rem;
+}
+#account input { width: 9rem; }
+.decide {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.7rem 0.9rem;
+  margin: 0 0 1rem;
+}
+.decide .row { margin-top: 0.5rem; }
+.decide input[type="text"] { flex: 1; min-width: 12rem; }
+button.small { padding: 0.05rem 0.45rem; font-size: 0.85rem; }
+td .cell { display: inline-block; min-width: 13rem; }
+button.yes { border-color: #36553a; color: var(--good); }
+button.no { border-color: #62352f; color: var(--bad); }
+.said { color: var(--bad); margin: 0.3rem 0 0; min-height: 1.2em; }
 main { padding: 1.2rem; max-width: 1500px; margin: 0 auto; }
 main:focus { outline: none; }
 h1 { font-size: 1.35rem; margin: 0 0 0.2rem; font-weight: 600; }
@@ -121,6 +146,8 @@ tr.now td { background: #20303f; }
 }
 @media (max-width: 1000px) { .review { grid-template-columns: 1fr; } }
 .viewer {
+  width: fit-content;
+  max-width: 100%;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 6px;
