@@ -316,6 +316,44 @@ migrations()
             "  REFERENCES known_position (id) ON DELETE SET NULL"
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         }},
+        // A person's approval to send a report, and each sending. An
+        // approval names the report by the SHA-256 of what will be sent,
+        // and says which endpoint it is for. A submission records what
+        // was sent, where, and what came back, as it came.
+        {5, "approvals and submissions", {
+            "CREATE TABLE IF NOT EXISTS approval ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " report_id BIGINT NOT NULL,"
+            " purpose VARCHAR(10) NOT NULL,"
+            " sha256 CHAR(64) NOT NULL,"
+            " user_name VARCHAR(60) NOT NULL,"
+            " approved_at DATETIME NOT NULL,"
+            " program VARCHAR(40) NOT NULL,"
+            " KEY approval_report (report_id),"
+            " CONSTRAINT approval_report_fk FOREIGN KEY (report_id)"
+            "  REFERENCES report (id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS submission ("
+            " id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,"
+            " report_id BIGINT NOT NULL,"
+            " approval_id BIGINT NOT NULL,"
+            " endpoint VARCHAR(10) NOT NULL,"
+            " url TEXT NOT NULL,"
+            " form VARCHAR(10) NOT NULL,"
+            " sha256 CHAR(64) NOT NULL,"
+            " sent_at DATETIME NOT NULL,"
+            " received TINYINT NOT NULL,"
+            " http_status INT NOT NULL,"
+            " answer TEXT NOT NULL,"
+            " mpc_id VARCHAR(80) NULL,"
+            " error TEXT NOT NULL,"
+            " user_name VARCHAR(60) NOT NULL,"
+            " program VARCHAR(40) NOT NULL,"
+            " KEY submission_report (report_id),"
+            " CONSTRAINT submission_report_fk FOREIGN KEY (report_id)"
+            "  REFERENCES report (id) ON DELETE CASCADE"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        }},
     };
     return steps;
 }

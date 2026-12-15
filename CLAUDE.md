@@ -259,7 +259,18 @@ objects of the recorded nights, less rejected positions, reading each
 night's `KNOWN` table again after comparing its SHA-256, writes it under
 the data folder's `work/reports/` and records it (migration step 4).
 Reports outlive their nights. `cmd_report` still has its own copy of the
-steps `make_report` takes; change both or fold one onto the other. The 3 tests that use the test database share the
+steps `make_report` takes; change both or fold one onto the other.
+Step 7a: `src/api/submission_store.cpp` records an approval (a person,
+a report, an endpoint, the SHA-256 of the PSV to be sent) and sends an
+approved report to the MPC's test endpoint, checking again at each step
+that the report is valid, unchanged, and its positions still accepted
+(migration step 5). The live endpoints are not in the program; "live" is
+refused. The request leaves through an `Http` doorway the caller gives:
+tests give a recording stand-in (`Recording_doorway` in `api_test.cpp`)
+and must never give `Curl_http`, so no test or injected fault can post to
+the MPC. When trying `serve` by hand, set `mpc.submit_test_root` to a
+stand-in on the loopback address; a post to the MPC, test endpoint
+included, needs David's word each time. The 3 tests that use the test database share the
 `test_database` resource lock; give any new one the same.
 `tests/store_test.cpp` runs its server tests only when `OBJ_TEST_DB`
 names a database ending in `_test`, which it empties; never point it at a

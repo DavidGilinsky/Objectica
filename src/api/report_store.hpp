@@ -76,9 +76,11 @@ Report_built build_report_from_store(Database &db,
 // {"reports": [...]}: every report, newest first, without its text.
 std::string reports_json(Database &db);
 
-// 1 report: its record, what the checks found, its positions, and the
-// text of both files, each null when the file is gone or is no longer the
-// one recorded. Nothing when no report has that id.
+// 1 report: its record, what the checks found, its positions, the text of
+// both files, each null when the file is gone or is no longer the one
+// recorded, and under "sending" its approvals, its submissions and the
+// reason, if any, it may not be approved or sent now. Nothing when no
+// report has that id.
 std::optional<std::string> report_json(Database &db, long long id);
 
 }  // namespace objectica

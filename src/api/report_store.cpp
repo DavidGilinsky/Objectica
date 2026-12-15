@@ -25,6 +25,7 @@
 #include "report_builder.hpp"
 #include "review_store.hpp"
 #include "sha256.hpp"
+#include "submission_store.hpp"
 
 namespace objectica {
 
@@ -338,6 +339,8 @@ report_json(Database &db, long long id)
             {"frame", p.at(3).value_or("")}, {"utc", p.at(4).value_or("")}});
     }
     out["positions"] = std::move(list);
+    // Who approved it, what was sent, and whether it may be sent now.
+    out["sending"] = Json::parse(sending_json(db, id));
     return out.dump();
 }
 

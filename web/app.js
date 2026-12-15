@@ -1001,6 +1001,85 @@ async function showReport(id) {
             [String(c.rejected_left_out || 0), 'rejected positions left out'],
         ]),
     ];
+    // Approval and sending: what stands in the way, what was approved,
+    // what was sent and what came back, and the next step when signed in.
+    const sending = data.sending || {approvals: [], submissions: []};
+    nodes.push(el('h2', {text: 'Approval and sending'}));
+    const sendPanel = el('section', {class: 'decide',
+        'aria-label': 'Approval and sending'});
+    const sendSaid = el('p', {class: 'said', role: 'status'});
+    const approvedForTest = sending.approvals.some(a =>
+        a.purpose === 'test' && a.sha256 === r.psv_sha256);
+    if (sending.fault) {
+        sendPanel.append(el('p', {}, tag('cannot be sent', 'bad'),
+            ' ' + sending.fault + '.'));
+    } else if (!signedIn) {
+        sendPanel.append(el('p', {class: 'hint',
+            text: 'Sign in, top right, to approve or send this report.'}));
+    } else {
+        const act = async (path, body, button) => {
+            sendSaid.textContent = '';
+            button.disabled = true;
+            try {
+                await send(path, body);
+                route();
+            } catch (failure) {
+                sendSaid.textContent = failure.message;
+                button.disabled = false;
+            }
+        };
+        if (!approvedForTest) {
+            const approve = el('button', {type: 'button', class: 'main',
+                text: 'Approve for the test endpoint'});
+            approve.addEventListener('click', () => act('/api/reports/' +
+                r.id + '/approve', {purpose: 'test'}, approve));
+            sendPanel.append(el('div', {class: 'row'}, approve),
+                el('p', {class: 'hint', text: 'Your approval is recorded ' +
+                    'with your name against this exact text (the SHA-256 ' +
+                    'below). It sends nothing.'}));
+        } else {
+            const post = el('button', {type: 'button', class: 'main',
+                text: 'Send to the MPC\'s test endpoint'});
+            post.addEventListener('click', () => act('/api/reports/' +
+                r.id + '/submit', {endpoint: 'test'}, post));
+            sendPanel.append(el('div', {class: 'row'}, post),
+                el('p', {class: 'hint', text: 'This posts the report, and ' +
+                    'the contact address set for this server, to the ' +
+                    'Minor Planet Center\'s test endpoint, which the MPC ' +
+                    'provides for trying a submission out. Sending to ' +
+                    'the live endpoint is not built yet.'}));
+        }
+    }
+    sendPanel.append(sendSaid);
+    nodes.push(sendPanel);
+    if (sending.approvals.length > 0) {
+        nodes.push(table([
+            {head: 'Approved for', cell: a => a.purpose === 'test'
+                ? 'the test endpoint' : 'the live endpoint'},
+            {head: 'By', cell: a => a.user},
+            {head: 'At (UTC)', cell: a => a.at},
+            {head: 'Of this text', cell: a => a.sha256 === r.psv_sha256
+                ? tag('yes', 'good') : tag('no', 'bad')},
+        ], sending.approvals));
+    }
+    if (sending.submissions.length > 0) {
+        nodes.push(table([
+            {head: 'Sent to', cell: s => s.endpoint === 'test'
+                ? 'the test endpoint' : 'the live endpoint'},
+            {head: 'By', cell: s => s.user},
+            {head: 'At (UTC)', cell: s => s.at},
+            {head: 'Outcome', cell: s => s.received
+                ? tag('received', 'good') : tag('not received', 'bad')},
+            {head: 'Status', num: true, cell: s => String(s.status)},
+            {head: 'MPC submission ID', cell: s => s.mpc_id || '–'},
+            {head: 'What came back', wrap: true,
+                cell: s => s.received ? s.answer : (s.error || s.answer)},
+        ], sending.submissions));
+        nodes.push(el('p', {class: 'hint', text: 'A submission ID is a ' +
+            'receipt, not a verdict: the MPC gives one even to text that ' +
+            'is no report.'}));
+    }
+
     nodes.push(el('h2', {text: 'The 2 layers of checking'}));
     const checks = el('ul', {class: 'plain'});
     if (!c.schema_checked) {

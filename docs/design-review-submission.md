@@ -8,7 +8,7 @@
                  the order of building.
   Created:       2026-12-14
   Last Modified: 2026-12-15
-  Version:       0.9 (draft; decisions made, steps 1 to 6 of 9 built)
+  Version:       0.10 (draft; decisions made, steps 1 to 6 and 7a of 9 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -832,6 +832,63 @@ gaps in the tests: nothing counted a schema refusal or told a warning
 from an error on its own, no track had 2 decisions so that the latest
 could be told from the first, and the list was never read with 2 reports
 in it.
+
+### As built (step 7a, 2026-12-15)
+
+Step 7 is built in 2 parts. This is the first: approving a report and
+sending it to the MPC's test endpoint from the pages. The live endpoints
+and their 2 locks, status polling and the refusal of resends are 7b.
+
+- **An approval** (migration step 5, `src/api/submission_store.cpp`) is a
+  record made by a signed-in person for 1 report and 1 endpoint, naming
+  the report by the SHA-256 of the text that will be sent, the PSV file.
+  Approving sends nothing.
+- **Sending** needs an approval whose checksum is that of the file as it
+  is on disk at that moment. The file is read once: the bytes checked
+  against the approval are the bytes sent.
+- **Checked again at each step**, since things change between building,
+  approving and sending. A report may be approved or sent only while it
+  is valid, its file is the file recorded, every position still leads
+  back to a measured row, none has been rejected since, and the night of
+  each is still accepted. A night whose acceptance was taken back does
+  not count as accepted.
+- **Recorded whatever comes back**: where it went, the checksum sent, the
+  HTTP status, the answer as it came, the MPC's submission ID when the
+  answer holds one, and who sent it. An answer that is not 200, or none
+  at all, is recorded as not received. Each approval and each sending is
+  in the audit trail.
+- **The contact address** the MPC's form requires comes from
+  `OBJECTICA_MPC_CONTACT` or the observatory file, is sent, and is
+  written to no table. With none set, nothing is sent.
+- **Only the test endpoint.** Asking for "live", to approve or to send,
+  is refused. The live addresses are still not in the program.
+- **Server paths**: `POST /api/reports/<id>/approve` and
+  `POST /api/reports/<id>/submit`; a report's JSON carries its approvals,
+  its submissions and the reason, if any, it may not be sent now. What
+  may not be done as things stand is answered 409 with the reason.
+- **The report's page** shows what stands in the way, or the next step
+  (approve, then send), and tables of approvals and submissions.
+
+How the tests are kept from the MPC. The request leaves through an
+`Http` doorway the caller supplies. `serve` gives the real one; the tests
+give one that writes the form down and reaches no network. A fault
+injected into the code under test therefore cannot make a test post to
+the MPC, whatever address the faulty code asks for.
+
+Not posted anywhere real: no request of this step went to the MPC. A
+stand-in receiver on the loopback address answered the trials.
+
+Tests: `tests/api_test.cpp` approves and sends through the stand-in
+doorway and tries each refusal, checking after each that nothing left.
+
+Fault injection (`evidence/m4/sending/`): all 23 faults are caught. The
+first pass caught 21 and missed 1, and 1 was not applied because the text
+it was to change had been mistyped. The miss was an approval of other
+bytes counting: the test only ever changed the file, which an earlier
+check catches first, so a case was added in which the record agrees with
+the changed file and the approval still does not. The fault that was not
+applied, a night with no decision on record counting as accepted, was
+then missed too, and has a test now.
 
 ## 13. Open questions
 
