@@ -319,6 +319,7 @@ if(OBJ_WITH_DB)
 endif()
 
 install(TARGETS objectica RUNTIME DESTINATION bin)
+install(DIRECTORY web/ DESTINATION share/objectica/web)
 install(FILES config/dialects.json config/ades_values.json
     config/observatory.example.json
     DESTINATION share/objectica)
@@ -416,7 +417,16 @@ if(OBJ_BUILD_TESTS)
             PkgConfig::CFITSIO Threads::Threads)
         add_test(NAME api_test COMMAND api_test
             ${CMAKE_CURRENT_BINARY_DIR}
-            ${CMAKE_CURRENT_SOURCE_DIR}/config/dialects.json)
+            ${CMAKE_CURRENT_SOURCE_DIR}/config/dialects.json
+            ${CMAKE_CURRENT_SOURCE_DIR}/web)
+        # The pages' script must at least parse. Node is not needed to
+        # build or run Objectica; without it this check is left out.
+        find_program(OBJ_NODE node)
+        if(OBJ_NODE)
+            add_test(NAME pages_script_parses
+                COMMAND ${OBJ_NODE} --check
+                    ${CMAKE_CURRENT_SOURCE_DIR}/web/app.js)
+        endif()
         # These empty the same database, so they must not run together.
         set_tests_properties(store_test night_store_test api_test PROPERTIES
             RESOURCE_LOCK test_database)

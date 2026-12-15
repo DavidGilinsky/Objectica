@@ -8,7 +8,7 @@
                  the order of building.
   Created:       2026-12-14
   Last Modified: 2026-12-14
-  Version:       0.6 (draft; decisions made, steps 1 to 4 of 9 built)
+  Version:       0.7 (draft; decisions made, steps 1 to 5 of 9 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -633,6 +633,61 @@ tests asked too little: a place just off the frame's edge, another
 frame's object that would fall inside the picture, a color mosaic's
 scale, and the wording of 2 refusals. With tests for those, a rerun
 caught all 5, so all 31 are caught.
+
+### As built (step 5, 2026-12-14)
+
+The review pages (`web/`: `index.html`, `app.css`, `app.js`), given out by
+the server from 1 folder: the installed copy, or the source tree's, or
+`serve --pages <folder>`.
+
+- **3 views in 1 document**, chosen by the address after `#`: the nights
+  on record; a night, with its figures, its objects brightest predicted
+  first, and its frames with why any was not solved; and an object on a
+  night.
+- **The object's page** blinks its frames. With "Stars stay still" every
+  picture is cut around the middle of the object's predicted path, wide
+  enough for the whole path; with "Object stays still" each is cut around
+  that frame's predicted place. The predicted place is marked with a
+  circle and the measured one with a cross; reference stars (squares) and
+  other sources (diamonds) can be switched on. Each kind has its own
+  shape as well as its own color. Beside the viewer: the residuals along
+  and across the motion plotted by frame, and the table of positions. The
+  slider, the plot's line and the table's highlighted row follow the
+  frame shown.
+- **Controls**: play and pause, step, frames a second, zoom (whole
+  multiples, pixels kept sharp), brightness, contrast and inversion (done
+  in the browser, so the pictures are not fetched again). The space bar
+  and the arrow keys work when no control has the focus.
+- **No build step and nothing from elsewhere**: no framework, no font, no
+  script or style from another site.
+- **What a page may do is limited by a header**, `Content-Security-Policy`:
+  scripts, styles and pictures from this server only, no script written
+  into a page, no framing. The script puts everything on the page as
+  text, never as markup, since names of objects and files come from files
+  on disk.
+- **Nothing on the pages changes anything** yet. Accepting and rejecting
+  positions comes with the login in step 6; annotation beyond the 4 kinds
+  of mark, and the settings and data pages, in step 8.
+
+Tried on the M104 night of 2026-04-07 in headless Chrome: each view's
+finished document was read back and its picture looked at, and the
+browser reported no error and no refusal under the policy. David then
+tried the pages on several objects of those nights (2026-12-14): the zoom
+suits, and nothing was awkward or missing. A detected object is very hard
+to tell from the background by eye in these frames, which he expects is
+how it is for deep-sky exposures of faint objects; sequences taken for
+the purpose will show more. `web/CHECKLIST.md` lists what to try after a
+change.
+
+Tests: `tests/api_test.cpp` holds the server to giving out the folder's
+files with their kinds and the policy header, nothing outside the folder
+by any of 5 ways of asking, and to refusing a folder with no index; and
+holds the repository's own pages to naming their script and style sheet
+and writing nothing into the page that the policy forbids. CI also checks
+that the script parses, where Node is installed. No fault injection was
+run for this step: the pages have no automatic test of their behavior to
+inject against, and the server's part is 1 call into the vendored
+library.
 
 ## 13. Open questions
 
