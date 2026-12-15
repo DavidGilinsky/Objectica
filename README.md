@@ -304,7 +304,7 @@ the MPC's live endpoints.
 | 1 | Reading frames, rigs and sites, sequences, master frames, calibration | Done |
 | 2 | Source extraction, star catalog, plate solving, photometry, checked uncertainties | Done |
 | 3 | Known objects: predict, measure, report, plan targets | Done. Stacking along an object's motion moved to milestone 6 and comets to milestone 9 |
-| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database, the recording of a night a review server with pictures, the pages to look at a night on, signed-in accepting and rejecting of positions, reports built from what was accepted, approval and sending to the MPC's test endpoint, and the live endpoint behind its 2 locks (steps 1 to 7 of 9) are built; the settings and data pages and the rehearsal of the whole path are not |
+| 4 | Database, web review interface, submission to the MPC | A command that posts to the MPC's test endpoint, the database, the recording of a night a review server with pictures, the pages to look at a night on, signed-in accepting and rejecting of positions, reports built from what was accepted, approval and sending to the MPC's test endpoint, the live endpoint behind its 2 locks, and the settings and data page with annotation controls (steps 1 to 8 of 9) are built; the rehearsal of the whole path is not |
 | 5 | Finding unknown moving objects, single-night orbits | Not started |
 | 6 | Stacking (along a known object's motion too) and GPU synthetic tracking; reprocessing the archive | Not started |
 | 7 | Daemon, NightWatcher2 tab, ingest hook, Debian package | Not started |
@@ -704,6 +704,14 @@ the text it is handed, and a position the live endpoint has received is
 not sent again. For a live submission the page can ask the MPC what became of
 it and keeps each answer. All of this was built and tested against
 stand-ins on this machine; nothing has been sent to the live endpoint.
+
+The "Settings and data" page lists the outside services and where each
+is switched, and every outside data set with what is on disk. A
+signed-in person can fetch a set from it: the page states the size
+first, then shows progress, and 1 fetch runs at a time. On an object's
+page the labels can carry the predicted V and motion, faint other
+objects can be left unmarked, a label opens its object, and the view can
+be saved as a PNG with its marks.
 (From another computer, forward the port, for example
 `ssh -L 8765:127.0.0.1:8765 <the machine>`, and keep the same port number
 at both ends.)

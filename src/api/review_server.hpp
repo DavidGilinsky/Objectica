@@ -98,6 +98,7 @@
 #include "database.hpp"
 #include "dialect.hpp"
 #include "report_store.hpp"
+#include "data_page.hpp"
 #include "submission_store.hpp"
 
 namespace objectica {
@@ -136,6 +137,11 @@ public:
     // Lets an approved report be sent: the doorway to the network, the
     // contact address and the software's name. Call before serve().
     void set_sending(const Send_context &context);
+
+    // Gives the data page its folder, its fetch options and the outside
+    // services the settings page lists. Without it the data paths answer
+    // 503 and the settings list no services.
+    void set_data(const Data_context &context);
 
     // Serves the files of `folder` as the review pages. Throws
     // std::runtime_error when it holds no index.html. Call before serve().

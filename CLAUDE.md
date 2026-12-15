@@ -274,7 +274,16 @@ is not sent again, in any report. `ask_submission_status` asks the MPC about a l
 submission, at most once in 60 seconds (migration step 6). Never use the
 live address in a test, a trial or a fault: by hand, set
 `mpc.submit_test_root`, `mpc.submit_live_root` and
-`mpc.submission_status_url` to a loopback stand-in, all 3. The request leaves through an `Http` doorway the caller gives:
+`mpc.submission_status_url` to a loopback stand-in, all 3. Step 8:
+`src/api/data_page.cpp` puts the data registry behind the server
+(`/api/data`, and `POST .../size` and `.../fetch`, which reach outside
+and so need a session); `Data_fetcher` runs 1 fetch at a time on its own
+thread and is the last member of the server's state so that it ends
+first. `download_file` can be stopped (`Fetch_options::stop`). A contact
+address goes in no JSON, only whether one would be sent. The outside
+services' switches stay in the observatory file and are shown, not
+changed, on the page. Tests fetch through `file://` and a loopback
+stand-in only. The request leaves through an `Http` doorway the caller gives:
 tests give a recording stand-in (`Recording_doorway` in `api_test.cpp`)
 and must never give `Curl_http`, so no test or injected fault can post to
 the MPC. A post to the MPC, test endpoint

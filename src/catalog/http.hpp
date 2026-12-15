@@ -101,9 +101,13 @@ long long remote_size(const std::string &url, std::string &error,
 // Fetches `url` to `path`. A file already at `path` is taken as an earlier
 // part of the same download and continued. `progress`, if given, is
 // called now and then with the bytes on disk and the bytes expected.
+// `stop`, if given, is asked now and then whether to give up: once it
+// answers true the download ends as failed, and what arrived stays at
+// `path` to be continued.
 Download_result download_file(const std::string &url,
     const std::string &path,
     const std::function<void(long long, long long)> &progress,
-    const std::string &agent_note = std::string());
+    const std::string &agent_note = std::string(),
+    const std::function<bool()> &stop = std::function<bool()>());
 
 }  // namespace objectica

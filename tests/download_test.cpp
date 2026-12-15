@@ -222,6 +222,24 @@ main(int argc, char **argv)
     test::check(!missing.ok && !std::filesystem::exists(absent),
         "a failed download leaves no empty file");
 
+    // A download told to stop ends as failed, and one not told to goes on.
+    const std::string stopped_path = dir + "/stopped.bin";
+    int asked = 0;
+    const Download_result stopped = download_file(base + "/file.bin",
+        stopped_path, nullptr, "", [&asked] {
+            ++asked;
+            return true;
+        });
+    test::check(!stopped.ok && asked > 0 && stopped.bytes < 300000,
+        "a download told to stop does not finish");
+    const Download_result resumed = download_file(base + "/file.bin",
+        stopped_path, nullptr, "", [] {
+            return false;
+        });
+    test::check(resumed.ok && resumed.bytes == 300000 &&
+        read_file(stopped_path) == content,
+        "and fetching again, not told to stop, brings the whole file");
+
     // The 2 kinds of request the MPC takes, through libcurl to the
     // server above.
     {

@@ -203,6 +203,7 @@ struct Download_state {
     std::FILE *file = nullptr;
     long long start = 0;        // bytes on disk before this request
     const std::function<void(long long, long long)> *progress = nullptr;
+    const std::function<bool()> *stop = nullptr;
 };
 
 // libcurl's write callback for a download: writes what arrived to the
@@ -217,11 +218,15 @@ to_file(char *data, std::size_t size, std::size_t count, void *into)
 
 // libcurl's progress callback: passes the bytes on disk and the bytes
 // expected to the caller's function, each counted from the start of the
-// file. Returns 0, which lets the transfer go on.
+// file. Returns 0, which lets the transfer go on, or 1, which ends it,
+// when the caller's stop function says to give up.
 int
 report(void *into, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t)
 {
     const Download_state *state = static_cast<const Download_state *>(into);
+    if (state->stop != nullptr && *state->stop && (*state->stop)()) {
+        return 1;
+    }
     if (state->progress != nullptr && *state->progress && total > 0) {
         (*state->progress)(state->start + static_cast<long long>(now),
             state->start + static_cast<long long>(total));
@@ -297,7 +302,7 @@ remote_size(const std::string &url, std::string &error,
 Download_result
 download_file(const std::string &url, const std::string &path,
     const std::function<void(long long, long long)> &progress,
-    const std::string &agent_note)
+    const std::string &agent_note, const std::function<bool()> &stop)
 {
     Download_result out;
     start_curl();
@@ -305,6 +310,7 @@ download_file(const std::string &url, const std::string &path,
     out.expected = remote_size(url, size_error, agent_note);
     Download_state state;
     state.progress = &progress;
+    state.stop = &stop;
     // What is on disk already is the start of the same file.
     std::FILE *have = std::fopen(path.c_str(), "rb");
     if (have != nullptr) {

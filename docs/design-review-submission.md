@@ -8,7 +8,7 @@
                  the order of building.
   Created:       2026-12-14
   Last Modified: 2026-12-15
-  Version:       0.11 (draft; decisions made, steps 1 to 7 of 9 built)
+  Version:       0.12 (draft; decisions made, steps 1 to 8 of 9 built)
   License:       GPL-3.0-or-later
 -->
 
@@ -962,6 +962,76 @@ Where it differs from sections 8.2 to 8.4:
 - An application report that fails the application's rules is not valid,
   so it is refused as any invalid report is; there is no "not an
   application" override on the page.
+
+### As built (step 8, 2026-12-15)
+
+The settings and data page, and the annotation controls.
+
+- **The data page** (`src/api/data_page.cpp`, requirement R-608).
+  `GET /api/data` lists every outside data set with each file's state,
+  size and date, read from the data folder alone, and how the last fetch
+  stands. `POST /api/data/<set>/size` asks the servers what a fetch would
+  bring, and `POST /api/data/<set>/fetch` starts it. Both need a session,
+  since both reach outside; the page asks for the size first and fetches
+  only when that is confirmed. The registry, the checks before a file is
+  replaced and the record of each fetch are `obj_data`'s, unchanged.
+- **1 fetch at a time**, on a thread beside the server (`Data_fetcher`).
+  A second is answered 409 while one runs. The page asks again each
+  second and shows the file, the percentage and the bytes. The start and
+  the end of a fetch are in the audit trail with who asked.
+- **A download can be stopped.** `download_file` takes a function it asks
+  now and then whether to give up (`Fetch_options::stop`). A server that
+  stops ends a running fetch instead of waiting for it (the test allows
+  20 seconds and it takes about 1); what arrived stays, and
+  fetching again continues it. Before this a server could not have
+  stopped during a download of JPL's files.
+- **A contact address** is in no answer. The size answer says only
+  whether one would be sent to that server.
+- **Settings.** `GET /api/settings` now also lists the outside services:
+  the Gaia query service, the MPC's orbits API, whether each contact
+  address is set, and whether reports go to the MPC or a stand-in. The
+  page shows them with the lock on live submission.
+- **Annotation** (R-405, R-406, R-408 in part), on the object page:
+  labels can be switched off, or extended with the predicted V and the
+  motion; other known objects fainter than a chosen V are left unmarked;
+  the label of another object of the night opens its page; and "Save
+  this view" writes the picture as shown, with its marks, to a PNG file.
+  The marks were already switchable by kind (step 5).
+
+Where it differs from sections 5 and 6:
+
+- **The services' switches are shown, not changed, on the page.**
+  Section 6 has each outside service "with its switch". `catalog.online`
+  and `mpc.online` stay in the observatory file, because the command
+  line programs read them there and a second place to set them would let
+  the 2 disagree. The page says where each is changed. Only the lock on
+  live submission, which the server alone reads, is a switch.
+- `PUT /settings/{name}` is `POST /api/settings` with the name in the
+  body, as built in step 7b.
+- The star catalog is not a data set on the page. GRAPPA3E is fetched
+  and unpacked by `objectica catalog --grappa-fetch`, 30 GB in 10
+  archives, and is not in the registry.
+- R-405's uncertainty of the prediction is not in a label: the orbit
+  file gives none and the API's is not used yet. R-407's offer to
+  measure an object from its label is not built; the label opens the
+  object's page. R-408's annotated image from the command line is not
+  built; the export is from the browser only.
+
+Tests: `tests/api_test.cpp` (`test_data_page`) lists, asks sizes and
+fetches through `file://` addresses of invented files, with a stand-in
+for a slow server on the loopback address for the fetch that is running;
+`tests/download_test.cpp` stops a download and continues it. Nothing
+leaves the machine.
+
+Fault injection (`evidence/m4/datapage/`): all 15 faults are caught. The
+first pass caught 14. The miss was the page not being told that a
+contact address would be sent, which no test could show without asking
+JPL's server; the entry is now made by a function that asks nothing and
+is tested with an invented address.
+
+Not tried by me: anything on these pages that needs a signed-in person
+in a browser (the fetch buttons, the progress line, saving a view). The
+paths behind the buttons are tested; the buttons are on the checklist.
 
 ## 13. Open questions
 

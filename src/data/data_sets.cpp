@@ -698,7 +698,8 @@ fetch_file(const std::string &dir, const Data_set &set,
         note_out << stated << '\n';
     }
     const Download_result got =
-        download_file(url, part, options.progress, note);
+        download_file(url, part, options.progress, note,
+        options.stop);
     out.resumed = got.resumed;
     out.bytes = got.bytes;
     if (!got.ok) {

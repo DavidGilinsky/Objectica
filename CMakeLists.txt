@@ -299,6 +299,7 @@ if(OBJ_WITH_DB)
     add_library(obj_api STATIC
         src/api/api_queries.cpp
         src/api/cutout.cpp
+        src/api/data_page.cpp
         src/api/frame_pictures.cpp
         src/api/report_store.cpp
         src/api/review_server.cpp
@@ -306,7 +307,7 @@ if(OBJ_WITH_DB)
     target_include_directories(obj_api PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src/api)
     target_link_libraries(obj_api PUBLIC obj_store obj_solve obj_report
-        PRIVATE obj_json obj_httplib)
+        obj_data PRIVATE obj_json obj_httplib)
 endif()
 
 # ---- Command-line program ----
