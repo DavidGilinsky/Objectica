@@ -126,3 +126,29 @@ this machine first; `serve` says at start that reports go to a stand-in.
   second press within a minute is refused with the reason.
 - Turning live submission off again leaves the record of what was sent
   and takes the live buttons away.
+
+## Settings and data
+
+- "Settings and data" in the header opens the page. It lists the outside
+  services with where each is changed, and shows a contact address only
+  as set or not set.
+- Every data set is listed with each file's state, size and date.
+- Signed out, there is no fetch button and the page says to sign in.
+- Signed in, "Fetch <set>" first states each file's size and where it
+  comes from, and says so when a contact address would be sent; nothing
+  is fetched until "Fetch now".
+- While a fetch runs the line above the sets shows the file, the
+  percentage and the bytes, the other fetch buttons are disabled, and
+  the table shows the file installed when it ends.
+- Leaving the page and coming back during a fetch shows it still running.
+
+## Annotation
+
+- "names" takes the labels away and brings them back; "with V and
+  motion" adds the predicted V and the motion to each.
+- "other known objects" set to a V leaves fainter ones unmarked, never
+  the page's own object.
+- The underlined label of another object opens that object's page.
+- "Save this view" downloads a PNG of the frame shown, at the zoom
+  chosen, with the marks and labels that are switched on and the
+  brightness, contrast and inversion as set.

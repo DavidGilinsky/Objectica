@@ -14,6 +14,8 @@
 // The tests of real answers run only when OBJ_TEST_DB names a database
 // whose name ends in "_test"; they empty it. Every value is invented.
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2189,6 +2191,341 @@ test_live_sending(Database &db, const Db_config &config,
     db.execute("DELETE FROM setting");
 }
 
+// The data page, with invented files standing for the servers' and no
+// network but the loopback address: what is on disk is listed, sizes and
+// fetching need a session, a fetch installs the files and is in the audit
+// trail, a second fetch is refused while one runs, and a server that
+// stops ends a fetch that is running. The settings list the services the
+// server was told of.
+void
+test_data_page(Database &db, const Db_config &config,
+    const std::string &work)
+{
+    db.execute("DELETE FROM user");
+    db.execute("DELETE FROM audit");
+    add_user(db, "ada", "the first password", 1000);
+    // A file:// address needs the whole path.
+    const std::string root = std::filesystem::absolute(work).string();
+    const std::string dir = root + "/api_test_data";
+    const std::string source = root + "/api_test_data_source";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::remove_all(source, ec);
+    std::filesystem::create_directories(source);
+    const std::string table =
+        " 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.)"
+        " X 0.0      S\n"
+        " 2015 JUL  1 =JD 2457204.5  TAI-UTC=  36.0       S + (MJD - 41317.)"
+        " X 0.0      S\n"
+        " 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.)"
+        " X 0.0      S\n";
+    const std::string bulletin =
+        "                          INFORMATION ON UTC - TAI\n\n"
+        " NO leap second will be introduced at the end of December 2026.\n"
+        " The difference between Coordinated Universal Time UTC and the\n"
+        " International Atomic Time TAI is :\n";
+    {
+        std::ofstream(source + "/tai-utc.dat") << table;
+        std::ofstream(source + "/bulletinC.txt") << bulletin;
+    }
+
+    // Whether a contact address would be sent is told, and the address
+    // is not: for JPL's server with one set, and not otherwise. Nothing
+    // is asked of any server here.
+    {
+        Fetch_options with_contact;
+        with_contact.jpl_contact = "invented-address@example.invalid";
+        const std::string jpl = "https://ssd.jpl.nasa.gov/ftp/x.bsp";
+        const std::string to_jpl = data_size_entry_json("x.bsp", jpl,
+            1234, "", with_contact);
+        test::check(Json::parse(to_jpl).at("contact_sent") == true &&
+            Json::parse(to_jpl).at("size") == 1234 &&
+            to_jpl.find("invented-address") == std::string::npos,
+            "data size: a contact address for JPL is told of, not shown");
+        test::check(Json::parse(data_size_entry_json("x.bsp", jpl, -1,
+            "no answer", Fetch_options())).at("contact_sent") == false,
+            "data size: none set, none sent");
+        test::check(Json::parse(data_size_entry_json("x.dat",
+            "https://example.org/x.dat", 5, "", with_contact))
+            .at("contact_sent") == false,
+            "data size: and none to another server");
+    }
+
+    // A stand-in for a slow server, on the loopback address: it states
+    // the table's size at once and gives the table only when let.
+    std::atomic<bool> let{false};
+    httplib::Server slow;
+    slow.Get("/tai-utc.dat", [&](const httplib::Request &request,
+        httplib::Response &response) {
+        for (int i = 0; request.method == "GET" && !let && i < 3000; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        response.set_content(table, "text/plain");
+    });
+    const int slow_port = slow.bind_to_any_port("127.0.0.1");
+    std::thread slow_serving([&slow] {
+        slow.listen_after_bind();
+    });
+
+    Data_context data;
+    data.dir = dir;
+    data.options.sources = {
+        {"tai-utc.dat", "file://" + source + "/tai-utc.dat"},
+        {"bulletinC.txt", "file://" + source + "/bulletinC.txt"}};
+    data.services = {{"catalog.online", "An invented service", "off",
+        "the observatory file"}};
+
+    const httplib::Headers mark = {{"X-Objectica-Request", "1"}};
+    // Runs `body` against a server given `context`, or no data at all
+    // when `with_data` is false, signed in as ada.
+    const auto serve_with = [&](const Data_context &context, bool with_data,
+        const std::function<void(httplib::Client &,
+        const httplib::Headers &)> &body) {
+        Review_server server([config] {
+            return std::make_unique<Database>(config);
+        }, "objectica test");
+        if (with_data) {
+            server.set_data(context);
+        }
+        const int port = server.bind("127.0.0.1", 0);
+        std::thread serving([&server] {
+            server.serve();
+        });
+        httplib::Client client("127.0.0.1", port);
+        for (int i = 0; i < 200 && !client.Get("/api/health"); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        auto got = client.Post("/api/login", mark,
+            "{\"user\":\"ada\",\"password\":\"the first password\"}",
+            "application/json");
+        const std::string set_cookie =
+            got ? got->get_header_value("Set-Cookie") : "";
+        const httplib::Headers signed_in = {{"X-Objectica-Request", "1"},
+            {"Cookie", set_cookie.substr(0, set_cookie.find(';'))}};
+        body(client, signed_in);
+        server.stop();
+        serving.join();
+    };
+    // The files of the set named in a data answer.
+    const auto files_of = [](const Json &answer, const std::string &id) {
+        for (const Json &set : answer.at("sets")) {
+            if (set.at("id") == id) {
+                return set.at("files");
+            }
+        }
+        return Json(Json::array());
+    };
+    // Asks until no fetch is running, for 10 seconds at most.
+    const auto when_done = [](httplib::Client &client) {
+        Json answer;
+        for (int i = 0; i < 1000; ++i) {
+            const auto got = client.Get("/api/data");
+            answer = got ? Json::parse(got->body) : Json();
+            if (!answer.is_object() || answer.at("fetch").is_null() ||
+                answer.at("fetch").at("running") == false) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return answer;
+    };
+
+    serve_with(data, false, [&](httplib::Client &client,
+        const httplib::Headers &signed_in) {
+        auto got = client.Get("/api/data");
+        test::check(got && got->status == 503,
+            "data: 503 from a server not given the data folder");
+        got = client.Post("/api/data/leap/fetch", signed_in, "{}",
+            "application/json");
+        test::check(got && got->status == 503, "data: and for a fetch");
+        got = client.Get("/api/settings");
+        test::check(got && Json::parse(got->body).at("services").empty(),
+            "settings: and no services are listed");
+    });
+
+    serve_with(data, true, [&](httplib::Client &client,
+        const httplib::Headers &signed_in) {
+        const auto post = [&](const std::string &path) {
+            return client.Post(path, signed_in, "{}", "application/json");
+        };
+        auto got = client.Get("/api/settings");
+        const Json services = Json::parse(got->body).at("services");
+        test::check(services.size() == 1 &&
+            services[0].at("name") == "catalog.online" &&
+            services[0].at("state") == "off" &&
+            services[0].at("where") == "the observatory file",
+            "settings: the services the server was told of");
+
+        got = client.Get("/api/data");
+        test::check(got && got->status == 200, "data: 200");
+        Json answer = Json::parse(got->body);
+        test::check(answer.at("dir") == dir &&
+            answer.at("sets").size() == data_sets().size() &&
+            answer.at("fetch").is_null(),
+            "data: the folder, every set, and no fetch yet");
+        Json files = files_of(answer, "leap");
+        test::check(files.size() == 2 &&
+            files[0].at("name") == "tai-utc.dat" &&
+            files[0].at("state") == "missing" &&
+            files[0].at("size").is_null() &&
+            files[1].at("state") == "missing",
+            "data: the leap set's 2 files, neither installed");
+
+        // Who may ask for sizes or a fetch.
+        for (const char *what : {"size", "fetch"}) {
+            const std::string path = std::string("/api/data/leap/") + what;
+            got = client.Post(path, mark, "{}", "application/json");
+            test::check(got && got->status == 401,
+                std::string("data ") + what + ": not signed in, 401");
+            got = client.Post(path, httplib::Headers{{"Cookie",
+                signed_in.find("Cookie")->second}}, "{}",
+                "application/json");
+            test::check(got && got->status == 403,
+                std::string("data ") + what + ": without the mark, 403");
+            got = post(std::string("/api/data/weather/") + what);
+            test::check(got && got->status == 404,
+                std::string("data ") + what + ": no such set, 404");
+        }
+        got = post("/api/data/leap/remove");
+        test::check(got && got->status == 404, "data: no other action");
+        test::check(!std::filesystem::exists(dir + "/tai-utc.dat") &&
+            *db.one("SELECT COUNT(*) FROM audit WHERE action LIKE"
+            " 'data%'") == "0",
+            "data: nothing fetched or recorded by the refused requests");
+
+        // The sizes, asked before anything is fetched.
+        got = post("/api/data/leap/size");
+        test::check(got && got->status == 200, "data size: 200");
+        const Json sizes = Json::parse(got->body);
+        test::check(sizes.at("set") == "leap" &&
+            sizes.at("files").size() == 2 &&
+            sizes.at("files")[0].at("size") ==
+            static_cast<long long>(table.size()) &&
+            sizes.at("files")[1].at("size") ==
+            static_cast<long long>(bulletin.size()) &&
+            sizes.at("files")[0].at("contact_sent") == false &&
+            sizes.at("files")[0].at("url") ==
+            "file://" + source + "/tai-utc.dat",
+            "data size: each file's size and where it comes from: " +
+            sizes.dump());
+        test::check(!std::filesystem::exists(dir + "/tai-utc.dat"),
+            "data size: and nothing was fetched");
+
+        // A fetch installs both files and is on record.
+        got = post("/api/data/leap/fetch");
+        test::check(got && got->status == 200 &&
+            Json::parse(got->body).at("started") == true,
+            "data fetch: started");
+        answer = when_done(client);
+        const Json fetch = answer.at("fetch");
+        test::check(fetch.at("running") == false &&
+            fetch.at("set") == "leap" && fetch.at("by") == "ada" &&
+            fetch.at("results").size() == 2 &&
+            fetch.at("results")[0].at("ok") == true &&
+            fetch.at("results")[0].at("already") == false &&
+            fetch.at("results")[1].at("ok") == true,
+            "data fetch: both files installed, told by whom: " +
+            fetch.dump());
+        files = files_of(answer, "leap");
+        test::check(files[0].at("state") == "installed" &&
+            files[0].at("size") == static_cast<long long>(table.size()) &&
+            files[0].at("fetched").is_string() &&
+            files[1].at("state") == "installed",
+            "data: and listed as installed, with size and date");
+        {
+            std::ifstream in(dir + "/tai-utc.dat");
+            const std::string have((std::istreambuf_iterator<char>(in)),
+                std::istreambuf_iterator<char>());
+            test::check_eq(have, table, "data fetch: the file's bytes");
+        }
+        // The outcome is recorded by the fetch's own thread, just after
+        // it stops being told as running.
+        std::string recorded;
+        for (int i = 0; i < 300 && recorded != "1"; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            recorded = *db.one("SELECT COUNT(*) FROM audit WHERE action ="
+                " 'data fetched' AND who = 'ada' AND record ="
+                " 'leap'");
+        }
+        test::check(recorded == "1" && *db.one("SELECT COUNT(*) FROM audit"
+            " WHERE action = 'data fetch started' AND who = 'ada'")
+            == "1", "data fetch: its start and its end are in the audit "
+            "trail");
+
+        // Fetched again: this set changes at its source, so a new copy
+        // is brought, and the results are those of the new fetch alone.
+        post("/api/data/leap/fetch");
+        answer = when_done(client);
+        test::check(answer.at("fetch").at("results").size() == 2 &&
+            answer.at("fetch").at("results")[0].at("ok") == true &&
+            files_of(answer, "leap")[0].at("state") == "installed",
+            "data fetch: again, a new copy and only this fetch's results");
+    });
+
+    // A fetch that fails says so and is recorded as failed.
+    Data_context broken = data;
+    broken.dir = dir + "_broken";
+    std::filesystem::remove_all(broken.dir, ec);
+    broken.options.sources[0].second = "file://" + source + "/absent.dat";
+    serve_with(broken, true, [&](httplib::Client &client,
+        const httplib::Headers &signed_in) {
+        client.Post("/api/data/leap/fetch", signed_in, "{}",
+            "application/json");
+        const Json fetch = when_done(client).at("fetch");
+        test::check(fetch.at("results").size() == 2 &&
+            fetch.at("results")[0].at("ok") == false &&
+            fetch.at("results")[0].at("detail").get<std::string>().size()
+            > 0 && fetch.at("results")[1].at("ok") == true,
+            "data fetch: a file that fails is told, the next still "
+            "fetched");
+        std::string recorded;
+        for (int i = 0; i < 300 && recorded != "1"; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            recorded = *db.one("SELECT COUNT(*) FROM audit WHERE action ="
+                " 'data fetch failed'");
+        }
+        test::check_eq(recorded, std::string("1"),
+            "data fetch: and recorded as failed");
+    });
+
+    // While a fetch runs another is refused, and the server stopping
+    // ends the one that runs instead of waiting for it.
+    Data_context held = data;
+    held.dir = dir + "_held";
+    std::filesystem::remove_all(held.dir, ec);
+    held.options.sources[0].second = "http://127.0.0.1:" +
+        std::to_string(slow_port) + "/tai-utc.dat";
+    const auto before = std::chrono::steady_clock::now();
+    serve_with(held, true, [&](httplib::Client &client,
+        const httplib::Headers &signed_in) {
+        auto got = client.Post("/api/data/leap/fetch", signed_in, "{}",
+            "application/json");
+        test::check(got && got->status == 200, "data fetch: a slow one "
+            "started");
+        got = client.Get("/api/data");
+        const Json fetch = Json::parse(got->body).at("fetch");
+        test::check(fetch.at("running") == true &&
+            fetch.at("results").empty(), "data: told as running");
+        got = client.Post("/api/data/earth/fetch", signed_in, "{}",
+            "application/json");
+        test::check(got && got->status == 409 &&
+            Json::parse(got->body).at("error").get<std::string>().find(
+            "another fetch") != std::string::npos,
+            "data fetch: a second is refused while the first runs");
+    });
+    const double took = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - before).count();
+    test::check(took < 20.0, "data fetch: a stopping server ends a fetch "
+        "that is running");
+    test::check(!std::filesystem::exists(held.dir + "/tai-utc.dat"),
+        "data fetch: and the file it was fetching is not installed");
+    let = true;
+    slow.stop();
+    slow_serving.join();
+    db.execute("DELETE FROM user");
+    db.execute("DELETE FROM audit");
+}
+
 // The review pages are given out as files of 1 folder and nothing outside
 // it: the index at "/", each file with its kind, a policy header that
 // lets a page load only from this server, 404 for what is not there and
@@ -2354,6 +2691,7 @@ main(int argc, char **argv)
             test_approve_and_send(db, config, work, argv[4]);
             test_live_sending(db, config, work, argv[4]);
         }
+        test_data_page(db, config, work);
         empty_database(db);
     } catch (const std::exception &e) {
         test::check(false, std::string("unexpected: ") + e.what());

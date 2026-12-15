@@ -255,6 +255,10 @@ struct Review_server::Impl {
     Report_context report_context;
     bool sending = false;
     Send_context send_context;
+    bool data = false;
+    Data_context data_context;
+    // Last, so that a running fetch is ended before anything it uses.
+    Data_fetcher fetcher;
 };
 
 // Sets the routes; nothing listens until bind() and serve().
@@ -661,8 +665,15 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
                     {"changed", changed.empty() ? Json(nullptr) :
                     Json(changed)}});
             }
+            Json services = Json::array();
+            for (const Service_fact &fact : impl->data_context.services) {
+                services.push_back({{"name", fact.name},
+                    {"title", fact.title}, {"state", fact.state},
+                    {"where", fact.where}});
+            }
             Json out;
             out["settings"] = std::move(list);
+            out["services"] = std::move(services);
             response.set_content(out.dump(), "application/json");
         });
     server.Post("/api/settings",
@@ -697,6 +708,69 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
             out["on"] = setting_on(*db, name);
             response.set_content(out.dump(), "application/json");
         });
+    // The outside data sets, what is on disk of each, and how the last
+    // fetch stands. Reads the data folder only.
+    server.Get("/api/data",
+        [impl](const httplib::Request &, httplib::Response &response) {
+            if (!impl->data) {
+                refuse(response, 503, "the data page is not set up in "
+                    "this server");
+                return;
+            }
+            Json out = Json::parse(data_json(impl->data_context));
+            out["fetch"] = Json::parse(impl->fetcher.state_json());
+            response.set_content(out.dump(), "application/json");
+        });
+    // What a fetch of 1 set would bring ("size", which asks the servers)
+    // and the fetch itself ("fetch"), each for a signed-in person.
+    server.Post(R"(/api/data/([a-z]{1,20})/(size|fetch))",
+        [impl](const httplib::Request &request, httplib::Response &response) {
+            if (!post_allowed(request, response, impl->port)) {
+                return;
+            }
+            if (!impl->data) {
+                refuse(response, 503, "the data page is not set up in "
+                    "this server");
+                return;
+            }
+            const std::unique_ptr<Database> db = impl->open();
+            const std::optional<std::string> user =
+                session_user(*db, cookie_token(request));
+            if (!user) {
+                refuse(response, 401, "sign in to fetch data");
+                return;
+            }
+            const Data_set *set = find_data_set(request.matches[1]);
+            if (set == nullptr) {
+                refuse(response, 404, "no data set has that name");
+                return;
+            }
+            if (request.matches[2] == "size") {
+                response.set_content(
+                    data_sizes_json(impl->data_context, *set),
+                    "application/json");
+                return;
+            }
+            const std::string who = *user;
+            const bool begun = impl->fetcher.start(impl->data_context,
+                *set, who, [impl, who](const std::string &id, bool ok,
+                const std::string &told) {
+                    const std::unique_ptr<Database> record = impl->open();
+                    audit(*record, who, ok ? "data fetched" :
+                        "data fetch failed", id, told);
+                });
+            if (!begun) {
+                refuse(response, 409, "another fetch is running; wait "
+                    "for it to end");
+                return;
+            }
+            audit(*db, who, "data fetch started", set->id, "");
+            Json out;
+            out["set"] = set->id;
+            out["started"] = true;
+            response.set_content(out.dump(), "application/json");
+        });
+
     // What became of a live submission, asked of the MPC.
     server.Post(R"(/api/submissions/(\d+)/status)",
         [impl](const httplib::Request &request, httplib::Response &response) {
@@ -847,6 +921,14 @@ Review_server::set_sending(const Send_context &context)
 {
     impl_->send_context = context;
     impl_->sending = true;
+}
+
+// Keeps what the data and settings pages work with.
+void
+Review_server::set_data(const Data_context &context)
+{
+    impl_->data_context = context;
+    impl_->data = true;
 }
 
 // Turns the report paths on.

@@ -7497,6 +7497,31 @@ cmd_serve(int argc, char **argv)
                 "stand-in, not to the MPC (mpc.submit_test_root or "
                 "mpc.submit_live_root is set in the observatory file)\n");
         }
+        // The data page and the outside services the settings page
+        // lists. A contact address is told as set or not, never shown.
+        Data_context data;
+        data.dir = find_data_dir("", obs.data.dir);
+        data.options.jpl_contact = jpl_contact_from(obs);
+        data.options.sources = obs.data.sources;
+        const char *file_word = "the observatory file";
+        data.services = {
+            {"catalog.online", "The Gaia query service, asked for "
+                "reference stars a local catalog lacks",
+                obs.catalog.online ? "on" : "off", file_word},
+            {"mpc.online", "The MPC's orbits API, asked for 1 object's "
+                "orbit with every digit", obs.mpc.online ? "on" : "off",
+                file_word},
+            {"data.jpl_contact", "A contact address sent to JPL's "
+                "servers when their files are fetched",
+                data.options.jpl_contact.empty() ? "not set" : "set",
+                "OBJECTICA_JPL_CONTACT or the observatory file"},
+            {"mpc.contact", "The address the MPC acknowledges a report "
+                "to", sending.contact.empty() ? "not set" : "set",
+                "OBJECTICA_MPC_CONTACT or the observatory file"},
+            {"mpc.submit_test_root", "Where reports go",
+                sending.test_root.empty() && sending.live_root.empty() ?
+                "the MPC" : "a stand-in, not the MPC", file_word}};
+        server.set_data(data);
         // The review pages: the folder named, the installed copy, then
         // the copy in the source tree this program was built from.
         std::string pages = pages_option;

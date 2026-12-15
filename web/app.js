@@ -382,12 +382,49 @@ function pictureAddress(kind, frame, place, size) {
         '&size=' + size + (kind === 'cutout' ? '&stretch=12' : '');
 }
 
+// The known objects among a picture's items that the brightness cutoff
+// hides: any but the page's own object whose predicted V is fainter than
+// the cutoff. With no cutoff, none.
+function hiddenObjects(items, shown) {
+    const hidden = new Set();
+    if (shown.faintest === null) {
+        return hidden;
+    }
+    for (const item of items) {
+        if (item.kind === 'predicted' && item.object !== shown.own &&
+            item.pred_v !== null && item.pred_v > shown.faintest) {
+            hidden.add(item.object);
+        }
+    }
+    return hidden;
+}
+
+// The words of a known object's label: its name or designation and, when
+// detail is asked for, its predicted V and its motion.
+function labelText(item, shown) {
+    let text = item.label || item.object;
+    if (shown.detail) {
+        if (item.pred_v !== null) {
+            text += '  V ' + item.pred_v.toFixed(1);
+        }
+        if (item.rate !== null && item.pa !== null) {
+            text += '  ' + item.rate.toFixed(2) + '″/min toward ' +
+                item.pa.toFixed(0) + '°';
+        }
+    }
+    return text;
+}
+
 // The marks of 1 picture, drawn as SVG over it. Each kind has its own
 // shape as well as its own color, so that neither is needed alone.
-function drawMarks(layer, items, shown) {
+// `shown` says which kinds and labels are drawn, and `tracks` gives the
+// page of each other object by its designation, so that its label opens
+// it.
+function drawMarks(layer, items, shown, tracks) {
     layer.replaceChildren();
+    const hidden = hiddenObjects(items, shown);
     for (const item of items) {
-        if (!shown[item.kind]) {
+        if (!shown[item.kind] || hidden.has(item.object)) {
             continue;
         }
         const x = item.x + 0.5;
@@ -395,10 +432,28 @@ function drawMarks(layer, items, shown) {
         if (item.kind === 'predicted') {
             layer.append(svg('circle', {cx: x, cy: y, r: 7, fill: 'none',
                 stroke: 'var(--mark-predicted)', 'stroke-width': 0.9}));
-            const label = svg('text', {x: x + 9, y: y - 7,
-                fill: 'var(--mark-predicted)', 'font-size': 8});
-            label.textContent = item.label || item.object;
-            layer.append(label);
+            if (shown.label) {
+                const label = svg('text', {x: x + 9, y: y - 7,
+                    fill: 'var(--mark-predicted)', 'font-size': 8});
+                label.textContent = labelText(item, shown);
+                const page = tracks && item.object !== shown.own
+                    ? tracks[item.object] : null;
+                if (page) {
+                    label.setAttribute('class', 'opens');
+                    label.setAttribute('tabindex', '0');
+                    label.setAttribute('role', 'link');
+                    const open = () => {
+                        location.hash = '#/track/' + page;
+                    };
+                    label.addEventListener('click', open);
+                    label.addEventListener('keydown', event => {
+                        if (event.key === 'Enter') {
+                            open();
+                        }
+                    });
+                }
+                layer.append(label);
+            }
         } else if (item.kind === 'measured') {
             for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
                 layer.append(svg('line', {x1: x + 3 * dx, y1: y + 3 * dy,
@@ -416,6 +471,58 @@ function drawMarks(layer, items, shown) {
                 stroke: 'var(--mark-source)', 'stroke-width': 0.6}));
         }
     }
+}
+
+// The same marks painted on a canvas over a picture already drawn there,
+// for saving the view as an image. `zoom` is canvas pixels to a picture
+// pixel.
+function paintMarks(context, items, shown, zoom) {
+    const colors = getComputedStyle(document.documentElement);
+    const color = name => colors.getPropertyValue(name).trim() || '#fff';
+    const hidden = hiddenObjects(items, shown);
+    context.save();
+    context.scale(zoom, zoom);
+    for (const item of items) {
+        if (!shown[item.kind] || hidden.has(item.object)) {
+            continue;
+        }
+        const x = item.x + 0.5;
+        const y = item.y + 0.5;
+        context.beginPath();
+        if (item.kind === 'predicted') {
+            context.strokeStyle = color('--mark-predicted');
+            context.lineWidth = 0.9;
+            context.arc(x, y, 7, 0, 2 * Math.PI);
+            context.stroke();
+            if (shown.label) {
+                context.fillStyle = color('--mark-predicted');
+                context.font = '8px sans-serif';
+                context.fillText(labelText(item, shown), x + 9, y - 7);
+            }
+        } else if (item.kind === 'measured') {
+            context.strokeStyle = color('--mark-measured');
+            context.lineWidth = 0.9;
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                context.moveTo(x + 3 * dx, y + 3 * dy);
+                context.lineTo(x + 6.5 * dx, y + 6.5 * dy);
+            }
+            context.stroke();
+        } else if (item.kind === 'star') {
+            context.strokeStyle = color('--mark-star');
+            context.lineWidth = 0.6;
+            context.strokeRect(x - 4, y - 4, 8, 8);
+        } else {
+            context.strokeStyle = color('--mark-source');
+            context.lineWidth = 0.6;
+            context.moveTo(x, y - 4.5);
+            context.lineTo(x + 4.5, y);
+            context.lineTo(x, y + 4.5);
+            context.lineTo(x - 4.5, y);
+            context.closePath();
+            context.stroke();
+        }
+    }
+    context.restore();
 }
 
 // A plot of the residuals along (filled circles) and across (open
@@ -530,11 +637,23 @@ async function showTrack(id) {
         rate: 3,
         zoom: 2,
         hold: 'stars',
-        shown: {predicted: true, measured: true, star: false, source: false},
+        shown: {predicted: true, measured: true, star: false, source: false,
+            label: true, detail: false, faintest: null, own: t.object},
         size: sizeFor(spanArcsec),
         pictures: [],
         marks: [],
     };
+
+    // The pages of the night's other objects, by designation, so that a
+    // label in a picture opens the object it names.
+    const otherTracks = {};
+    try {
+        for (const other of (await ask('/api/nights/' + night.id)).tracks) {
+            otherTracks[other.object] = other.id;
+        }
+    } catch (failure) {
+        // Without the list the labels are words only.
+    }
 
     const image = el('img', {alt: ''});
     const layer = svg('svg', {});
@@ -575,7 +694,8 @@ async function showTrack(id) {
         image.style.visibility = picture ? 'visible' : 'hidden';
         image.alt = 'Frame ' + (state.index + 1) + ' of ' + frames.length +
             ', ' + clock(f.utc) + ' UTC, object ' + f.outcome;
-        drawMarks(layer, state.marks[state.index] || [], state.shown);
+        drawMarks(layer, state.marks[state.index] || [], state.shown,
+            otherTracks);
         captionLeft.textContent = 'Frame ' + (state.index + 1) + ' of ' +
             frames.length + '   ' + clock(f.utc) + ' UTC';
         captionRight.textContent = f.outcome + (f.kept === 1 ? ', kept'
@@ -729,6 +849,58 @@ async function showTrack(id) {
             state.shown.source = on;
             go(state.index);
         }));
+    // What is written beside a known object, and which of the other
+    // known objects are marked at all.
+    const cutoff = el('select', {'aria-label': 'Faintest other known ' +
+        'object marked'},
+        el('option', {value: '', selected: true, text: 'all'}),
+        ...[16, 17, 18, 19, 20, 21].map(v => el('option',
+            {value: String(v), text: 'V ' + v + ' and brighter'})));
+    cutoff.addEventListener('change', () => {
+        state.shown.faintest = cutoff.value === '' ? null
+            : Number(cutoff.value);
+        go(state.index);
+    });
+    const save = el('button', {type: 'button', text: 'Save this view'});
+    save.addEventListener('click', () => {
+        const picture = state.pictures[state.index];
+        if (!picture) {
+            return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = state.size * state.zoom;
+        canvas.height = state.size * state.zoom;
+        const context = canvas.getContext('2d');
+        context.imageSmoothingEnabled = false;
+        context.filter = image.style.filter || 'none';
+        context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+        context.filter = 'none';
+        paintMarks(context, state.marks[state.index] || [], state.shown,
+            state.zoom);
+        canvas.toBlob(blob => {
+            if (!blob) {
+                return;
+            }
+            const link = el('a', {href: URL.createObjectURL(blob),
+                download: (t.object + '_' + night.night + '_frame' +
+                    (state.index + 1)).replace(/[^A-Za-z0-9_.-]+/g, '_') +
+                    '.png'});
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+        }, 'image/png');
+    });
+    const labelsRow = el('div', {class: 'row'},
+        el('span', {class: 'muted', text: 'Labels:'}),
+        check('names', true, on => {
+            state.shown.label = on;
+            go(state.index);
+        }),
+        check('with V and motion', false, on => {
+            state.shown.detail = on;
+            go(state.index);
+        }),
+        el('label', {}, 'other known objects:', cutoff),
+        save);
     const prev = el('button', {type: 'button', text: '◀',
         'aria-label': 'Previous frame'});
     const next = el('button', {type: 'button', text: '▶',
@@ -762,7 +934,7 @@ async function showTrack(id) {
                     look.invert = on;
                     applyLook();
                 })),
-            marksRow),
+            marksRow, labelsRow),
         el('p', {class: 'hint', text: 'North is up and east is left, to ' +
             'the nearest quarter turn. A picture pixel is ' +
             scale.toFixed(2) + '″. Pictures are for looking, not for ' +
@@ -912,6 +1084,214 @@ function stateTag(state) {
         : (state === 'not valid' ? 'bad' : 'warn'));
 }
 
+// Lock 1 of the 2 on the live endpoint, as a panel: whether this
+// installation may send to the Minor Planet Center for real at all, who
+// changed that last, and for a signed-in person the switch. Returns null
+// when the server lists no such setting.
+function liveLock(settings) {
+    const live = settings.find(s => s.name === 'mpc.live_enabled');
+    const lock = el('section', {class: 'decide',
+        'aria-label': 'Live submission'});
+    const drawLock = () => {
+        const nodes2 = [el('strong', {text: 'Live submission: '}),
+            live.on ? tag('enabled', 'warn') : tag('off', 'good'),
+            el('p', {class: 'hint', text: live.on
+                ? 'A report approved for the live endpoint can be sent ' +
+                  'to the Minor Planet Center. Each report still needs ' +
+                  'its own approval.'
+                : 'Nothing can be sent to the Minor Planet Center\'s ' +
+                  'live endpoint. Reports can still go to its test ' +
+                  'endpoint.'})];
+        if (live.changed) {
+            nodes2.push(el('p', {class: 'hint',
+                text: 'Last changed by ' + live.changed + ' UTC.'}));
+        }
+        if (signedIn) {
+            const said2 = el('p', {class: 'said', role: 'status'});
+            const flip = el('button', {type: 'button', text: live.on
+                ? 'Turn live submission off' : 'Enable live submission'});
+            flip.addEventListener('click', async () => {
+                try {
+                    const now = await send('/api/settings',
+                        {name: live.name, on: !live.on});
+                    live.on = now.on;
+                    live.changed = signedIn + ' just now';
+                    drawLock();
+                } catch (failure) {
+                    said2.textContent = failure.message;
+                }
+            });
+            nodes2.push(el('div', {class: 'row'}, flip), said2);
+        }
+        lock.replaceChildren(...nodes2);
+    };
+    if (!live) {
+        return null;
+    }
+    drawLock();
+    return lock;
+}
+
+// Bytes in the unit that suits their size.
+function bytesText(bytes) {
+    if (bytes === null || bytes === undefined) {
+        return '';
+    }
+    if (bytes >= 1e9) {
+        return (bytes / 1e9).toFixed(2) + ' GB';
+    }
+    if (bytes >= 1e6) {
+        return (bytes / 1e6).toFixed(1) + ' MB';
+    }
+    return bytes >= 1e3 ? (bytes / 1e3).toFixed(1) + ' kB' : bytes + ' B';
+}
+
+// Shows the settings and data page: the outside services and where each
+// is changed, the lock on live submission, and every outside data set
+// with what is on disk and, signed in, a fetch that states its size
+// before it starts and its progress while it runs.
+async function showSettings() {
+    trail([]);
+    const [settings, first] = await Promise.all([ask('/api/settings'),
+        ask('/api/data').catch(() => null)]);
+    const nodes = [el('h1', {text: 'Settings and data'}),
+        el('p', {class: 'lede', text: 'Objectica reaches no outside ' +
+            'service unless it is switched on, and fetches no file ' +
+            'unless someone asks for it.'})];
+    if (settings.services.length > 0) {
+        nodes.push(el('h2', {text: 'Outside services'}), table([
+            {head: 'Service', cell: s => s.title},
+            {head: 'State', cell: s => s.state === 'on'
+                ? tag('on', 'warn') : s.state},
+            {head: 'Setting', cell: s => s.name},
+            {head: 'Changed in', cell: s => s.where},
+        ], settings.services), el('p', {class: 'hint', text: 'These are ' +
+            'read when the server starts. A contact address is shown ' +
+            'only as set or not set.'}));
+    }
+    const lock = liveLock(settings.settings);
+    if (lock) {
+        nodes.push(el('h2', {text: 'Sending to the Minor Planet Center'}),
+            lock);
+    }
+    nodes.push(el('h2', {text: 'Outside data'}));
+    if (!first) {
+        nodes.push(el('p', {class: 'notice', text: 'This server was not ' +
+            'given a data folder.'}));
+        show(...nodes);
+        return;
+    }
+    const folder = el('p', {class: 'hint'});
+    const progress = el('p', {class: 'said', role: 'status'});
+    const list = el('div', {});
+    nodes.push(folder, progress, list);
+    if (!signedIn) {
+        nodes.push(el('p', {class: 'notice',
+            text: 'Sign in, top right, to fetch a data set.'}));
+    }
+    let timer = null;
+    leaveView = () => clearTimeout(timer);
+
+    // What the fetch that is running, or the last one, has to say.
+    function fetchText(fetch) {
+        if (!fetch) {
+            return '';
+        }
+        const done = fetch.results.map(r => r.file + ': ' + (r.ok
+            ? (r.already ? 'already installed' : 'installed')
+            : 'failed, ' + r.detail)).join('; ');
+        if (!fetch.running) {
+            return 'Last fetch (' + fetch.set + ', by ' + fetch.by + '): ' +
+                done;
+        }
+        const part = fetch.total > 0
+            ? Math.floor(100 * fetch.now / fetch.total) + '%, ' +
+              bytesText(fetch.now) + ' of ' + bytesText(fetch.total)
+            : 'starting';
+        return 'Fetching ' + fetch.set + ', ' + (fetch.file || '') + ': ' +
+            part + (done ? '. ' + done : '');
+    }
+
+    // Draws every set from an answer of /api/data, and asks again in a
+    // second while a fetch runs.
+    function draw(data) {
+        folder.textContent = 'Data folder: ' + data.dir;
+        progress.textContent = fetchText(data.fetch);
+        const running = Boolean(data.fetch && data.fetch.running);
+        list.replaceChildren(...data.sets.map(set => {
+            const said = el('p', {class: 'said', role: 'status'});
+            const row = el('div', {class: 'row'});
+            if (signedIn) {
+                const button = el('button', {type: 'button',
+                    text: 'Fetch ' + set.id});
+                button.disabled = running;
+                button.addEventListener('click', () => sizeThenFetch(set,
+                    row, said));
+                row.append(button);
+            }
+            return el('section', {class: 'decide', 'aria-label': set.id},
+                el('strong', {text: set.id + ': '}), set.title,
+                el('p', {class: 'hint', text: set.source +
+                    '. Worth fetching again: ' + set.refresh + '.'}),
+                table([
+                    {head: 'File', cell: f => f.name},
+                    {head: 'State', cell: f => f.state === 'installed'
+                        ? tag('installed', 'good')
+                        : tag(f.state, f.state === 'missing' ? 'bad'
+                            : 'warn')},
+                    {head: 'Size', num: true, cell: f => f.state ===
+                        'partial' ? bytesText(f.part_size) + ' arrived'
+                        : bytesText(f.size)},
+                    {head: 'Date (UTC)', cell: f => f.fetched
+                        ? 'fetched ' + f.fetched
+                        : (f.modified ? 'dated ' + f.modified : '')},
+                ], set.files), row, said);
+        }));
+        clearTimeout(timer);
+        if (running) {
+            timer = setTimeout(async () => {
+                try {
+                    draw(await ask('/api/data'));
+                } catch (failure) {
+                    progress.textContent = failure.message;
+                }
+            }, 1000);
+        }
+    }
+
+    // Asks the servers what a fetch of the set would bring, shows it, and
+    // fetches only when that is confirmed.
+    async function sizeThenFetch(set, row, said) {
+        said.textContent = 'Asking for the size...';
+        try {
+            const sizes = await send('/api/data/' + set.id + '/size', {});
+            const lines = sizes.files.map(f => f.name + ': ' +
+                (f.size === null ? 'size not stated (' + f.error + ')'
+                    : bytesText(f.size)) + ' from ' + f.url +
+                (f.contact_sent ? ' (your contact address is sent to ' +
+                    'this server)' : ''));
+            said.textContent = lines.join('; ');
+            const go = el('button', {type: 'button', class: 'main',
+                text: 'Fetch now'});
+            go.addEventListener('click', async () => {
+                go.disabled = true;
+                try {
+                    await send('/api/data/' + set.id + '/fetch', {});
+                    draw(await ask('/api/data'));
+                } catch (failure) {
+                    said.textContent = failure.message;
+                }
+            });
+            row.replaceChildren(go);
+        } catch (failure) {
+            said.textContent = failure.message;
+        }
+    }
+
+    show(...nodes);
+    draw(first);
+}
+
 // Lists the reports built and, signed in, offers to build another from
 // every night's accepted objects.
 async function showReports() {
@@ -951,47 +1331,8 @@ async function showReports() {
         nodes.push(el('p', {class: 'notice',
             text: 'Sign in, top right, to build a report.'}));
     }
-    // Lock 1 of the 2 on the live endpoint: whether this installation may
-    // send to the Minor Planet Center for real at all.
-    const settings = (await ask('/api/settings')).settings;
-    const live = settings.find(s => s.name === 'mpc.live_enabled');
-    const lock = el('section', {class: 'decide',
-        'aria-label': 'Live submission'});
-    const drawLock = () => {
-        const nodes2 = [el('strong', {text: 'Live submission: '}),
-            live.on ? tag('enabled', 'warn') : tag('off', 'good'),
-            el('p', {class: 'hint', text: live.on
-                ? 'A report approved for the live endpoint can be sent ' +
-                  'to the Minor Planet Center. Each report still needs ' +
-                  'its own approval.'
-                : 'Nothing can be sent to the Minor Planet Center\'s ' +
-                  'live endpoint. Reports can still go to its test ' +
-                  'endpoint.'})];
-        if (live.changed) {
-            nodes2.push(el('p', {class: 'hint',
-                text: 'Last changed by ' + live.changed + ' UTC.'}));
-        }
-        if (signedIn) {
-            const said2 = el('p', {class: 'said', role: 'status'});
-            const flip = el('button', {type: 'button', text: live.on
-                ? 'Turn live submission off' : 'Enable live submission'});
-            flip.addEventListener('click', async () => {
-                try {
-                    const now = await send('/api/settings',
-                        {name: live.name, on: !live.on});
-                    live.on = now.on;
-                    live.changed = signedIn + ' just now';
-                    drawLock();
-                } catch (failure) {
-                    said2.textContent = failure.message;
-                }
-            });
-            nodes2.push(el('div', {class: 'row'}, flip), said2);
-        }
-        lock.replaceChildren(...nodes2);
-    };
-    if (live) {
-        drawLock();
+    const lock = liveLock((await ask('/api/settings')).settings);
+    if (lock) {
         nodes.push(lock);
     }
     if (data.reports.length === 0) {
@@ -1298,6 +1639,8 @@ async function route() {
             await showReport(parts[1]);
         } else if (parts[0] === 'reports') {
             await showReports();
+        } else if (parts[0] === 'settings') {
+            await showSettings();
         } else {
             await showNights();
         }

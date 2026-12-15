@@ -133,6 +133,9 @@ struct Fetch_options {
     std::vector<std::pair<std::string, std::string>> sources;
     // Called now and then with bytes on disk and bytes expected.
     std::function<void(long long, long long)> progress;
+    // Asked now and then during a download; answering true gives the
+    // fetch up, keeping what arrived so that fetching again continues it.
+    std::function<bool()> stop;
 };
 
 // What is added to the User-Agent for an address: the JPL contact when
