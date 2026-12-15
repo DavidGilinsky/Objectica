@@ -264,12 +264,20 @@ Step 7a: `src/api/submission_store.cpp` records an approval (a person,
 a report, an endpoint, the SHA-256 of the PSV to be sent) and sends an
 approved report to the MPC's test endpoint, checking again at each step
 that the report is valid, unchanged, and its positions still accepted
-(migration step 5). The live endpoints are not in the program; "live" is
-refused. The request leaves through an `Http` doorway the caller gives:
+(migration step 5). Step 7b: the live addresses are in 1 function,
+`submit_live` in `src/report/submit.cpp`, which sends nothing unless its
+permit says live submission is enabled and names the SHA-256 of the text
+it was handed. Lock 1 is the setting `mpc.live_enabled`
+(`src/store/settings.cpp`), lock 2 an approval for "live", given only
+after the test endpoint received the same text; a position received live
+is not sent again, in any report. `ask_submission_status` asks the MPC about a live
+submission, at most once in 60 seconds (migration step 6). Never use the
+live address in a test, a trial or a fault: by hand, set
+`mpc.submit_test_root`, `mpc.submit_live_root` and
+`mpc.submission_status_url` to a loopback stand-in, all 3. The request leaves through an `Http` doorway the caller gives:
 tests give a recording stand-in (`Recording_doorway` in `api_test.cpp`)
 and must never give `Curl_http`, so no test or injected fault can post to
-the MPC. When trying `serve` by hand, set `mpc.submit_test_root` to a
-stand-in on the loopback address; a post to the MPC, test endpoint
+the MPC. A post to the MPC, test endpoint
 included, needs David's word each time. The 3 tests that use the test database share the
 `test_database` resource lock; give any new one the same.
 `tests/store_test.cpp` runs its server tests only when `OBJ_TEST_DB`

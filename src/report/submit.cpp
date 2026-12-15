@@ -17,6 +17,7 @@
 #include <stdexcept>
 
 #include "json.hpp"
+#include "sha256.hpp"
 
 namespace objectica {
 
@@ -52,35 +53,37 @@ test_submit_url(Report_form form, const std::string &test_root)
         "/submit_psv_test");
 }
 
-// Checks the request, then posts the form fields. A refusal or a status of 0
-// comes back with `sent` false and the reason in `error`; any other status is
-// an answer, returned with its body.
-Submit_result
-submit_to_test(Http &http, const Submit_request &request)
+namespace {
+
+// What both endpoints ask of a request before it may leave; empty when it
+// may, otherwise why not.
+std::string
+request_fault(const Submit_request &request)
 {
-    Submit_result out;
-    out.url = test_submit_url(request.form, request.test_root);
     if (request.content.empty()) {
-        out.error = "there is no report to send";
-        return out;
+        return "there is no report to send";
     }
     if (request.contact.empty()) {
-        out.error = "the MPC requires an address to acknowledge to, and "
-            "none is set";
-        return out;
+        return "the MPC requires an address to acknowledge to, and none is "
+            "set";
     }
     if (request.message.empty()) {
-        out.error = "the MPC requires an acknowledgment message, and none "
-            "is given";
-        return out;
+        return "the MPC requires an acknowledgment message, and none is "
+            "given";
     }
     const std::vector<std::string> &types = mpc_object_types();
     if (!request.object_type.empty() && std::find(types.begin(),
         types.end(), request.object_type) == types.end()) {
-        out.error = "'" + request.object_type + "' is not an object type "
-            "of the MPC's form";
-        return out;
+        return "'" + request.object_type + "' is not an object type of the "
+            "MPC's form";
     }
+    return std::string();
+}
+
+// Posts the form to `out.url` and fills in what came back.
+void
+post_form_to(Http &http, const Submit_request &request, Submit_result &out)
+{
     Form_fields fields = {{"ack", request.message},
         {"ac2", request.contact}};
     if (!request.object_type.empty()) {
@@ -92,10 +95,68 @@ submit_to_test(Http &http, const Submit_request &request)
     out.status = answer.status;
     if (answer.status == 0) {
         out.error = "the MPC did not answer: " + answer.error;
-        return out;
+        return;
     }
     out.sent = true;
     out.answer = answer.body;
+}
+
+}  // namespace
+
+// Posts a report to the test endpoint.
+Submit_result
+submit_to_test(Http &http, const Submit_request &request)
+{
+    Submit_result out;
+    out.url = test_submit_url(request.form, request.test_root);
+    out.error = request_fault(request);
+    if (!out.error.empty()) {
+        return out;
+    }
+    post_form_to(http, request, out);
+    return out;
+}
+
+// The live address for a form: the MPC's, or a stand-in's.
+std::string
+live_submit_url(Report_form form, const std::string &live_root)
+{
+    std::string root = live_root.empty() ? k_mpc_root : live_root;
+    while (!root.empty() && root.back() == '/') {
+        root.pop_back();
+    }
+    return root + (form == Report_form::Xml ? "/submit_xml" : "/submit_psv");
+}
+
+// Posts a report to the live endpoint when both locks are open for the
+// text given, and not otherwise.
+Submit_result
+submit_live(Http &http, const Submit_request &request,
+    const Live_permit &permit)
+{
+    Submit_result out;
+    out.url = live_submit_url(request.form, request.live_root);
+    out.error = request_fault(request);
+    if (!out.error.empty()) {
+        return out;
+    }
+    if (!permit.live_enabled) {
+        out.error = "live submission is not enabled in this installation";
+        return out;
+    }
+    // The checksum is of the bytes about to be sent, taken here.
+    if (permit.approved_sha256.empty() ||
+        permit.approved_sha256 != sha256_of(request.content)) {
+        out.error = "this text has not been approved for the live endpoint";
+        return out;
+    }
+    if (!request.test_root.empty() && request.live_root.empty()) {
+        out.error = "the test address is a stand-in and the live one is "
+            "the MPC's own; set both to stand-ins for a rehearsal, or "
+            "neither";
+        return out;
+    }
+    post_form_to(http, request, out);
     return out;
 }
 

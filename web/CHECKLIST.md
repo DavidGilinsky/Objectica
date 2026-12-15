@@ -105,3 +105,24 @@ an address on this machine), never against the MPC without meaning to.
 - Rejecting 1 of the report's positions afterward makes the report's page
   say it cannot be sent and why.
 - Signed out, the page says to sign in and offers no button.
+
+## The live endpoint
+
+Never try these against the MPC. Set all 3 of `mpc.submit_test_root`,
+`mpc.submit_live_root` and `mpc.submission_status_url` to a stand-in on
+this machine first; `serve` says at start that reports go to a stand-in.
+
+- The Reports page says live submission is off. Signed out, it offers no
+  switch; signed in, the switch turns it on and the page says so.
+- With it off, a report's page offers only the test endpoint.
+- With it on, a report the test endpoint has not received says that is
+  needed first and offers no live approval.
+- After the test endpoint has it: "Approve for the LIVE endpoint", then a
+  send button that stays disabled until the box naming the report is
+  ticked.
+- After a live sending that was received, the page says the report was
+  sent and offers neither approval nor sending again.
+- "Ask the MPC" on a live submission adds what was answered beside it; a
+  second press within a minute is refused with the reason.
+- Turning live submission off again leaves the record of what was sent
+  and takes the live buttons away.

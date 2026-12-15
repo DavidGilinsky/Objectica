@@ -286,7 +286,8 @@ if(OBJ_WITH_DB)
         src/store/accounts.cpp
         src/store/db_settings.cpp
         src/store/night_store.cpp
-        src/store/review_store.cpp)
+        src/store/review_store.cpp
+        src/store/settings.cpp)
     target_include_directories(obj_store PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src/store)
     target_link_libraries(obj_store PUBLIC obj_core obj_frame

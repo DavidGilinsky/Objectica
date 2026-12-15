@@ -145,6 +145,13 @@ struct Mpc_config {
     // with the report's form (.../submit_xml_test or .../submit_psv_test
     // is added). For a stand-in server; empty for the MPC's.
     std::string submit_test_root;
+    // The same for the live endpoint (.../submit_xml or .../submit_psv is
+    // added), and for the interface that says what became of a
+    // submission (the whole address). For a stand-in server in a
+    // rehearsal; empty for the MPC's. A live submission is refused when
+    // the test root is a stand-in and the live one is not.
+    std::string submit_live_root;
+    std::string submission_status_url;
 };
 
 // Where Objectica's database is. Everything here is the installation's
