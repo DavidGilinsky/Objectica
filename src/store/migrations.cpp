@@ -372,6 +372,13 @@ migrations()
             "  REFERENCES submission (id) ON DELETE CASCADE"
             ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         }},
+        // An approval is for 1 address: the MPC's, or a stand-in's during
+        // a rehearsal. One given before this step names none and so
+        // serves for no sending; it must be given again.
+        {7, "the address an approval was given for", {
+            "ALTER TABLE approval ADD COLUMN IF NOT EXISTS"
+            " url VARCHAR(255) NOT NULL DEFAULT ''",
+        }},
     };
     return steps;
 }

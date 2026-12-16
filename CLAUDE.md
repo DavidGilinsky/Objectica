@@ -270,7 +270,12 @@ permit says live submission is enabled and names the SHA-256 of the text
 it was handed. Lock 1 is the setting `mpc.live_enabled`
 (`src/store/settings.cpp`), lock 2 an approval for "live", given only
 after the test endpoint received the same text; a position received live
-is not sent again, in any report. `ask_submission_status` asks the MPC about a live
+is not sent again, in any report. A record counts only for the address
+it was made for: an approval names its address (`approval.url`,
+migration step 7), and `test_received` and `already_sent_live` count
+only sendings to where a sending would go now (`Send_roots`), so a
+rehearsal against stand-ins opens and closes nothing for the MPC; keep
+that when adding any check that reads approvals or submissions. `ask_submission_status` asks the MPC about a live
 submission, at most once in 60 seconds (migration step 6). Never use the
 live address in a test, a trial or a fault: by hand, set
 `mpc.submit_test_root`, `mpc.submit_live_root` and

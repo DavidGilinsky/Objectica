@@ -198,6 +198,18 @@ test_post()
 void
 test_live()
 {
+    // The MPC's own 4 addresses are told from a stand-in's.
+    test::check(is_mpc_address(test_submit_url(Report_form::Psv, "")) &&
+        is_mpc_address(test_submit_url(Report_form::Xml, "")) &&
+        is_mpc_address(live_submit_url(Report_form::Psv, "")) &&
+        is_mpc_address(live_submit_url(Report_form::Xml, "")),
+        "the MPC's addresses are the MPC's");
+    test::check(!is_mpc_address(live_submit_url(Report_form::Psv,
+        "http://127.0.0.1:9")) && !is_mpc_address(test_submit_url(
+        Report_form::Psv, "http://127.0.0.1:9")) && !is_mpc_address("") &&
+        !is_mpc_address("https://minorplanetcenter.net/submit_psv/x"),
+        "a stand-in's, an empty one and a longer one are not");
+
     Submit_request request = good_request();
     Live_permit open;
     open.live_enabled = true;

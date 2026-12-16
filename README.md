@@ -704,6 +704,11 @@ the text it is handed, and a position the live endpoint has received is
 not sent again. For a live submission the page can ask the MPC what became of
 it and keeps each answer. All of this was built and tested against
 stand-ins on this machine; nothing has been sent to the live endpoint.
+An approval or a sending counts only for the address it was made for, so
+a rehearsal against a stand-in neither permits nor blocks anything for
+the MPC afterward. The whole path was rehearsed that way on 2 archive
+nights (111 frames, a valid report of 60 positions of 7 objects) in a
+network namespace with no route off the machine.
 
 The "Settings and data" page lists the outside services and where each
 is switched, and every outside data set with what is on disk. A

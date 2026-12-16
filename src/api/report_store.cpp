@@ -290,7 +290,7 @@ reports_json(Database &db)
 
 // 1 report with its checks, positions and text.
 std::optional<std::string>
-report_json(Database &db, long long id)
+report_json(Database &db, long long id, const Send_roots &roots)
 {
     const Db_rows rows = db.query("SELECT id, kind, state, errors, warnings,"
         " objects, positions, xml_path, xml_sha256, psv_path, psv_sha256,"
@@ -340,7 +340,7 @@ report_json(Database &db, long long id)
     }
     out["positions"] = std::move(list);
     // Who approved it, what was sent, and whether it may be sent now.
-    out["sending"] = Json::parse(sending_json(db, id));
+    out["sending"] = Json::parse(sending_json(db, id, roots));
     return out.dump();
 }
 
