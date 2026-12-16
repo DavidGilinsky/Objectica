@@ -8,7 +8,7 @@
                  the order of building.
   Created:       2026-12-14
   Last Modified: 2026-12-15
-  Version:       0.12 (draft; decisions made, steps 1 to 8 of 9 built)
+  Version:       0.14 (draft; decisions made, steps 1 to 8 of 9 built, step 9 rehearsed against a stand-in)
   License:       GPL-3.0-or-later
 -->
 
@@ -1032,6 +1032,89 @@ is tested with an invented address.
 Not tried by me: anything on these pages that needs a signed-in person
 in a browser (the fetch buttons, the progress line, saving a view). The
 paths behind the buttons are tested; the buttons are on the checklist.
+
+### Step 9, rehearsed against a stand-in (2026-12-15)
+
+The whole path was run on 2 archive nights with nothing able to reach
+the MPC. Step 9 as section 12 has it ends with a post to the MPC's test
+endpoint; that part was left out on David's word and is still owed.
+
+How it was kept from the MPC. Everything ran in a network namespace
+holding only the loopback interface, where an outside name does not
+resolve (**observed**: `curl` to the MPC's address from inside answered
+"Could not resolve host"). All 3 MPC addresses in the observatory file
+named a stand-in on port 8798 that wrote down what it received. The
+contact address was an invented one.
+
+**Observed** (`evidence/m4/rehearsal/`):
+
+| Stage | Outcome |
+|---|---|
+| `night --run`, M104, 2026-04-07 | 56 of 56 frames solved, 9 objects, 114 seconds |
+| `night --run`, M104, 2026-04-08 | 55 of 55 frames solved, 6 objects, 82 seconds |
+| Review | 12 object-nights of 3 or more kept positions accepted, 1 position rejected, 3 object-nights left undecided |
+| Pictures | a PNG and its marks for each of the 12 |
+| Report | valid: 7 objects, 60 positions, 0 errors, 0 warnings; 5 positions for each object each night; the rejected position not in it |
+| IAU validator on the XML written | "submit is OK" |
+| Sending before approval, and live with lock 1 off | refused |
+| Test approval and sending | received by the stand-in |
+| Live with only the test approval | refused |
+| Lock 1 on, live approval, live sending | received by the stand-in |
+| The same report live again, and a second report of the same positions | refused |
+| Status of the live submission; asked again at once; asked of the test submission | answered; refused; refused |
+| The same nights as a code application | not valid, 11 errors; approval refused |
+| `night --check` afterward | 111 tables, 2 KNOWN tables and 111 frames as recorded |
+
+The stand-in received 3 posts and 1 status request, and the `source`
+field of each post has the SHA-256 the approvals name
+(`935ce70a...`). The invented contact address is in the form sent and
+nowhere in the database (0 matches in a dump). The audit trail holds
+each action once, 28 rows in all.
+
+The decisions were made by a rule, not by a person looking: every
+object-night with 3 or more kept positions was accepted, and of the
+first the kept position farthest from prediction along the motion was
+rejected. It rehearses the path, not the judgment.
+
+**Found by the rehearsal, and mended.** What a rehearsal against a
+stand-in left on record counted afterward as if it had been the MPC's.
+In the database of real work, with the stand-in settings then taken
+away, that would have done 3 wrong things:
+
+1. Positions sent "live" to a stand-in would have been refused as
+   already sent to the MPC.
+2. A test sending to a stand-in would have met lock 2's condition that
+   the MPC's test endpoint has the text.
+3. An approval for "live" given during the rehearsal would have served
+   for a live sending to the MPC, with no new approval. The rehearsal
+   itself showed the first 2; the third was found by the test written
+   for the mending, which sent to the MPC's live address (through the
+   recording doorway) on the strength of the rehearsal's approval.
+
+The mending: a record counts only for the address it was made for.
+
+- An approval now names the address it was given for (migration step 7,
+  `approval.url`), and serves only for a sending to that address. One
+  given before step 7 names none and must be given again.
+- Whether the test endpoint has the text, and whether a position was
+  already received live, are asked only of sendings that went where a
+  sending would go now (`Send_roots`).
+- At the moment of a live sending the test endpoint's receipt is asked
+  for again, not only when the approval was given.
+- The report's page marks an approval or a sending made against a
+  stand-in as such, and says which approvals count now.
+
+A rehearsal and real work can therefore share a database without either
+opening or closing anything for the other. The 2 nights of this
+rehearsal were still kept in a database of their own.
+
+Tests: `tests/api_test.cpp` first takes a report all the way to "live"
+against stand-ins and then, on the same records with the stand-ins taken
+away, requires every step again. Fault injection
+(`evidence/m4/rehearsal/`): all 9 faults in the mending are caught.
+
+What it does not show: what the MPC makes of a report built by the
+pages. The stand-in takes anything.
 
 ## 13. Open questions
 
