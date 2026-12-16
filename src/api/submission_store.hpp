@@ -76,6 +76,7 @@
 
 #include "database.hpp"
 #include "http.hpp"
+#include "report_store.hpp"
 
 namespace objectica {
 
@@ -117,9 +118,11 @@ std::optional<std::string> report_send_fault(Database &db,
 // id, or nothing when no report has that id. Throws Send_refused when the
 // report may not be approved; for "live", also when live submission is not
 // enabled or the test endpoint has not received this text.
+// A sending counts for either only if it went where `roots` say
+// sendings go now.
 std::optional<long long> approve_report(Database &db, long long report_id,
     const std::string &purpose, const std::string &user,
-    const std::string &software);
+    const std::string &software, const Send_roots &roots);
 
 // What a sending came to.
 struct Sent_report {
@@ -166,10 +169,17 @@ std::optional<Status_answer> ask_submission_status(Database &db,
     const Send_context &context, long long submission,
     const std::string &user);
 
-// For a report's page: {"approvals": [...], "submissions": [...] each with
+// For a report's page: {"approvals": [...] each with "for_now": whether it
+// was given for the address a sending would go to now, and "stand_in",
+// "submissions": [...] each with
 // the MPC's latest "status" if it was asked, "fault": the reason it may
 // not be approved or sent, or null, "live_enabled": lock 1, and
-// "test_received": whether the test endpoint has received this text}.
-std::string sending_json(Database &db, long long report_id);
+// "test_received": whether the test endpoint has received this text, and
+// "sent_live": whether any of its positions has been received by the live
+// endpoint}. The last 2 count only sendings that went where `roots` say
+// sendings go now, and each submission carries "stand_in": whether it
+// went to an address that is not the MPC's.
+std::string sending_json(Database &db, long long report_id,
+    const Send_roots &roots);
 
 }  // namespace objectica

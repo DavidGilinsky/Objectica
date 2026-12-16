@@ -126,6 +126,9 @@ this machine first; `serve` says at start that reports go to a stand-in.
   second press within a minute is refused with the reason.
 - Turning live submission off again leaves the record of what was sent
   and takes the live buttons away.
+- An approval or a sending made against a stand-in says so in its row,
+  and an approval given for another address than sendings go to now
+  shows "Counts now: no".
 
 ## Settings and data
 

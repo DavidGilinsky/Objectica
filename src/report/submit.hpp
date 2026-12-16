@@ -85,6 +85,10 @@ struct Submit_result {
 // 1 of the MPC's: the result then says why.
 Submit_result submit_to_test(Http &http, const Submit_request &request);
 
+// Whether `url` is 1 of the MPC's own submission addresses, test or
+// live, of either form, and not a stand-in's.
+bool is_mpc_address(const std::string &url);
+
 // The address a report of that form is posted to for real. `live_root`
 // replaces the MPC's own address, for a stand-in; empty means the MPC's.
 std::string live_submit_url(Report_form form, const std::string &live_root);

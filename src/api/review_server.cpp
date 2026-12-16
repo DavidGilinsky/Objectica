@@ -497,7 +497,9 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
         [impl](const httplib::Request &request, httplib::Response &response) {
             const std::unique_ptr<Database> db = impl->open();
             const std::optional<std::string> found =
-                report_json(*db, id_of(request.matches[1]));
+                report_json(*db, id_of(request.matches[1]),
+                Send_roots{impl->send_context.test_root,
+                impl->send_context.live_root});
             if (!found) {
                 refuse(response, 404, "no report has that id");
                 return;
@@ -594,7 +596,8 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
             try {
                 const std::optional<long long> approval = approve_report(*db,
                     id_of(request.matches[1]), purpose, *user,
-                    impl->program);
+                    impl->program, Send_roots{impl->send_context.test_root,
+                    impl->send_context.live_root});
                 if (!approval) {
                     refuse(response, 404, "no report has that id");
                     return;

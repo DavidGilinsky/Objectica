@@ -114,25 +114,28 @@ fault_of(Database &db, long long report_id, const Report_row &report)
 // report.
 bool
 test_received(Database &db, const std::string &report_id,
-    const std::string &sha256)
+    const std::string &sha256, const Send_roots &roots)
 {
     return db.one("SELECT id FROM submission WHERE report_id = ? AND"
-        " endpoint = 'test' AND received = 1 AND sha256 = ? LIMIT 1",
-        {report_id, sha256}).has_value();
+        " endpoint = 'test' AND received = 1 AND sha256 = ? AND url = ?"
+        " LIMIT 1", {report_id, sha256,
+        test_submit_url(Report_form::Psv, roots.test_root)}).has_value();
 }
 
 // How many of the report's positions the live endpoint has already
 // received in another sending, and in which report, as words; empty when
 // none has.
 std::string
-already_sent_live(Database &db, const std::string &report_id)
+already_sent_live(Database &db, const std::string &report_id,
+    const Send_roots &roots)
 {
     const Db_rows rows = db.query("SELECT COUNT(*), MIN(other.report_id)"
         " FROM report_position mine JOIN report_position other"
         " ON other.`object` = mine.`object` AND other.`utc` = mine.`utc`"
         " WHERE mine.report_id = ? AND other.report_id IN (SELECT"
         " s.report_id FROM submission s WHERE s.endpoint = 'live' AND"
-        " s.received = 1)", {report_id});
+        " s.received = 1 AND s.url = ?)", {report_id,
+        live_submit_url(Report_form::Psv, roots.live_root)});
     const std::string count = rows.rows.front().at(0).value_or("0");
     if (count == "0") {
         return std::string();
@@ -164,11 +167,20 @@ report_send_fault(Database &db, long long report_id)
     return fault_of(db, report_id, *report);
 }
 
+// The address a sending for `purpose` ("test" or "live") goes to now.
+std::string
+address_now(const std::string &purpose, const Send_roots &roots)
+{
+    return purpose == "live" ?
+        live_submit_url(Report_form::Psv, roots.live_root) :
+        test_submit_url(Report_form::Psv, roots.test_root);
+}
+
 // Checks the report and records the approval with its checksum.
 std::optional<long long>
 approve_report(Database &db, long long report_id,
     const std::string &purpose, const std::string &user,
-    const std::string &software)
+    const std::string &software, const Send_roots &roots)
 {
     if (purpose != "test" && purpose != "live") {
         throw Send_refused("purpose is 'test' or 'live'");
@@ -190,21 +202,21 @@ approve_report(Database &db, long long report_id,
                 "installation");
         }
         if (!test_received(db, std::to_string(report_id),
-                report->psv_sha256)) {
+                report->psv_sha256, roots)) {
             throw Send_refused("the MPC's test endpoint has not received "
                 "this report; send it there first");
         }
         const std::string sent =
-            already_sent_live(db, std::to_string(report_id));
+            already_sent_live(db, std::to_string(report_id), roots);
         if (!sent.empty()) {
             throw Send_refused(sent);
         }
     }
     Transaction tx(db);
     db.execute("INSERT INTO approval (report_id, purpose, sha256,"
-        " user_name, approved_at, program) VALUES (?, ?, ?, ?,"
-        " UTC_TIMESTAMP(), ?)", {std::to_string(report_id), purpose,
-        report->psv_sha256, user, software});
+        " user_name, approved_at, program, url) VALUES (?, ?, ?, ?,"
+        " UTC_TIMESTAMP(), ?, ?)", {std::to_string(report_id), purpose,
+        report->psv_sha256, user, software, address_now(purpose, roots)});
     const long long id = std::atoll(db.one("SELECT LAST_INSERT_ID()")
         .value_or("0").c_str());
     audit(db, user, "report approved for " + purpose, "report " +
@@ -260,9 +272,13 @@ send_report(Database &db, const Send_context &context, long long report_id,
     }
     const std::string sum = sha256_of(*text);
     const std::string id = std::to_string(report_id);
+    // An approval serves only for the address it was given for: one
+    // given in a rehearsal against a stand-in does not serve for the MPC.
+    const Send_roots roots{context.test_root, context.live_root};
+    const std::string address = address_now(endpoint, roots);
     const Db_value approval = db.one("SELECT id FROM approval"
-        " WHERE report_id = ? AND purpose = ? AND sha256 = ?"
-        " ORDER BY id DESC LIMIT 1", {id, endpoint, sum});
+        " WHERE report_id = ? AND purpose = ? AND sha256 = ? AND url = ?"
+        " ORDER BY id DESC LIMIT 1", {id, endpoint, sum, address});
     if (!approval) {
         throw Send_refused("the report has not been approved for the " +
             endpoint + " endpoint");
@@ -288,9 +304,13 @@ send_report(Database &db, const Send_context &context, long long report_id,
                 "live one is the MPC's own; set both to stand-ins for a "
                 "rehearsal, or neither");
         }
-        const std::string sent = already_sent_live(db, id);
+        const std::string sent = already_sent_live(db, id, roots);
         if (!sent.empty()) {
             throw Send_refused(sent);
+        }
+        if (!test_received(db, id, sum, roots)) {
+            throw Send_refused("the MPC's test endpoint has not received "
+                "this report; send it there first");
         }
         // The checksum the approval row names, as the database holds it.
         permit.approved_sha256 = db.one("SELECT sha256 FROM approval"
@@ -426,20 +446,23 @@ ask_submission_status(Database &db, const Send_context &context,
 
 // The approvals and submissions of a report, and whether it may be sent.
 std::string
-sending_json(Database &db, long long report_id)
+sending_json(Database &db, long long report_id, const Send_roots &roots)
 {
     const std::string id = std::to_string(report_id);
     Json out;
     Json approvals = Json::array();
     const Db_rows approved = db.query("SELECT id, purpose, sha256,"
-        " user_name, approved_at FROM approval WHERE report_id = ?"
+        " user_name, approved_at, url FROM approval WHERE report_id = ?"
         " ORDER BY id", {id});
     for (const auto &row : approved.rows) {
         approvals.push_back({{"id", std::atoll(row.at(0).value_or("0")
             .c_str())}, {"purpose", row.at(1).value_or("")},
             {"sha256", row.at(2).value_or("")},
             {"user", row.at(3).value_or("")},
-            {"at", row.at(4).value_or("")}});
+            {"at", row.at(4).value_or("")},
+            {"stand_in", !is_mpc_address(row.at(5).value_or(""))},
+            {"for_now", row.at(5).value_or("") ==
+            address_now(row.at(1).value_or(""), roots)}});
     }
     out["approvals"] = std::move(approvals);
     Json submissions = Json::array();
@@ -450,6 +473,7 @@ sending_json(Database &db, long long report_id)
         submissions.push_back({{"id", std::atoll(row.at(0).value_or("0")
             .c_str())}, {"endpoint", row.at(1).value_or("")},
             {"url", row.at(2).value_or("")},
+            {"stand_in", !is_mpc_address(row.at(2).value_or(""))},
             {"sha256", row.at(3).value_or("")},
             {"at", row.at(4).value_or("")},
             {"received", row.at(5).value_or("0") == "1"},
@@ -483,7 +507,8 @@ sending_json(Database &db, long long report_id)
     out["live_enabled"] = setting_on(db, k_setting_live);
     const Db_value sum = db.one("SELECT psv_sha256 FROM report WHERE id = ?",
         {id});
-    out["test_received"] = sum && test_received(db, id, *sum);
+    out["test_received"] = sum && test_received(db, id, *sum, roots);
+    out["sent_live"] = !already_sent_live(db, id, roots).empty();
     const std::optional<std::string> fault = report_send_fault(db, report_id);
     out["fault"] = fault && !fault->empty() ? Json(*fault) : Json(nullptr);
     return out.dump();

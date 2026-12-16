@@ -1393,11 +1393,12 @@ async function showReport(id) {
         'aria-label': 'Approval and sending'});
     const sendSaid = el('p', {class: 'said', role: 'status'});
     const approvedForTest = sending.approvals.some(a =>
-        a.purpose === 'test' && a.sha256 === r.psv_sha256);
+        a.purpose === 'test' && a.sha256 === r.psv_sha256 && a.for_now);
     const approvedForLive = sending.approvals.some(a =>
-        a.purpose === 'live' && a.sha256 === r.psv_sha256);
-    const receivedLive = sending.submissions.some(s =>
-        s.endpoint === 'live' && s.received);
+        a.purpose === 'live' && a.sha256 === r.psv_sha256 && a.for_now);
+    // Told by the server, which counts only sendings that went where
+    // sendings go now: a rehearsal's do not stand for the MPC's.
+    const receivedLive = sending.sent_live;
     if (sending.fault) {
         sendPanel.append(el('p', {}, tag('cannot be sent', 'bad'),
             ' ' + sending.fault + '.'));
@@ -1479,18 +1480,23 @@ async function showReport(id) {
     nodes.push(sendPanel);
     if (sending.approvals.length > 0) {
         nodes.push(table([
-            {head: 'Approved for', cell: a => a.purpose === 'test'
-                ? 'the test endpoint' : 'the live endpoint'},
+            {head: 'Approved for', cell: a => (a.purpose === 'test'
+                ? 'the test endpoint' : 'the live endpoint') +
+                (a.stand_in ? ' (a stand-in, not the MPC)' : '')},
             {head: 'By', cell: a => a.user},
             {head: 'At (UTC)', cell: a => a.at},
             {head: 'Of this text', cell: a => a.sha256 === r.psv_sha256
                 ? tag('yes', 'good') : tag('no', 'bad')},
+            {head: 'Counts now', cell: a => a.for_now
+                ? tag('yes', 'good') : tag('no, given for another address',
+                    'warn')},
         ], sending.approvals));
     }
     if (sending.submissions.length > 0) {
         nodes.push(table([
-            {head: 'Sent to', cell: s => s.endpoint === 'test'
-                ? 'the test endpoint' : 'the live endpoint'},
+            {head: 'Sent to', cell: s => (s.endpoint === 'test'
+                ? 'the test endpoint' : 'the live endpoint') +
+                (s.stand_in ? ' (a stand-in, not the MPC)' : '')},
             {head: 'By', cell: s => s.user},
             {head: 'At (UTC)', cell: s => s.at},
             {head: 'Outcome', cell: s => s.received

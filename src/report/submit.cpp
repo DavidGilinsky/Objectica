@@ -117,6 +117,19 @@ submit_to_test(Http &http, const Submit_request &request)
     return out;
 }
 
+// True for the 4 addresses the MPC's own root gives.
+bool
+is_mpc_address(const std::string &url)
+{
+    for (const Report_form form : {Report_form::Xml, Report_form::Psv}) {
+        if (url == test_submit_url(form, "") ||
+            url == live_submit_url(form, "")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The live address for a form: the MPC's, or a stand-in's.
 std::string
 live_submit_url(Report_form form, const std::string &live_root)

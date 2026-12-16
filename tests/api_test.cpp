@@ -1893,6 +1893,50 @@ test_live_sending(Database &db, const Db_config &config,
     const std::string base = "/api/reports/" + id;
     std::string live_submission;
 
+    // First a rehearsal: the same report taken all the way to "live"
+    // with every address a stand-in's. What it leaves on record must
+    // neither open nor close anything for the MPC afterward.
+    Send_context rehearsal = sending;
+    rehearsal.test_root = "http://127.0.0.1:9";
+    rehearsal.live_root = "http://127.0.0.1:9";
+    rehearsal.status_url = "http://127.0.0.1:9/status";
+    serve_with(rehearsal, [&](httplib::Client &client,
+        const httplib::Headers &signed_in) {
+        const auto post = [&](const std::string &path,
+            const std::string &body) {
+            return client.Post(path, signed_in, body, "application/json");
+        };
+        post("/api/settings", live_on);
+        post(base + "/approve", test_purpose);
+        post(base + "/submit", test_endpoint);
+        auto got = post(base + "/approve", live_purpose);
+        test::check(got && got->status == 200,
+            "rehearsal: approved for live after the stand-in test");
+        got = post(base + "/submit", live_endpoint);
+        test::check(got && got->status == 200 && log.urls.size() == 2 &&
+            log.urls[1] == "http://127.0.0.1:9/submit_psv",
+            "rehearsal: sent live, to the stand-in");
+        got = post(base + "/submit", live_endpoint);
+        test::check(refused(got, 409, "already been received"),
+            "rehearsal: and not twice, within the rehearsal");
+        got = client.Get(base);
+        const Json page = Json::parse(got->body).at("sending");
+        test::check(page.at("test_received") == true &&
+            page.at("sent_live") == true &&
+            page.at("submissions").size() == 2 &&
+            page.at("submissions")[0].at("stand_in") == true &&
+            page.at("submissions")[1].at("stand_in") == true,
+            "rehearsal: its page counts its own sendings, marked as "
+            "stand-in");
+    });
+    // The rehearsal over: the lock and the trail as a new installation's,
+    // the sendings and approvals still on record.
+    db.execute("DELETE FROM setting");
+    db.execute("DELETE FROM audit");
+    log = Recording_doorway::Log();
+    test::check(*db.one("SELECT COUNT(*) FROM submission WHERE received ="
+        " 1") == "2", "rehearsal: 2 sendings stay on record");
+
     serve_with(sending, [&](httplib::Client &client,
         const httplib::Headers &signed_in) {
         const auto post = [&](const std::string &path,
@@ -1952,8 +1996,26 @@ test_live_sending(Database &db, const Db_config &config,
         test::check(log.urls.empty(), "nothing has left so far");
         got = client.Get(base);
         test::check(Json::parse(got->body).at("sending")
-            .at("test_received") == false,
-            "page: told the test endpoint does not have it yet");
+            .at("test_received") == false &&
+            Json::parse(got->body).at("sending").at("sent_live") == false,
+            "page: a stand-in's sendings do not count as the MPC's");
+        {
+            const Json approvals = Json::parse(got->body).at("sending")
+                .at("approvals");
+            // The rehearsal's approvals are told as a stand-in's and
+            // as not counting now; the one just given for the MPC's
+            // test address counts.
+            int stand_ins = 0;
+            bool right = true;
+            for (const Json &a : approvals) {
+                stand_ins += a.at("stand_in") == true;
+                right = right &&
+                    a.at("for_now") == (a.at("stand_in") == false);
+            }
+            test::check(right && stand_ins == 2 && approvals.size() == 3,
+                "page: the rehearsal's 2 approvals are told as given for "
+                "another address");
+        }
 
         // To the test endpoint, then approved for live, then sent.
         got = post(base + "/submit", test_endpoint);
@@ -1970,6 +2032,20 @@ test_live_sending(Database &db, const Db_config &config,
             "page: told that lock 1 is on and the test endpoint has it");
         got = post(base + "/approve", live_purpose);
         test::check(got && got->status == 200, "lock 2: approved for live");
+
+        test::check_eq(*db.one("SELECT url FROM approval WHERE purpose ="
+            " 'live' ORDER BY id DESC LIMIT 1"),
+            std::string("https://minorplanetcenter.net/submit_psv"),
+            "lock 2: the approval names the MPC's live address");
+        // The test endpoint's receipt is asked for again at the moment
+        // of sending, not only when the approval was given.
+        db.execute("UPDATE submission SET received = 0 WHERE endpoint ="
+            " 'test' AND url LIKE 'https://minorplanetcenter.net/%'");
+        got = post(base + "/submit", live_endpoint);
+        test::check(refused(got, 409, "test endpoint has not received"),
+            "lock 2: no live sending once the test receipt is gone");
+        db.execute("UPDATE submission SET received = 1 WHERE endpoint ="
+            " 'test' AND url LIKE 'https://minorplanetcenter.net/%'");
 
         // Lock 1 turned off again after the approval: nothing is sent.
         post("/api/settings", live_off);
@@ -1989,7 +2065,9 @@ test_live_sending(Database &db, const Db_config &config,
             Json::parse(got->body).at("received") == false,
             "live: an answer that is not a success is not received");
         test::check(*db.one("SELECT COUNT(*) FROM submission WHERE"
-            " endpoint = 'live' AND received = 0") == "1",
+            " endpoint = 'live' AND received = 0") == "1" &&
+            Json::parse(client.Get(base)->body).at("sending")
+            .at("sent_live") == false,
             "live: and is recorded as not received");
         log.status = 200;
 
@@ -2012,7 +2090,8 @@ test_live_sending(Database &db, const Db_config &config,
         }
         const Db_rows row = db.query("SELECT id, endpoint, received, mpc_id"
             " FROM submission WHERE report_id = ? AND endpoint = 'live' AND"
-            " received = 1", {id});
+            " received = 1 AND url LIKE 'https://minorplanetcenter.net/%'",
+            {id});
         test::check(row.rows.size() == 1 && *row.rows[0][2] == "1" &&
             *row.rows[0][3] == "2026-12-15T04:05:06.789_0000LIVE",
             "live: recorded with the MPC's ID");
@@ -2134,6 +2213,11 @@ test_live_sending(Database &db, const Db_config &config,
         auto got = post(base + "/approve", live_purpose);
         test::check(got && got->status == 200,
             "half rehearsal: the live approval is a record and is given");
+        test::check_eq(*db.one("SELECT url FROM approval WHERE purpose ="
+            " 'live' ORDER BY id DESC LIMIT 1"),
+            std::string("https://minorplanetcenter.net/submit_psv"),
+            "half rehearsal: and names the address a live sending would "
+            "go to, the MPC's");
         got = post(base + "/submit", live_endpoint);
         test::check(refused(got, 409, "stand-in"),
             "half rehearsal: live sending is refused");
@@ -2152,7 +2236,16 @@ test_live_sending(Database &db, const Db_config &config,
             const std::string &body) {
             return client.Post(path, signed_in, body, "application/json");
         };
+        // The live approval above was given for the MPC's own address
+        // and does not serve for the stand-in's.
         auto got = post(base + "/submit", live_endpoint);
+        test::check(refused(got, 409, "has not been approved"),
+            "whole rehearsal: an approval for another address does not "
+            "serve");
+        got = post(base + "/approve", live_purpose);
+        test::check(got && got->status == 200,
+            "whole rehearsal: approved for the stand-in's live address");
+        got = post(base + "/submit", live_endpoint);
         test::check(got && got->status == 200 && log.urls.back() ==
             "http://stand-in.invalid/submit_psv",
             "whole rehearsal: the live sending goes to the stand-in");

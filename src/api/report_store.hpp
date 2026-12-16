@@ -40,6 +40,18 @@
 
 namespace objectica {
 
+// Where this installation's sendings go now: empty for the MPC's own
+// addresses, or a stand-in's root for each (Mpc_config's
+// submit_test_root and submit_live_root). A sending on record counts
+// toward what may be done next only if it went where a sending would go
+// now, so that a rehearsal against a stand-in neither opens nor closes
+// anything for the MPC, nor the other way about.
+struct Send_roots {
+    std::string test_root;
+    std::string live_root;
+};
+
+
 // What building a report needs beside the database.
 struct Report_context {
     Observatory observatory;    // who and what a report names
@@ -81,6 +93,7 @@ std::string reports_json(Database &db);
 // recorded, and under "sending" its approvals, its submissions and the
 // reason, if any, it may not be approved or sent now. Nothing when no
 // report has that id.
-std::optional<std::string> report_json(Database &db, long long id);
+std::optional<std::string> report_json(Database &db, long long id,
+    const Send_roots &roots);
 
 }  // namespace objectica
