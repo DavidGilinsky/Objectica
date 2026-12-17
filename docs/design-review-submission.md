@@ -7,7 +7,7 @@
                  Minor Planet Center, with the decisions still to make and
                  the order of building.
   Created:       2026-12-14
-  Last Modified: 2026-12-15
+  Last Modified: 2026-12-17
   Version:       0.14 (draft; decisions made, steps 1 to 8 of 9 built, step 9 rehearsed against a stand-in)
   License:       GPL-3.0-or-later
 -->
@@ -338,7 +338,9 @@ either lock, as `objectica submit` does today, but still only with
 
 - **The store** is tested against a real MariaDB server. **Observed**: the
   siblings' CI starts a `mariadb:11` service container. Objectica's CI
-  gains the same, and the store's tests run when `OBJ_TEST_DB` names a
+  did the same until Docker Hub refused the image on 2026-12-15 and
+  2026-12-16; it now installs MariaDB from Ubuntu's packages in the job.
+  The store's tests run when `OBJ_TEST_DB` names a
   database the test may create tables in and drop. Without it they skip,
   so the tests still pass on a machine with no server.
 - **Migrations**: each step is tested from an empty database and from the
@@ -436,8 +438,9 @@ says so.
 
 Tests. `tests/store_test.cpp` runs its server tests only when
 `OBJ_TEST_DB` names a database, and refuses one whose name does not end
-in `_test`, since it empties it. CI gives it a `mariadb:11` service
-container. On this machine it ran against a MariaDB 10.11 instance
+in `_test`, since it empties it. CI gave it a `mariadb:11` service
+container at first, and now a MariaDB server installed in the job from
+Ubuntu's packages, reached through its socket. On this machine it ran against a MariaDB 10.11 instance
 started for the purpose in a scratch folder, with its own data folder and
 socket and no network port. 75 of 75 tests pass with a database and
 without one named, and 74 of 74 in a build with neither the database
