@@ -22,6 +22,7 @@
 #include "fits_file.hpp"
 #include "fits_fixture.hpp"
 #include "grappa_fixture.hpp"
+#include "nina_fixture.hpp"
 #include "synth_frame.hpp"
 #include "synth_sky.hpp"
 
@@ -178,5 +179,13 @@ main(int argc, char **argv)
         {pattern, date, number("EXPTIME", "60.0"), number("RA", "80.04"),
         number("DEC", "25.03"), number("FOCALLEN", "500.0"),
         number("XPIXSZ", "3.76"), number("XBINNING", "1")}, {});
+    // An invented N.I.N.A. template, for 'objectica nina'.
+    std::FILE *nina = std::fopen((root + "/nina_template.json").c_str(), "w");
+    if (nina == nullptr) {
+        return 1;
+    }
+    const std::string text = nina_fixture::template_text();
+    std::fwrite(text.data(), 1, text.size(), nina);
+    std::fclose(nina);
     return 0;
 }

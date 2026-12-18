@@ -289,6 +289,18 @@ target_include_directories(obj_report PUBLIC
 target_link_libraries(obj_report PUBLIC obj_core obj_frame obj_orbit
     obj_catalog PRIVATE obj_json PkgConfig::LIBXML2)
 
+# ---- Plan library ----
+# The night's plan in a form the capture program loads: a sequence for
+# N.I.N.A. made from the site's own template, and the time windows of a
+# night's targets.
+add_library(obj_plan STATIC
+    src/plan/night_windows.cpp
+    src/plan/nina_sequence.cpp)
+target_include_directories(obj_plan PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/plan)
+target_link_libraries(obj_plan PUBLIC obj_core obj_frame obj_orbit
+    PRIVATE obj_json)
+
 # ---- Store library ----
 # The MariaDB database behind the review interface: the connection, and
 # the numbered steps that make its tables. Optional; without it every
@@ -336,7 +348,7 @@ endif()
 add_executable(objectica src/cli/objectica.cpp)
 target_link_libraries(objectica PRIVATE obj_core obj_frame obj_calib
     obj_extract obj_catalog obj_solve obj_phot obj_orbit obj_data
-    obj_report)
+    obj_report obj_plan)
 # Where the program looks for its data files: the installed copy first, then
 # the source tree, so a build run in place works without installing.
 target_compile_definitions(objectica PRIVATE
@@ -407,6 +419,18 @@ if(OBJ_BUILD_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/config/ades_values.json
             ${CMAKE_CURRENT_BINARY_DIR})
     endforeach()
+    # The plan library: N.I.N.A. sequences from an invented template; the
+    # site's own only when OBJ_TEST_NINA_TEMPLATE names it.
+    add_executable(nina_sequence_test tests/nina_sequence_test.cpp)
+    target_include_directories(nina_sequence_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(nina_sequence_test PRIVATE obj_plan obj_json)
+    add_test(NAME nina_sequence_test COMMAND nina_sequence_test)
+    add_executable(night_windows_test tests/night_windows_test.cpp)
+    target_include_directories(night_windows_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(night_windows_test PRIVATE obj_plan)
+    add_test(NAME night_windows_test COMMAND night_windows_test)
     # The PNG writer, read back by a reader written apart from it.
     add_executable(png_file_test tests/png_file_test.cpp)
     target_include_directories(png_file_test PRIVATE

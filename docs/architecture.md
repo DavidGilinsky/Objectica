@@ -5,7 +5,7 @@
                  parallel and GPU execution, technology choices, how the
                  project sits beside NightWatcher2, and the build order.
   Created:       2026-12-10
-  Last Modified: 2026-12-14
+  Last Modified: 2026-12-18
   Version:       0.0.1 (draft)
   License:       GPL-3.0-or-later
 -->
@@ -441,7 +441,11 @@ reprocessing the 28 fields already in the archive (R-810), which costs no
 telescope time.
 
 **Output.** A plan is written as a plain list and as a CSV that N.I.N.A.'s
-Target Scheduler plugin imports. No import route into the ASIAir was found
+Target Scheduler plugin imports. Proposed on 2026-12-18 in
+[design-nina-sequences.md](design-nina-sequences.md), not yet decided: a
+N.I.N.A. sequence built from the site's own template in place of that CSV,
+since Target Scheduler chooses when to point and an asteroid's place holds
+only for the time it was computed for. No import route into the ASIAir was found
 beyond a forum statement that it accepts mosaic plans only, so for that device
 the plain list is entered by hand.
 

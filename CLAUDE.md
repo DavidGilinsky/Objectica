@@ -308,6 +308,26 @@ scratch folder, not the server the other tools use. No test or
 fault may make a command connect without an explicit socket or host: the
 example observatory file's `database` section would reach the local
 server.
+Plan export for N.I.N.A. (David's decision of 2026-12-18 to build it
+before milestone 5; design in
+[docs/design-nina-sequences.md](docs/design-nina-sequences.md)):
+`obj_plan` (`src/plan/`). `nina_sequence.cpp` reads the site's template
+sequence, copies its 1 target block once a target (new `$id`s, `$ref`s
+redirected within the copy, closure only in the last block; a time
+source, which N.I.N.A. shares program-wide, held once in the file and
+referred to after, or N.I.N.A. reads the step as Unknown), and checks
+the result against the template field by field and in order, since
+N.I.N.A. turns an entry it cannot read into an "Unknown" placeholder and
+loads on; keep every object's fields in the template's order
+(`ordered_json`). `night_windows.cpp` places the windows and converts to
+the observatory computer's clock through the system's time zone data:
+N.I.N.A.'s times are local clock times with no date. `objectica nina`
+writes `objectica-<date>-application.json` and a `.txt` list into
+`nina.sequence_folder` (an `objectica` folder inside N.I.N.A.'s sequence
+folder) and replaces only a file of its own, asked. It never sends to
+N.I.N.A. or starts anything. Tests use the invented template in
+`tests/nina_fixture.hpp`; the site's own only when
+`OBJ_TEST_NINA_TEMPLATE` names it, and never copied into the repository.
 `objectica --threads <n>` or `OBJECTICA_THREADS` holds a process to that
 many threads (`thread_limit` in `src/core/parallel.cpp`). Measured
 (design-extraction-solving.md, section 10.1): 1 solve kept only 20 of 80

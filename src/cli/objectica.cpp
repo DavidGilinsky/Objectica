@@ -55,6 +55,8 @@
 #include "master.hpp"
 #include "measure.hpp"
 #include "objectica/version.hpp"
+#include "night_windows.hpp"
+#include "nina_sequence.hpp"
 #include "observatory.hpp"
 #include "designation.hpp"
 #include "orbit_file.hpp"
@@ -4534,6 +4536,578 @@ cmd_targets(int argc, char **argv)
     return EXIT_SUCCESS;
 }
 
+// The text of a place for the plain list: RA in hours, minutes and
+// seconds, Dec in degrees, minutes and seconds, as N.I.N.A. holds them.
+std::string
+nina_place_text(double ra_deg, double dec_deg)
+{
+    const objectica::Nina_coordinates c =
+        objectica::nina_coordinates(ra_deg, dec_deg);
+    char text[64];
+    std::snprintf(text, sizeof text, "%02d %02d %06.3f  %c%02d %02d %05.2f",
+        c.ra_hours, c.ra_minutes, c.ra_seconds, c.negative_dec ? '-' : '+',
+        c.dec_degrees, c.dec_minutes, c.dec_seconds);
+    return text;
+}
+
+// "hh:mm" of a clock time.
+std::string
+clock_hm(const objectica::Clock_time &t)
+{
+    char text[16];
+    std::snprintf(text, sizeof text, "%02d:%02d", t.hours, t.minutes);
+    return text;
+}
+
+// Writes `text` to `path` through a file beside it, so a reader never sees
+// half of it. Returns false when it cannot.
+bool
+write_whole_file(const std::string &path, const std::string &text)
+{
+    const std::string part = path + ".part";
+    {
+        std::ofstream out(part, std::ios::binary);
+        out << text;
+        if (!out) {
+            return false;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(part, path, ec);
+    if (ec) {
+        std::filesystem::remove(part, ec);
+        return false;
+    }
+    return true;
+}
+
+// Writes a night's sequence for N.I.N.A. from the site's template: the
+// near-Earth asteroids of a code application, each in a time window of its
+// own, and a plain list of the same plan beside it. The design is
+// docs/design-nina-sequences.md.
+int
+cmd_nina(int argc, char **argv)
+{
+    using namespace objectica;
+    std::string date;
+    std::string site_name;
+    std::string orbits_option;
+    std::string observatory_option;
+    std::string template_option;
+    std::string folder_option;
+    std::string output;
+    std::string zone_option;
+    std::vector<std::string> first;
+    double sun_limit = -12.0;
+    double moon_limit = 30.0;
+    double seeing = 3.0;
+    double trail_widths = 1.0;
+    double preparation = std::nan("");
+    double overhead = 30.0;         // seconds a frame beyond its exposure
+    int frames = 5;
+    bool screen_only = false;
+    bool replace = false;
+    bool dry_run = false;
+    Plan_options options;
+    const auto designations = [](const char *list,
+        std::vector<std::string> &into) {
+        std::istringstream names(list);
+        std::string name;
+        while (std::getline(names, name, ',')) {
+            const auto packed = pack_designation(name);
+            if (!packed) {
+                std::cerr << "objectica nina: '" << name << "' is not a "
+                             "designation of a minor planet\n";
+                return false;
+            }
+            into.push_back(*packed);
+        }
+        return true;
+    };
+    for (int i = 0; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (arg == "-h" || arg == "--help") {
+            std::cout <<
+                "Usage: objectica nina --date <YYYY-MM-DD> [options]\n\n"
+                "Writes the night's sequence for N.I.N.A.: the targets of "
+                "'objectica targets',\neach given a time window of its own, "
+                "in a copy of the target block of the\ntemplate sequence "
+                "the site saved in N.I.N.A. Each block waits for its start\n"
+                "time, images until its end time (or until the template's "
+                "own limits stop it),\nand gives way to the next; only the "
+                "last keeps the template's closure steps.\nA plain list of "
+                "the same plan is written beside it (.txt). Nothing is sent\n"
+                "to N.I.N.A. and nothing is started: a person opens the "
+                "file in N.I.N.A.,\nchecks it and starts it.\n\n"
+                "  --template <file>   the template (nina.template)\n"
+                "  --folder <dir>      where to write (nina.sequence_folder)"
+                "\n"
+                "  -o <file>           the sequence's own path, in place of "
+                "the folder's\n"
+                "                      objectica-<date>-application.json\n"
+                "  --time-zone <zone>  the observatory computer's, as "
+                "Europe/Berlin\n"
+                "                      (nina.time_zone)\n"
+                "  --first <list>      objects placed before the others, as "
+                "433,1036: those\n"
+                "                      needing a second night, as 'report "
+                "--application' names\n"
+                "  --only <list>       only these objects\n"
+                "  --frames <n>        frames each window allows (5)\n"
+                "  --preparation <min> time a window allows before its "
+                "first frame\n"
+                "                      (nina.preparation_minutes, else 20: "
+                "the mount\n"
+                "                      and dome, centering and focusing)\n"
+                "  --overhead <s>      time each frame takes beyond its "
+                "exposure (30)\n"
+                "  --replace           replace a sequence this command "
+                "wrote before\n"
+                "  --dry-run           print the plan and write nothing\n"
+                "  --site, --faintest, --brightest, --altitude, --hours, "
+                "--sun, --moon,\n"
+                "  --seeing, --trail, --screen, --orbits, --observatory: "
+                "as for 'targets'\n";
+            return EXIT_SUCCESS;
+        }
+        if (arg == "--date" && has_value) {
+            date = argv[++i];
+        } else if (arg == "--site" && has_value) {
+            site_name = argv[++i];
+        } else if (arg == "--template" && has_value) {
+            template_option = argv[++i];
+        } else if (arg == "--folder" && has_value) {
+            folder_option = argv[++i];
+        } else if (arg == "-o" && has_value) {
+            output = argv[++i];
+        } else if (arg == "--time-zone" && has_value) {
+            zone_option = argv[++i];
+        } else if (arg == "--first" && has_value) {
+            if (!designations(argv[++i], first)) {
+                return EXIT_FAILURE;
+            }
+        } else if (arg == "--only" && has_value) {
+            if (!designations(argv[++i], options.only)) {
+                return EXIT_FAILURE;
+            }
+        } else if (arg == "--frames" && has_value) {
+            frames = std::atoi(argv[++i]);
+        } else if (arg == "--preparation" && has_value) {
+            preparation = std::atof(argv[++i]);
+        } else if (arg == "--overhead" && has_value) {
+            overhead = std::atof(argv[++i]);
+        } else if (arg == "--faintest" && has_value) {
+            options.faintest_v = std::atof(argv[++i]);
+        } else if (arg == "--brightest" && has_value) {
+            options.brightest_v = std::atof(argv[++i]);
+        } else if (arg == "--altitude" && has_value) {
+            options.least_altitude_deg = std::atof(argv[++i]);
+        } else if (arg == "--hours" && has_value) {
+            options.least_hours = std::atof(argv[++i]);
+        } else if (arg == "--sun" && has_value) {
+            sun_limit = std::atof(argv[++i]);
+        } else if (arg == "--moon" && has_value) {
+            moon_limit = std::atof(argv[++i]);
+        } else if (arg == "--seeing" && has_value) {
+            seeing = std::atof(argv[++i]);
+        } else if (arg == "--trail" && has_value) {
+            trail_widths = std::atof(argv[++i]);
+        } else if (arg == "--all-orbits") {
+            options.near_earth_only = false;
+        } else if (arg == "--unnumbered") {
+            options.numbered_only = false;
+        } else if (arg == "--screen") {
+            screen_only = true;
+        } else if (arg == "--replace") {
+            replace = true;
+        } else if (arg == "--dry-run") {
+            dry_run = true;
+        } else if (arg == "--orbits" && has_value) {
+            orbits_option = argv[++i];
+        } else if (arg == "--observatory" && has_value) {
+            observatory_option = argv[++i];
+        } else {
+            std::cerr << "objectica nina: unknown argument '" << arg
+                      << "'; see 'objectica nina --help'\n";
+            return EXIT_FAILURE;
+        }
+    }
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    if (date.size() != 10 || std::sscanf(date.c_str(), "%4d-%2d-%2d", &year,
+        &month, &day) != 3 || !parse_utc(date + "T12:00:00")) {
+        std::cerr << "objectica nina: give the night as --date YYYY-MM-DD, "
+                     "the date its evening falls on\n";
+        return EXIT_FAILURE;
+    }
+    Observatory obs;
+    const std::string obs_path = find_observatory(observatory_option);
+    if (!obs_path.empty()) {
+        obs = load_observatory(obs_path);
+    }
+    if (std::isnan(preparation)) {
+        preparation = obs.nina.preparation_minutes.value_or(20.0);
+    }
+    if (!(options.faintest_v > options.brightest_v) ||
+        !(options.least_altitude_deg >= 0.0) ||
+        !(options.least_altitude_deg < 90.0) ||
+        !(options.least_hours >= 0.0) || !(sun_limit < 0.0) ||
+        !(sun_limit > -60.0) || !(moon_limit >= 0.0) ||
+        !(moon_limit < 180.0) || !(seeing > 0.0) || !(trail_widths > 0.0) ||
+        frames < 1 || frames > 100 || !(preparation >= 0.0) ||
+        !(preparation <= 120.0) || !(overhead >= 0.0) ||
+        !(overhead <= 600.0)) {
+        std::cerr << "objectica nina: the faintest magnitude must be above "
+                     "the brightest, the altitude from 0 to under 90, the "
+                     "hours not negative, the Sun's limit below 0, the "
+                     "Moon's angle from 0 to under 180, the seeing and the "
+                     "trail above 0, the frames from 1 to 100, the "
+                     "preparation from 0 to 120 minutes and the overhead "
+                     "from 0 to 600 seconds\n";
+        return EXIT_FAILURE;
+    }
+    const std::string template_path = !template_option.empty() ?
+        template_option : obs.nina.template_path;
+    if (template_path.empty()) {
+        std::cerr << "objectica nina: name the template sequence with "
+                     "--template or the observatory file's nina.template\n";
+        return EXIT_FAILURE;
+    }
+    const std::string folder = !folder_option.empty() ? folder_option :
+        obs.nina.sequence_folder;
+    const std::string stem = "objectica-" + date + "-application";
+    const std::string sequence_path = !output.empty() ? output :
+        folder.empty() ? std::string() :
+        (std::filesystem::path(folder) / (stem + ".json")).string();
+    if (sequence_path.empty() && !dry_run) {
+        std::cerr << "objectica nina: name where to write with --folder, "
+                     "the observatory file's nina.sequence_folder, or -o\n";
+        return EXIT_FAILURE;
+    }
+    std::string list_path;
+    if (!sequence_path.empty()) {
+        std::filesystem::path p(sequence_path);
+        list_path = p.replace_extension(".txt").string();
+    }
+    const std::string zone = !zone_option.empty() ? zone_option :
+        obs.nina.time_zone;
+    if (zone.empty()) {
+        std::cerr << "objectica nina: name the observatory computer's time "
+                     "zone with --time-zone or the observatory file's "
+                     "nina.time_zone; N.I.N.A.'s times are its clock times\n";
+        return EXIT_FAILURE;
+    }
+    try {
+        local_time(Utc_time(), zone);
+    } catch (const std::invalid_argument &e) {
+        std::cerr << "objectica nina: " << e.what() << "\n";
+        return EXIT_FAILURE;
+    }
+    // A file already there is replaced only when asked, and only when this
+    // command wrote it.
+    if (!dry_run && std::filesystem::exists(sequence_path)) {
+        bool ours = false;
+        try {
+            std::ifstream in(sequence_path, std::ios::binary);
+            std::stringstream text;
+            text << in.rdbuf();
+            const std::string body = text.str();
+            const std::size_t name_at = body.find("\"Name\": \"objectica-");
+            ours = name_at != std::string::npos && name_at < 400;
+        } catch (const std::exception &) {
+            ours = false;
+        }
+        if (!replace || !ours) {
+            std::cerr << "objectica nina: " << sequence_path << " is there "
+                      << (ours ? "already; --replace replaces it" :
+                          "and was not written by this command; it is left "
+                          "alone") << "\n";
+            return EXIT_FAILURE;
+        }
+    }
+    Nina_template tmpl;
+    {
+        std::ifstream in(template_path, std::ios::binary);
+        if (!in) {
+            std::cerr << "objectica nina: cannot read " << template_path
+                      << "\n";
+            return EXIT_FAILURE;
+        }
+        std::stringstream text;
+        text << in.rdbuf();
+        try {
+            tmpl = read_nina_template(text.str());
+        } catch (const Nina_error &e) {
+            std::cerr << "objectica nina: " << template_path << ": "
+                      << e.what() << "\n";
+            return EXIT_FAILURE;
+        }
+    }
+    const Site *where = nullptr;
+    if (!site_name.empty()) {
+        where = find_site(obs, site_name);
+    } else if (obs.sites.size() == 1) {
+        where = &obs.sites.front();
+    }
+    if (where == nullptr) {
+        std::cerr << "objectica nina: "
+                  << (site_name.empty() ? "the observatory file has " +
+                      std::to_string(obs.sites.size()) + " sites; name 1 "
+                      "with --site" : "no site '" + site_name + "' in the "
+                      "observatory file") << "\n";
+        return EXIT_FAILURE;
+    }
+    Geodetic site;
+    site.east_longitude = where->longitude_deg * k_pi / 180.0;
+    site.latitude = where->latitude_deg * k_pi / 180.0;
+    site.height_m = where->elevation_m;
+    const std::string data_dir = find_data_dir("", obs.data.dir);
+    bool orbits_from_data = false;
+    const std::string orbit_path =
+        find_orbit_file(orbits_option, data_dir, orbits_from_data);
+    if (orbit_path.empty()) {
+        std::cerr << "objectica nina: no orbit file; fetch it with "
+                     "'objectica data fetch orbits' or name it with "
+                     "--orbits\n";
+        return EXIT_FAILURE;
+    }
+    const Leap_table leap = best_leap_table(data_dir);
+    const Utc_time noon = local_noon(site, year, month, day);
+    const Dark_hours dark = dark_hours(site, noon, sun_limit, leap);
+    std::ostringstream list;
+    char line[512];
+    std::snprintf(line, sizeof line, "%-22s%s, at site %s\n", "night of",
+        date.c_str(), where->name.c_str());
+    list << line;
+    if (!dark.any) {
+        std::printf("%s%-22snone: the Sun does not get %.0f degrees below "
+            "the horizon; nothing written\n", list.str().c_str(),
+            "dark hours", -sun_limit);
+        return EXIT_SUCCESS;
+    }
+    const Local_time dark_from = local_time(dark.start, zone);
+    const Local_time dark_to = local_time(dark.end, zone);
+    std::snprintf(line, sizeof line, "%-22s%s to %s UTC (%s to %s %s), "
+        "%.1f hours with the Sun %.0f degrees or more down\n", "dark hours",
+        format_utc(dark.start, 0).c_str(), format_utc(dark.end, 0).c_str(),
+        clock_hm(dark_from.clock).c_str(), clock_hm(dark_to.clock).c_str(),
+        dark_from.zone_abbreviation.c_str(), dark.hours, -sun_limit);
+    list << line;
+    std::snprintf(line, sizeof line, "%-22s%s (target block from '%s'; "
+        "exposures at most %.0f s)\n", "template", template_path.c_str(),
+        tmpl.target_name.c_str(), tmpl.exposure_s);
+    list << line;
+    const Orbit_catalog catalog = orbits_from_data ?
+        load_orbit_catalog(orbit_path, orbit_path + ".objorb") :
+        read_orbit_file(orbit_path);
+    const std::vector<Target> targets =
+        plan_targets(catalog, site, dark, options, leap);
+    std::unique_ptr<Ephemeris> jpl;
+    const std::string planets = data_path(data_dir, "de440.bsp");
+    const std::string asteroids = data_path(data_dir, "sb441-n16.bsp");
+    if (!screen_only && assist_built_in() &&
+        std::filesystem::exists(planets) &&
+        std::filesystem::exists(asteroids)) {
+        jpl = open_assist_ephemeris(planets, asteroids);
+    }
+    // The Moon by the minute, since every window asks about it often.
+    std::map<std::int64_t, Moon_at> moons;
+    const auto moon_at = [&](Utc_time t) -> const Moon_at & {
+        const std::int64_t minute = t.ns / 60000000000LL;
+        auto it = moons.find(minute);
+        if (it == moons.end()) {
+            Utc_time m;
+            m.ns = minute * 60000000000LL;
+            it = moons.emplace(minute, moon_from(*jpl, site, m, leap)).first;
+        }
+        return it->second;
+    };
+    struct Candidate {
+        const Orbit_record *record = nullptr;
+        Elements elements;
+        double exposure = 0.0;
+    };
+    std::vector<Candidate> candidates;
+    std::vector<Window_request> requests;
+    std::vector<std::string> skipped;
+    for (const Target &t : targets) {
+        const Orbit_record &record =
+            catalog.records[static_cast<std::size_t>(t.index)];
+        Candidate c;
+        c.record = &record;
+        c.elements = elements_of(record);
+        c.exposure = std::min(std::floor(exposure_for_trail(
+            t.rate_arcsec_per_min, seeing, trail_widths)), tmpl.exposure_s);
+        if (!(c.exposure >= 1.0)) {
+            skipped.push_back(readable_designation(record) + ": moves too "
+                "fast for an exposure of 1 second");
+            continue;
+        }
+        Window_request r;
+        r.name = readable_designation(record);
+        r.best = t.best;
+        r.hours = t.hours;
+        r.minutes = std::ceil(preparation + frames * (c.exposure +
+            overhead) / 60.0);
+        r.first = std::find(first.begin(), first.end(),
+            std::string(record.packed)) != first.end();
+        const Elements elements = c.elements;
+        const double least = options.least_altitude_deg;
+        const bool moon_known = jpl != nullptr;
+        r.observable = [&, elements, least, moon_known, h = record.h,
+            g = record.g](Utc_time u) {
+            const Sky_prediction p = predict_two_body(elements, h, g,
+                approximate_observer(u, &site, leap));
+            if (altitude_deg(site, u, p.ra_deg, p.dec_deg, leap) < least) {
+                return false;
+            }
+            if (moon_known && moon_limit > 0.0) {
+                const Moon_at &m = moon_at(u);
+                if (m.altitude_deg > 0.0 && sky_separation_deg(p.ra_deg,
+                    p.dec_deg, m.ra_deg, m.dec_deg) < moon_limit) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        candidates.push_back(c);
+        requests.push_back(std::move(r));
+    }
+    for (const std::string &packed : first) {
+        bool found = false;
+        for (const Candidate &c : candidates) {
+            found = found || packed == c.record->packed;
+        }
+        if (!found) {
+            skipped.push_back(packed + ": named first, but not among "
+                "tonight's targets");
+        }
+    }
+    const Window_plan plan = plan_windows(requests, dark.start, dark.end);
+    std::snprintf(line, sizeof line, "%-22s%zu of %zu targets given a "
+        "window; places %s\n", "plan", plan.windows.size(), targets.size(),
+        jpl != nullptr ? "integrated (JPL's files)" : "from two-body "
+        "motion (screening places; JPL's files refine them)");
+    list << line;
+    if (jpl == nullptr) {
+        std::snprintf(line, sizeof line, "%-22snot considered: its place "
+            "comes from JPL's files\n", "Moon");
+        list << line;
+    }
+    std::vector<Sequence_block> blocks;
+    std::snprintf(line, sizeof line, "\n%-3s %-22s %5s  %-11s %-11s  "
+        "%-27s %5s %5s %6s\n", "#", "object", "V", "UTC", "local",
+        "RA (J2000) Dec", "exp", "count", "\"/min");
+    list << line;
+    for (std::size_t k = 0; k < plan.windows.size(); ++k) {
+        const Planned_window &w = plan.windows[k];
+        const Candidate &c = candidates[w.request];
+        const Window_request &r = requests[w.request];
+        const Utc_time middle = add_seconds(w.start,
+            0.5 * seconds_between(w.start, w.end));
+        Sky_prediction place = predict_two_body(c.elements, c.record->h,
+            c.record->g, approximate_observer(middle, &site, leap));
+        Sky_prediction later = predict_two_body(c.elements, c.record->h,
+            c.record->g, approximate_observer(add_seconds(middle, 600.0),
+            &site, leap));
+        if (jpl != nullptr) {
+            try {
+                const Earth_orientation rotation;
+                const Precise_observer now = precise_observer(*jpl, middle,
+                    &site, leap, rotation);
+                const Precise_observer then = precise_observer(*jpl,
+                    add_seconds(middle, 600.0), &site, leap, rotation);
+                const Orbit_start start = orbit_start(*jpl, c.elements);
+                Orbit_start arrived;
+                place = predict_precise(*jpl, start, now, c.record->h,
+                    c.record->g, &arrived);
+                later = predict_precise(*jpl, arrived, then, c.record->h,
+                    c.record->g);
+            } catch (const std::exception &) {
+                // An orbit the integration cannot follow keeps its
+                // screening place.
+            }
+        }
+        double rate = 0.0;
+        double pa = 0.0;
+        sky_motion(place, later, 10.0, rate, pa);
+        Sequence_block b;
+        b.name = r.name;
+        b.ra_deg = place.ra_deg;
+        b.dec_deg = place.dec_deg;
+        b.start = local_time(w.start, zone).clock;
+        b.end = local_time(w.end, zone).clock;
+        b.exposure_s = c.exposure;
+        b.count = static_cast<int>(std::ceil(r.minutes * 60.0 /
+            c.exposure));
+        blocks.push_back(b);
+        char utc_window[32];
+        std::snprintf(utc_window, sizeof utc_window, "%s-%s",
+            format_utc(w.start, 0).substr(11, 5).c_str(),
+            format_utc(w.end, 0).substr(11, 5).c_str());
+        const std::string local_window = clock_hm(b.start) + "-" +
+            clock_hm(b.end);
+        std::snprintf(line, sizeof line, "%-3zu %-22s %5.1f  %-11s %-11s  "
+            "%-27s %5.0f %5d %6.2f%s\n", k + 1, r.name.c_str(),
+            place.v_mag, utc_window, local_window.c_str(),
+            nina_place_text(b.ra_deg, b.dec_deg).c_str(), b.exposure_s,
+            b.count, rate, r.first ? "  first" : "");
+        list << line;
+    }
+    if (!plan.left_out.empty() || !skipped.empty()) {
+        list << "\nleft out:\n";
+        for (const auto &l : plan.left_out) {
+            list << "  " << requests[l.first].name << ": " << l.second
+                 << "\n";
+        }
+        for (const std::string &s : skipped) {
+            list << "  " << s << "\n";
+        }
+    }
+    std::snprintf(line, sizeof line, "\nEach window allows %.0f minutes "
+        "before its first frame and %d frames of the\nexposure shown plus "
+        "%.0f s each. UTC and local times are the window's start and\nend; "
+        "local is the observatory computer's clock (%s), which N.I.N.A. "
+        "reads.\nexp: seconds, the longest that trails the object %.3g "
+        "star width%s of %.3g\narcseconds, and no longer than the "
+        "template's; \"/min: the motion at the\nwindow's middle, where the "
+        "place is computed.\n", preparation, frames, overhead,
+        zone.c_str(), trail_widths, trail_widths == 1.0 ? "" : "s",
+        seeing);
+    list << line;
+    std::cout << list.str();
+    if (blocks.empty()) {
+        std::printf("%-22snothing: no target was given a window\n",
+            "written");
+        return EXIT_SUCCESS;
+    }
+    std::string text;
+    try {
+        text = write_nina_sequence(tmpl, stem, blocks);
+    } catch (const Nina_error &e) {
+        std::cerr << "objectica nina: " << e.what() << "\n";
+        return EXIT_FAILURE;
+    }
+    if (dry_run) {
+        std::printf("%-22snothing (--dry-run); the sequence would be %zu "
+            "bytes\n", "written", text.size());
+        return EXIT_SUCCESS;
+    }
+    if (!write_whole_file(sequence_path, text) ||
+        !write_whole_file(list_path, list.str())) {
+        std::cerr << "objectica nina: cannot write " << sequence_path
+                  << " or " << list_path << "\n";
+        return EXIT_FAILURE;
+    }
+    std::printf("%-22s%s and %s\n", "written", sequence_path.c_str(),
+        list_path.c_str());
+    std::printf("%-22snothing; open the sequence in N.I.N.A., check it "
+        "against the list, and start it\n", "sent");
+    return EXIT_SUCCESS;
+}
+
 // Posts a report to the Minor Planet Center's test endpoint, or rehearses
 // doing so. Nothing leaves without --send, and nothing can go to the live
 // endpoints: they are not in the program.
@@ -7801,6 +8375,8 @@ const Command k_commands[] = {
         "field", cmd_known},
     {"targets", "list the near-Earth asteroids a site can observe on a "
         "night", cmd_targets},
+    {"nina", "write a night's sequence for N.I.N.A. from the site's "
+        "template", cmd_nina},
     {"report", "write measured positions as a report for the Minor Planet "
         "Center (ADES) and check it", cmd_report},
     {"submit", "post a report to the Minor Planet Center's test endpoint, "

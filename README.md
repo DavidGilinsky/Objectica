@@ -5,7 +5,7 @@
                  architecture summary, requirements summary, current
                  status, what each command does, building, the documents.
   Created:       2026-12-10
-  Last Modified: 2026-12-15
+  Last Modified: 2026-12-18
   Version:       0.3.0
   License:       GPL-3.0-or-later
 -->
@@ -135,7 +135,9 @@ Four detection paths, built in this order:
   the requirements found no support for frequent new discoveries with a small
   telescope, since professional surveys now reach far fainter along the
   ecliptic. Follow-up work and reprocessing the archive come first.
-- Plans exported as a plain list and as a CSV for N.I.N.A.'s Target Scheduler.
+- Plans written as a plain list and as a N.I.N.A. sequence made from the
+  site's own template, 1 time window an object (built for the code
+  application's targets).
 
 ### Review and reporting
 
@@ -323,6 +325,7 @@ The commands, in the order a night goes through them:
 
 ```sh
 objectica targets --date 2026-12-12          # what to observe that night
+objectica nina --date 2026-12-12             # the same, as a N.I.N.A. sequence
 objectica solve -o night/f1.sky.fits f1.fits # per frame: sources, plate solution, magnitudes
 objectica known --measure --frames frames/ -o night.known.fits night/*.sky.fits
 objectica report -o night night.known.fits   # night.xml and night.psv, checked twice
@@ -425,6 +428,19 @@ horizon's obstructions and how crowded a field is are not considered.
 For a code application, `report --application` says where each object
 stands toward the 10 needed and names those that need their second
 night, and `targets --only` plans that night for them.
+
+**A sequence for N.I.N.A.** `nina --date <night>` gives each of those
+targets a time window of its own and writes the night as a N.I.N.A.
+sequence, made from a template sequence the site saved in N.I.N.A.: 1
+copy of its target block an object, each waiting for its start time,
+imaging until its end time, and pointed at the object's place for the
+middle of its window. Only the last block keeps the template's closure
+steps, so the telescope parks once. A plain list of the plan goes beside
+it. Nothing is sent to N.I.N.A. or started; a person opens the file and
+starts it. `--first` puts the objects that need a second night ahead of
+the rest. The file is checked against the template, field by field,
+before it is written, because N.I.N.A. loads a faulty file without
+complaint. Not yet loaded in N.I.N.A.
 
 **The MPC's API** is off unless you turn it on in the observatory file.
 With it on, `known --measure --mpc-orbits` takes each orbit from the API
@@ -738,7 +754,7 @@ it holds, or 1 object's orbit.
 The `objectica known` command lists the catalogued minor planets
 predicted in a frame's field, and with `--measure` finds them among a
 night's solved tables and reports their residuals. `objectica targets`
-plans a night, `objectica report` writes and checks the report, and
+plans a night, `objectica nina` writes that plan as a N.I.N.A. sequence, `objectica report` writes and checks the report, and
 `objectica submit` rehearses or posts it to the MPC's test endpoint. The
 [Status](#status) section describes these 4 with what each has measured.
 
@@ -784,6 +800,9 @@ review:
   step measured.
 - [docs/design-extraction-solving.md](docs/design-extraction-solving.md):
   the design of milestone 2, with its decisions and build steps.
+- [docs/design-nina-sequences.md](docs/design-nina-sequences.md): how a
+  night's plan becomes a N.I.N.A. sequence, from what N.I.N.A.'s source
+  and the site's own sequences show of the format.
 - [docs/design-review-submission.md](docs/design-review-submission.md):
   the design of milestone 4 (the database, the review interface, approval
   and submission), a first draft with nothing built.

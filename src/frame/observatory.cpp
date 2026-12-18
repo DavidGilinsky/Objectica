@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 #include "observatory.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -168,6 +169,21 @@ parse_observatory(const std::string &json_text)
                 !(*obs.mpc.orbit_max_age_days >= 0.0)) {
                 throw std::runtime_error(
                     "mpc: orbit_max_age_days must not be negative");
+            }
+        }
+        if (root.contains("nina")) {
+            const Json &n = root.at("nina");
+            obs.nina.template_path = n.value("template", std::string());
+            obs.nina.sequence_folder =
+                n.value("sequence_folder", std::string());
+            obs.nina.time_zone = n.value("time_zone", std::string());
+            obs.nina.preparation_minutes =
+                optional_number(n, "preparation_minutes");
+            obs.nina.api = n.value("api", std::string());
+            if (obs.nina.preparation_minutes &&
+                !(*obs.nina.preparation_minutes >= 0.0)) {
+                throw std::runtime_error(
+                    "nina: preparation_minutes must not be negative");
             }
         }
         if (root.contains("database")) {
@@ -348,13 +364,19 @@ find_rig(const Observatory &obs, const std::string &name)
 }
 
 // Matches the folders between a root and the file name to the layout's levels,
-// in order, and returns what the first root that fits captured. Folders below
-// the last level are not looked at.
+// in order, and returns what the longest root that fits captured, so a root
+// inside another (lights/MPC inside lights) is read as itself and its name
+// is not taken for a level. Folders below the last level are not looked at.
 Path_facts
 read_archive_path(const Archive_layout &layout, const std::string &path)
 {
     Path_facts none;
-    for (std::string root : layout.roots) {
+    std::vector<std::string> roots = layout.roots;
+    std::stable_sort(roots.begin(), roots.end(), [](const std::string &a,
+        const std::string &b) {
+        return a.size() > b.size();
+    });
+    for (std::string root : roots) {
         while (root.size() > 1 && root.back() == '/') {
             root.pop_back();
         }
