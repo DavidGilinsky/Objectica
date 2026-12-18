@@ -154,6 +154,21 @@ struct Mpc_config {
     std::string submission_status_url;
 };
 
+// N.I.N.A., the capture program: where the site's template sequence is,
+// where a night's sequences go, and the clock N.I.N.A. reads its times
+// from. A sequence's times are clock times on the observatory computer,
+// with no date and no zone (docs/design-nina-sequences.md, section 3).
+struct Nina_config {
+    std::string template_path;      // "template": the site's own sequence
+    std::string sequence_folder;    // where sequences are written
+    std::string time_zone;          // the observatory computer's, as an
+                                    // IANA name
+    // Time allowed in a window before its first exposure: slewing,
+    // centering, focusing, guiding. Unset for the command's default.
+    std::optional<double> preparation_minutes;
+    std::string api;                // the Advanced API's address; unused
+};
+
 // Where Objectica's database is. Everything here is the installation's
 // own; nothing is compiled in. The password is not in this file: it comes
 // from the environment variable OBJECTICA_DB_PASSWORD, or from the file
@@ -192,6 +207,7 @@ struct Observatory {
     Archive_layout archive;
     Report_config report;
     Mpc_config mpc;
+    Nina_config nina;
     Database_config database;
     Catalog_config catalog;
     Data_config data;

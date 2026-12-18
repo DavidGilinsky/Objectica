@@ -1190,6 +1190,53 @@ run(fail "no site 'Elsewhere'" ${TARGETS} --date 2026-11-03 --site Elsewhere)
 run(fail "the faintest magnitude must be above the brightest" ${TARGETS}
     --date 2026-11-03 --faintest 10)
 run(fail "unknown argument" ${TARGETS} --date 2026-11-03 --moon)
+# A night's sequence for N.I.N.A. from the invented template: object 7 is
+# given 1 window; its exposure is the 196 seconds above, under the
+# template's 300; its window is 20 minutes of preparation and 5 frames of
+# 196 + 30 seconds, 39 minutes, and asks for 12 frames.
+set(NINA ${OBJECTICA} nina --observatory ${WORK}/obs_made.json
+    --orbits ${WORK}/orbits.dat --screen --all-orbits --brightest 5
+    --faintest 12 --template ${WORK}/nina_template.json --time-zone UTC)
+file(REMOVE_RECURSE ${WORK}/nina)
+file(MAKE_DIRECTORY ${WORK}/nina)
+run(0 "Usage: objectica nina" ${OBJECTICA} nina --help)
+run(fail "give the night as --date" ${NINA})
+run(fail "name the template sequence" ${OBJECTICA} nina
+    --observatory ${WORK}/obs_made.json --date 2026-11-03)
+run(fail "is not a time zone" ${NINA} --date 2026-11-03
+    --time-zone Nowhere/Atlantis --dry-run)
+run(fail "the frames from 1 to 100" ${NINA} --date 2026-11-03 --frames 0)
+run(fail "name where to write" ${NINA} --date 2026-11-03)
+run(fail "is not a designation" ${NINA} --date 2026-11-03 --first seven)
+run(0 "1 of 1 targets given a window" ${NINA} --date 2026-11-03 --dry-run)
+run(0 "  196    12" ${NINA} --date 2026-11-03 --dry-run)
+run(0 "written               nothing (--dry-run)" ${NINA} --date 2026-11-03
+    --dry-run --folder ${WORK}/nina)
+if(EXISTS ${WORK}/nina/objectica-2026-11-03-application.json)
+    message(FATAL_ERROR "nina --dry-run wrote a sequence")
+endif()
+run(0 "written               ${WORK}/nina/objectica-2026-11-03-application.json"
+    ${NINA} --date 2026-11-03 --folder ${WORK}/nina)
+if(NOT EXISTS ${WORK}/nina/objectica-2026-11-03-application.txt)
+    message(FATAL_ERROR "nina wrote no plain list")
+endif()
+file(READ ${WORK}/nina/objectica-2026-11-03-application.json nina_text)
+string(FIND "${nina_text}" "\"TargetName\": \"(7)\"" nina_at)
+if(nina_at EQUAL -1)
+    message(FATAL_ERROR "the sequence has no block for object 7")
+endif()
+run(fail "is there already; --replace replaces it" ${NINA} --date 2026-11-03
+    --folder ${WORK}/nina)
+run(0 "written" ${NINA} --date 2026-11-03 --folder ${WORK}/nina --replace)
+file(WRITE ${WORK}/nina/foreign.json "{\"Name\": \"my own sequence\"}")
+run(fail "was not written by this command" ${NINA} --date 2026-11-03
+    -o ${WORK}/nina/foreign.json --replace)
+file(READ ${WORK}/nina/foreign.json foreign_text)
+if(NOT foreign_text STREQUAL "{\"Name\": \"my own sequence\"}")
+    message(FATAL_ERROR "nina changed a file it did not write")
+endif()
+run(0 "0 of 0 targets given a window" ${NINA} --date 2026-11-03 --dry-run
+    --only 123)
 run(fail "give KNOWN tables" ${OBJECTICA} report)
 run(fail "give KNOWN tables" ${OBJECTICA} report ${WORK}/hand.psv)
 run(fail "cannot be read" ${REPORT} --check ${WORK}/no_such_report.psv)

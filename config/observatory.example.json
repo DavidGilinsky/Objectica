@@ -34,6 +34,13 @@
     "submit_live_root": "",
     "submission_status_url": ""
   },
+  "nina_about": "Optional. For 'objectica sequence', which writes a night's sequence for N.I.N.A. from a template you saved in N.I.N.A.: 1 target block holding a 'Wait for time' in its preparation and a 'Loop until time' in its imaging part. template is that file; sequence_folder is where sequences are written (a folder of their own inside N.I.N.A.'s sequence folder keeps them apart); time_zone is the observatory computer's, as an IANA name, since N.I.N.A.'s times are its local clock times; preparation_minutes is the time each window allows before its first exposure.",
+  "nina": {
+    "template": "",
+    "sequence_folder": "",
+    "time_zone": "UTC",
+    "preparation_minutes": 20
+  },
   "database_about": "Optional until you use the review interface (milestone 4). Where Objectica's own MariaDB database is: a socket path, or a host and port, the database's name (objectica when empty) and the user. No password goes in this file: set the environment variable OBJECTICA_DB_PASSWORD, or name in password_file a file that holds it and that only you can read. 'objectica db init' makes the tables.",
   "database": {
     "host": "",

@@ -311,6 +311,27 @@ main()
         bad_age = true;
     }
     test::check(bad_age, "a negative age is refused");
+    // N.I.N.A.'s section: nothing assumed when absent.
+    const Observatory no_nina = parse_observatory("{}");
+    test::check(no_nina.nina.template_path.empty() &&
+        no_nina.nina.sequence_folder.empty() &&
+        no_nina.nina.time_zone.empty() &&
+        !no_nina.nina.preparation_minutes, "no nina section, nothing set");
+    const Observatory with_nina = parse_observatory("{\"nina\": "
+        "{\"template\": \"/t/x.json\", \"sequence_folder\": \"/t/seq\", "
+        "\"time_zone\": \"Europe/Berlin\", \"preparation_minutes\": 12}}");
+    test::check(with_nina.nina.template_path == "/t/x.json" &&
+        with_nina.nina.sequence_folder == "/t/seq" &&
+        with_nina.nina.time_zone == "Europe/Berlin" &&
+        with_nina.nina.preparation_minutes.value_or(0.0) == 12.0,
+        "the nina section is read");
+    bool bad_preparation = false;
+    try {
+        parse_observatory("{\"nina\": {\"preparation_minutes\": -1}}");
+    } catch (const std::runtime_error &) {
+        bad_preparation = true;
+    }
+    test::check(bad_preparation, "a negative preparation time is refused");
     // The report section and a rig's telescope. Nothing is assumed when
     // they are absent.
     const Observatory no_report = parse_observatory(

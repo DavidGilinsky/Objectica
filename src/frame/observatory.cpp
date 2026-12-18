@@ -170,6 +170,21 @@ parse_observatory(const std::string &json_text)
                     "mpc: orbit_max_age_days must not be negative");
             }
         }
+        if (root.contains("nina")) {
+            const Json &n = root.at("nina");
+            obs.nina.template_path = n.value("template", std::string());
+            obs.nina.sequence_folder =
+                n.value("sequence_folder", std::string());
+            obs.nina.time_zone = n.value("time_zone", std::string());
+            obs.nina.preparation_minutes =
+                optional_number(n, "preparation_minutes");
+            obs.nina.api = n.value("api", std::string());
+            if (obs.nina.preparation_minutes &&
+                !(*obs.nina.preparation_minutes >= 0.0)) {
+                throw std::runtime_error(
+                    "nina: preparation_minutes must not be negative");
+            }
+        }
         if (root.contains("database")) {
             const Json &d = root.at("database");
             obs.database.present = true;
