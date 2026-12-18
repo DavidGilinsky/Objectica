@@ -87,7 +87,8 @@ function clock(utc) {
 }
 
 // Asks the server for JSON. Throws an Error carrying the server's own
-// words when the answer is not a success.
+// words, and the answer's status as its `status`, when the answer is not a
+// success.
 async function ask(path) {
     const answer = await fetch(path, {headers: {Accept: 'application/json'}});
     let body = null;
@@ -97,8 +98,10 @@ async function ask(path) {
         body = null;
     }
     if (!answer.ok) {
-        throw new Error(body && body.error ? body.error
+        const failure = new Error(body && body.error ? body.error
             : 'the server answered ' + answer.status);
+        failure.status = answer.status;
+        throw failure;
     }
     return body;
 }
@@ -175,6 +178,7 @@ function drawAccount() {
                 password: password.value});
             signedIn = answer.user;
             drawAccount();
+            showVersion();
             route();
         } catch (failure) {
             password.value = '';
@@ -1652,16 +1656,30 @@ async function route() {
         }
     } catch (failure) {
         trail([]);
+        // From another machine every page needs a signed-in user.
+        if (failure.status === 401 && !signedIn) {
+            show(el('h1', {text: 'Sign in to continue'}),
+                el('p', {text: 'This server is being reached from another '
+                    + 'machine, so every page needs a signed-in user. Use '
+                    + 'the form at the top right.'}));
+            return;
+        }
         show(el('h1', {text: 'That could not be shown'}),
             el('p', {class: 'notice bad', text: failure.message}),
             el('p', {}, el('a', {href: '#/', text: 'Back to the nights'})));
     }
 }
 
+// Puts the program's version in the footer. From another machine it is
+// answered only once signed in, so it is asked again then.
+function showVersion() {
+    ask('/api/health').then(health => {
+        document.getElementById('version').textContent = health.program;
+    }).catch(() => {});
+}
+
 window.addEventListener('hashchange', route);
-ask('/api/health').then(health => {
-    document.getElementById('version').textContent = health.program;
-}).catch(() => {});
+showVersion();
 // Who is signed in is asked once, before the first view is shown.
 ask('/api/session').then(session => {
     signedIn = session.user;

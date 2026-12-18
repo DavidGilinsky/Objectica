@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -26,6 +27,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "accounts.hpp"
 #include "api_queries.hpp"
@@ -38,6 +40,10 @@
 #include "migrations.hpp"
 #include "night_store.hpp"
 #include "png_file.hpp"
+#include "sha256.hpp"
+#ifdef OBJ_WITH_TLS
+#include "tls.hpp"
+#endif
 #include "projection.hpp"
 #include "observatory.hpp"
 #include "report_store.hpp"
@@ -219,6 +225,351 @@ test_without_database()
     }
     test::check(threw, "bind: a port in use is an error");
 }
+
+// Which clients count as this machine, which paths another machine may
+// have without a session, and which Host names the LAN may use.
+void
+test_lan_rules()
+{
+    for (const char *ok : {"127.0.0.1", "127.9.8.7", "::1",
+        "::ffff:127.0.0.1"}) {
+        test::check(is_loopback_client(ok),
+            std::string("loopback client: ") + ok);
+    }
+    for (const char *no : {"192.168.1.5", "10.0.0.1", "::ffff:10.0.0.1",
+        "fe80::1", "", "127.evil", "::", "0.0.0.0", "1127.0.0.1"}) {
+        test::check(!is_loopback_client(no),
+            std::string("not a loopback client: '") + no + "'");
+    }
+    for (const char *open : {"/", "/index.html", "/app.css", "/app.js",
+        "/favicon.ico", "/api/session", "/api/login"}) {
+        test::check(open_without_login(open),
+            std::string("open without login: ") + open);
+    }
+    for (const char *closed : {"/api/nights", "/api/health",
+        "/api/logout", "/api/review", "/api/frames/1/cutout",
+        "/CHECKLIST.md", "/app.js.map", "/index.htm", "", "/api/login/x"}) {
+        test::check(!open_without_login(closed),
+            std::string("needs a login: '") + closed + "'");
+    }
+    const std::vector<std::string> names = {"observatory-pc",
+        "192.168.0.10", "fd00::5"};
+    for (const char *ok : {"observatory-pc", "observatory-pc:8765",
+        "192.168.0.10:8765", "[fd00::5]:8765", "[fd00::5]", "localhost:8765",
+        "127.0.0.1"}) {
+        test::check(host_allowed(ok, 8765, names),
+            std::string("LAN host: ") + ok);
+    }
+    for (const char *no : {"observatory-pc:80", "fd00::5", "fd00::5:8765",
+        "evil.example:8765", "192.168.0.11:8765", "observatory-pc.evil",
+        ""}) {
+        test::check(!host_allowed(no, 8765, names),
+            std::string("LAN host refused: '") + no + "'");
+    }
+    test::check(!host_allowed("observatory-pc:8765", 8765),
+        "a LAN name is refused when none was given");
+}
+
+#ifdef OBJ_WITH_TLS
+// The bytes of a base64 text, ignoring line breaks. Written here so that
+// the fingerprint check shares no code with OpenSSL.
+std::string
+from_base64(const std::string &text)
+{
+    const std::string alphabet =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    unsigned int bits = 0;
+    int count = 0;
+    for (char c : text) {
+        const std::size_t at = alphabet.find(c);
+        if (at == std::string::npos) {
+            continue;
+        }
+        bits = (bits << 6) | static_cast<unsigned int>(at);
+        count += 6;
+        if (count >= 8) {
+            count -= 8;
+            out += static_cast<char>((bits >> count) & 0xFF);
+        }
+    }
+    return out;
+}
+
+// The SHA-256 of a PEM certificate's DER bytes, as browsers write it,
+// taken with Objectica's own SHA-256.
+std::string
+fingerprint_by_hand(const std::string &cert_path)
+{
+    std::ifstream in(cert_path);
+    std::stringstream all;
+    all << in.rdbuf();
+    const std::string pem = all.str();
+    const std::string begin = "-----BEGIN CERTIFICATE-----";
+    const std::size_t from = pem.find(begin);
+    const std::size_t to = pem.find("-----END CERTIFICATE-----");
+    if (from == std::string::npos || to == std::string::npos) {
+        return std::string();
+    }
+    const std::string der = from_base64(pem.substr(from + begin.size(),
+        to - from - begin.size()));
+    Sha256 sha;
+    sha.add(der.data(), der.size());
+    const std::string hex = sha.hex();
+    std::string out;
+    for (std::size_t i = 0; i < hex.size(); i += 2) {
+        out += (i == 0 ? "" : ":");
+        out += static_cast<char>(std::toupper(hex[i]));
+        out += static_cast<char>(std::toupper(hex[i + 1]));
+    }
+    return out;
+}
+
+// Whether ensure_certificate throws for these arguments.
+bool
+certificate_refused(const std::string &folder,
+    const std::vector<std::string> &names, int days = 825)
+{
+    try {
+        ensure_certificate(folder, names, days);
+    } catch (const std::runtime_error &) {
+        return true;
+    }
+    return false;
+}
+
+// The certificate is made once with the names asked for, its key is
+// readable by its owner only, its fingerprint is the SHA-256 of its bytes,
+// it is kept on the next call, and bad arguments are refused.
+void
+test_certificate(const std::string &work)
+{
+    namespace fs = std::filesystem;
+    const std::string folder = work + "/tls_certificate_test";
+    fs::remove_all(folder);
+    const std::vector<std::string> names = {"observatory-pc",
+        "192.168.0.10", "fd00::5", "localhost", "127.0.0.1"};
+    const Certificate_state made = ensure_certificate(folder, names);
+    test::check(made.made, "certificate: made the first time");
+    test::check(made.names == names, "certificate: names as asked");
+    test::check_eq(made.fingerprint, fingerprint_by_hand(made.files.cert),
+        "certificate: the fingerprint is the SHA-256 of its bytes");
+    test::check_eq(made.fingerprint.size(), std::size_t(95),
+        "certificate: 32 pairs of hex digits with colons");
+    const fs::perms mode = fs::status(made.files.key).permissions();
+    test::check((mode & (fs::perms::group_all | fs::perms::others_all)) ==
+        fs::perms::none, "certificate: the key is its owner's only");
+    test::check_eq(certificate_fingerprint(made.files.cert),
+        made.fingerprint, "certificate: the fingerprint read again");
+
+    const Certificate_state kept = ensure_certificate(folder,
+        {"another-name"});
+    test::check(!kept.made, "certificate: kept the second time");
+    test::check_eq(kept.fingerprint, made.fingerprint,
+        "certificate: the same one kept");
+    test::check(kept.names == names,
+        "certificate: a kept one keeps its own names");
+
+    fs::remove(made.files.cert);
+    test::check(certificate_refused(folder, names),
+        "certificate: a key without its certificate is refused");
+    test::check(fs::exists(made.files.key),
+        "certificate: and the key is left alone");
+
+    const std::string fresh = work + "/tls_certificate_bad";
+    fs::remove_all(fresh);
+    test::check(certificate_refused(fresh, {}), "certificate: no names");
+    test::check(certificate_refused(fresh, {"bad name"}),
+        "certificate: a name with a space");
+    test::check(certificate_refused(fresh, {"a..b"}),
+        "certificate: an empty label");
+    test::check(certificate_refused(fresh, {"ok-name"}, 0),
+        "certificate: valid 0 days");
+    test::check(!fs::exists(fresh + "/objectica-key.pem"),
+        "certificate: nothing written when refused");
+
+    test::check(is_wildcard_address("0.0.0.0") && is_wildcard_address("::"),
+        "wildcard addresses");
+    test::check(!is_wildcard_address("127.0.0.1") &&
+        !is_wildcard_address("192.168.0.10"), "not wildcard addresses");
+    const std::vector<std::string> one = machine_names("10.1.2.3");
+    test::check(!one.empty() && one.back() == "10.1.2.3",
+        "machine names: the bound address last");
+    for (const std::string &name : machine_names("::")) {
+        test::check(name.rfind("127.", 0) != 0 && name != "::1" &&
+            name.rfind("fe80", 0) != 0,
+            "machine names: no loopback or link-local: " + name);
+    }
+}
+
+// A server speaking HTTPS, in a thread of its own until the object goes
+// away.
+struct Running_tls {
+    Review_server server;
+    int port = 0;
+    std::thread thread;
+    // Binds `address` with the certificate and key, accepting `names` as
+    // Host, and starts serving.
+    Running_tls(std::function<std::unique_ptr<Database>()> open,
+        const Tls_files &files, const std::string &address,
+        const std::vector<std::string> &names, const std::string &web)
+        : server(std::move(open), "objectica test")
+    {
+        if (!web.empty()) {
+            server.set_pages(web);
+        }
+        server.set_tls(files.cert, files.key, names);
+        port = server.bind(address, 0);
+        thread = std::thread([this] {
+            server.serve();
+        });
+        httplib::SSLClient client(address, port);
+        client.enable_server_certificate_verification(false);
+        for (int i = 0; i < 200; ++i) {
+            if (client.Get("/api/session")) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+    // Stops the server and waits for its thread.
+    ~Running_tls()
+    {
+        server.stop();
+        thread.join();
+    }
+};
+
+// Over HTTPS: from this machine reading needs no login, the Origin must
+// be https, and the cookie is Secure. From another address (this machine's
+// own LAN address, so nothing leaves it) every page but the sign-in needs
+// a session, and a plain HTTP request gets no answer.
+void
+test_lan_access(Database &db, const Db_config &config,
+    const std::string &work, const std::string &web)
+{
+    db.execute("DELETE FROM user");
+    add_user(db, "lan-user", "a password for the lan", 1000);
+    const auto open = [config] {
+        return std::make_unique<Database>(config);
+    };
+    const std::string folder = work + "/tls_lan_test";
+    std::filesystem::remove_all(folder);
+    std::string lan;
+    for (const std::string &name : machine_names("0.0.0.0")) {
+        if (lan.empty() &&
+            name.find_first_not_of("0123456789.") == std::string::npos) {
+            lan = name;
+        }
+    }
+    std::vector<std::string> cert_names = {"localhost", "127.0.0.1"};
+    if (!lan.empty()) {
+        cert_names.push_back(lan);
+    }
+    const Tls_files files = ensure_certificate(folder, cert_names).files;
+    const std::string login =
+        "{\"user\":\"lan-user\",\"password\":\"a password for the lan\"}";
+
+    {
+        Running_tls running(open, files, "127.0.0.1", {}, web);
+        httplib::SSLClient client("127.0.0.1", running.port);
+        client.enable_server_certificate_verification(false);
+        auto got = client.Get("/api/nights");
+        test::check(got && got->status == 200,
+            "TLS on loopback: reading needs no login");
+        // A client that trusts this certificate and checks the name it
+        // asked for against it: 127.0.0.1 must be in it as an address.
+        httplib::SSLClient checked("127.0.0.1", running.port);
+        checked.set_ca_cert_path(files.cert.c_str());
+        checked.enable_server_certificate_verification(true);
+        got = checked.Get("/api/session");
+        test::check(got && got->status == 200,
+            "TLS: the certificate verifies for 127.0.0.1");
+        const std::string port = std::to_string(running.port);
+        got = client.Post("/api/login", httplib::Headers{
+            {"X-Objectica-Request", "1"},
+            {"Origin", "http://127.0.0.1:" + port}}, login,
+            "application/json");
+        test::check(got && got->status == 403,
+            "TLS: an http Origin is not this server's own");
+        got = client.Post("/api/login", httplib::Headers{
+            {"X-Objectica-Request", "1"},
+            {"Origin", "https://127.0.0.1:" + port}}, login,
+            "application/json");
+        test::check(got && got->status == 200, "TLS: an https Origin passes");
+        test::check(got && got->get_header_value("Set-Cookie").find(
+            "Secure") != std::string::npos, "TLS: the cookie is Secure");
+
+        httplib::Client plain("127.0.0.1", running.port);
+        plain.set_connection_timeout(2, 0);
+        plain.set_read_timeout(2, 0);
+        got = plain.Get("/api/nights");
+        test::check(!got || got->status != 200,
+            "TLS: plain HTTP gets no answer");
+    }
+
+    if (lan.empty()) {
+        std::printf("api_test: this machine has no IPv4 address but the "
+            "loopback; the test of another machine's access was "
+            "skipped\n");
+        return;
+    }
+    Running_tls running(open, files, lan, {lan}, web);
+    httplib::SSLClient client(lan, running.port);
+    client.enable_server_certificate_verification(false);
+    const std::string own = "https://" + lan + ":" +
+        std::to_string(running.port);
+    for (const char *path : {"/api/nights", "/api/health",
+        "/api/frames/1/cutout?ra=1&dec=1", "/CHECKLIST.md"}) {
+        auto got = client.Get(path);
+        test::check(got && got->status == 401,
+            std::string("LAN, signed out: 401 for ") + path);
+    }
+    auto got = client.Get("/api/session");
+    test::check(got && got->status == 200 &&
+        Json::parse(got->body).at("user").is_null(),
+        "LAN, signed out: who is signed in may be asked");
+    if (!web.empty()) {
+        for (const char *path : {"/", "/app.js", "/app.css"}) {
+            got = client.Get(path);
+            test::check(got && got->status == 200,
+                std::string("LAN, signed out: the page itself, ") + path);
+        }
+    }
+    got = client.Get("/api/nights", httplib::Headers{{"Cookie",
+        "objectica_session=not-a-token"}});
+    test::check(got && got->status == 401,
+        "LAN: a cookie that is no token is still refused");
+    got = client.Get("/api/session", httplib::Headers{{"Host",
+        "evil.example"}});
+    test::check(got && got->status == 403, "LAN: a wrong Host, 403");
+    got = client.Post("/api/login", httplib::Headers{
+        {"X-Objectica-Request", "1"}, {"Origin", own}},
+        "{\"user\":\"lan-user\",\"password\":\"wrong one\"}",
+        "application/json");
+    test::check(got && got->status == 401, "LAN: a wrong password, 401");
+    got = client.Post("/api/login", httplib::Headers{
+        {"X-Objectica-Request", "1"}, {"Origin", own}}, login,
+        "application/json");
+    test::check(got && got->status == 200, "LAN: signing in, 200");
+    const std::string set = got ? got->get_header_value("Set-Cookie") : "";
+    const std::size_t end = set.find(';');
+    const std::string cookie = set.substr(0, end);
+    test::check(set.find("Secure") != std::string::npos,
+        "LAN: the cookie is Secure");
+    got = client.Get("/api/nights", httplib::Headers{{"Cookie", cookie}});
+    test::check(got && got->status == 200, "LAN, signed in: reading, 200");
+    got = client.Get("/api/health", httplib::Headers{{"Cookie", cookie}});
+    test::check(got && got->status == 200, "LAN, signed in: health, 200");
+    got = client.Post("/api/logout", httplib::Headers{
+        {"X-Objectica-Request", "1"}, {"Origin", own}, {"Cookie", cookie}},
+        "{}", "application/json");
+    test::check(got && got->status == 200, "LAN: signing out");
+    got = client.Get("/api/nights", httplib::Headers{{"Cookie", cookie}});
+    test::check(got && got->status == 401,
+        "LAN: the closed session reads nothing");
+}
+#endif
 
 // Drops every table of the test database.
 void
@@ -2754,6 +3105,10 @@ main(int argc, char **argv)
     const std::string dialects_path = argc > 2 ? argv[2] : "";
     const std::string web = argc > 3 ? argv[3] : "";
     test_who_may_ask();
+    test_lan_rules();
+#ifdef OBJ_WITH_TLS
+    test_certificate(work);
+#endif
     test_without_database();
     test_picture_requests(work);
     test_pages(work, web);
@@ -2785,6 +3140,9 @@ main(int argc, char **argv)
             test_live_sending(db, config, work, argv[4]);
         }
         test_data_page(db, config, work);
+#ifdef OBJ_WITH_TLS
+        test_lan_access(db, config, work, web);
+#endif
         empty_database(db);
     } catch (const std::exception &e) {
         test::check(false, std::string("unexpected: ") + e.what());

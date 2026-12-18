@@ -4,8 +4,8 @@
 // Purpose:       The server the review pages talk to: routes, the checks
 //                on who is asking, and JSON answers.
 // Created:       2026-12-14
-// Last Modified: 2026-12-14
-// Version:       0.1.0
+// Last Modified: 2026-12-18
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 #include "review_server.hpp"
@@ -24,6 +24,9 @@
 #include "frame_pictures.hpp"
 #include "review_store.hpp"
 #include "settings.hpp"
+#ifdef OBJ_WITH_TLS
+#include "tls.hpp"
+#endif
 #include "httplib.h"
 #include "json.hpp"
 
@@ -134,6 +137,15 @@ keep_file(const std::string &path, const std::string &bytes)
 
 const char *const k_cookie = "objectica_session";
 
+// What the Host header (and a POST's Origin) may name: the server's port,
+// whether it speaks HTTPS, and the names beyond the loopback ones that
+// reach it from the LAN.
+struct Host_rule {
+    int port = 0;
+    bool tls = false;
+    std::vector<std::string> names;
+};
+
 // The session token a request's Cookie header carries, or empty.
 std::string
 cookie_token(const httplib::Request &request)
@@ -172,7 +184,7 @@ refuse(httplib::Response &response, int status, const std::string &why)
 // otherwise.
 bool
 post_allowed(const httplib::Request &request, httplib::Response &response,
-    int port)
+    const Host_rule &hosts)
 {
     if (!request.has_header("X-Objectica-Request")) {
         refuse(response, 403, "a request that changes something must "
@@ -181,9 +193,10 @@ post_allowed(const httplib::Request &request, httplib::Response &response,
     }
     const std::string origin = request.get_header_value("Origin");
     if (!origin.empty()) {
-        const std::string scheme = "http://";
+        const std::string scheme = hosts.tls ? "https://" : "http://";
         if (origin.rfind(scheme, 0) != 0 ||
-            !host_allowed(origin.substr(scheme.size()), port)) {
+            !host_allowed(origin.substr(scheme.size()), hosts.port,
+                hosts.names)) {
             refuse(response, 403, "a request that changes something must "
                 "come from this server's own pages");
             return false;
@@ -234,9 +247,49 @@ is_loopback_address(const std::string &address)
 bool
 host_allowed(const std::string &host_header, int port)
 {
+    return host_allowed(host_header, port, {});
+}
+
+// A loopback name or 1 of `names`, an IPv6 address in brackets, with the
+// server's port when the header gives one.
+bool
+host_allowed(const std::string &host_header, int port,
+    const std::vector<std::string> &names)
+{
     const std::string with_port = ":" + std::to_string(port);
-    for (const char *name : {"localhost", "127.0.0.1", "[::1]"}) {
+    std::vector<std::string> all = {"localhost", "127.0.0.1", "[::1]"};
+    for (const std::string &name : names) {
+        all.push_back(name.find(':') != std::string::npos ?
+            "[" + name + "]" : name);
+    }
+    for (const std::string &name : all) {
         if (host_header == name || host_header == name + with_port) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 127.0.0.0/8 and ::1, also as IPv4 written inside IPv6.
+bool
+is_loopback_client(const std::string &remote_addr)
+{
+    std::string address = remote_addr;
+    const std::string mapped = "::ffff:";
+    if (address.rfind(mapped, 0) == 0) {
+        address = address.substr(mapped.size());
+    }
+    return address == "::1" || (address.rfind("127.", 0) == 0 &&
+        address.find_first_not_of("0123456789.") == std::string::npos);
+}
+
+// The page itself and signing in; nothing that tells what is on record.
+bool
+open_without_login(const std::string &path)
+{
+    for (const char *open : {"/", "/index.html", "/app.css", "/app.js",
+            "/favicon.ico", "/api/session", "/api/login"}) {
+        if (path == open) {
             return true;
         }
     }
@@ -246,8 +299,13 @@ host_allowed(const std::string &host_header, int port)
 struct Review_server::Impl {
     std::function<std::unique_ptr<Database>()> open;
     std::string program;
-    httplib::Server server;
-    int port = 0;
+    // Made by bind(): a plain server, or with set_tls() 1 that speaks
+    // HTTPS.
+    std::unique_ptr<httplib::Server> server;
+    Host_rule hosts;
+    std::string pages;
+    std::string tls_cert;
+    std::string tls_key;
     bool pictures = false;
     Dialect_table dialects;
     std::string cache_dir;
@@ -261,14 +319,21 @@ struct Review_server::Impl {
     Data_fetcher fetcher;
 };
 
-// Sets the routes; nothing listens until bind() and serve().
+// Keeps how to reach the database; nothing listens until bind() and
+// serve().
 Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
     const std::string &program) : impl_(std::make_unique<Impl>())
 {
     impl_->open = std::move(open);
     impl_->program = program;
+}
+
+// Sets every route on the server bind() made.
+void
+Review_server::install_routes()
+{
     Impl *impl = impl_.get();
-    httplib::Server &server = impl_->server;
+    httplib::Server &server = *impl_->server;
     // No request body here is more than a name, a password or a note.
     server.set_payload_max_length(64 * 1024);
 
@@ -297,12 +362,28 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
                 "form-action 'none'; frame-ancestors 'none'");
             response.set_header("Referrer-Policy", "no-referrer");
             if (!host_allowed(request.get_header_value("Host"),
-                    impl->port)) {
+                    impl->hosts.port, impl->hosts.names)) {
                 response.status = 403;
                 response.set_content(error_json(
                     "this server answers only requests made to this "
-                    "machine's loopback address"), "application/json");
+                    "machine's own names and addresses"),
+                    "application/json");
                 return httplib::Server::HandlerResponse::Handled;
+            }
+            // From another machine, every page but the sign-in needs a
+            // session (David's decision of 2026-12-18); from this one,
+            // reading needs none (decision 5).
+            if (!is_loopback_client(request.remote_addr) &&
+                !open_without_login(request.path)) {
+                const std::string token = cookie_token(request);
+                const std::unique_ptr<Database> db = impl->open();
+                if (token.empty() || !session_user(*db, token)) {
+                    response.status = 401;
+                    response.set_content(error_json(
+                        "sign in to read: from another machine every page "
+                        "needs a signed-in user"), "application/json");
+                    return httplib::Server::HandlerResponse::Handled;
+                }
             }
             return httplib::Server::HandlerResponse::Unhandled;
         });
@@ -395,7 +476,7 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
     // alike, and both are written to the audit trail.
     server.Post("/api/login",
         [impl](const httplib::Request &request, httplib::Response &response) {
-            if (!post_allowed(request, response, impl->port)) {
+            if (!post_allowed(request, response, impl->hosts)) {
                 return;
             }
             const std::optional<Json> body = body_object(request);
@@ -417,10 +498,11 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
             }
             audit(*db, name, "login", "", "");
             // HttpOnly: no script reads it. SameSite=Strict: not sent with
-            // a request another site started. No Secure: the server speaks
-            // plain HTTP, on the loopback address only.
+            // a request another site started. Secure when the server speaks
+            // HTTPS; plain HTTP is served on the loopback address only.
             response.set_header("Set-Cookie", std::string(k_cookie) + "=" +
-                *token + "; Path=/; HttpOnly; SameSite=Strict; "
+                *token + "; Path=/; HttpOnly; SameSite=Strict; " +
+                (impl->hosts.tls ? "Secure; " : "") +
                 "Max-Age=604800");
             Json out;
             out["user"] = name;
@@ -428,7 +510,7 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
         });
     server.Post("/api/logout",
         [impl](const httplib::Request &request, httplib::Response &response) {
-            if (!post_allowed(request, response, impl->port)) {
+            if (!post_allowed(request, response, impl->hosts)) {
                 return;
             }
             const std::string token = cookie_token(request);
@@ -447,7 +529,7 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
     // Records a decision about a track or a position.
     server.Post("/api/review",
         [impl](const httplib::Request &request, httplib::Response &response) {
-            if (!post_allowed(request, response, impl->port)) {
+            if (!post_allowed(request, response, impl->hosts)) {
                 return;
             }
             const std::unique_ptr<Database> db = impl->open();
@@ -509,7 +591,7 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
     // Builds a report from what was accepted.
     server.Post("/api/reports",
         [impl](const httplib::Request &request, httplib::Response &response) {
-            if (!post_allowed(request, response, impl->port)) {
+            if (!post_allowed(request, response, impl->hosts)) {
                 return;
             }
             if (!impl->reports) {
@@ -576,7 +658,7 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
     // A signed-in person's approval to send a report.
     server.Post(R"(/api/reports/(\d+)/approve)",
         [impl](const httplib::Request &request, httplib::Response &response) {
-            if (!post_allowed(request, response, impl->port)) {
+            if (!post_allowed(request, response, impl->hosts)) {
                 return;
             }
             const std::unique_ptr<Database> db = impl->open();
@@ -612,7 +694,7 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
     // Sends an approved report and says what came back.
     server.Post(R"(/api/reports/(\d+)/submit)",
         [impl](const httplib::Request &request, httplib::Response &response) {
-            if (!post_allowed(request, response, impl->port)) {
+            if (!post_allowed(request, response, impl->hosts)) {
                 return;
             }
             if (!impl->sending) {
@@ -681,7 +763,7 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
         });
     server.Post("/api/settings",
         [impl](const httplib::Request &request, httplib::Response &response) {
-            if (!post_allowed(request, response, impl->port)) {
+            if (!post_allowed(request, response, impl->hosts)) {
                 return;
             }
             const std::unique_ptr<Database> db = impl->open();
@@ -728,7 +810,7 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
     // and the fetch itself ("fetch"), each for a signed-in person.
     server.Post(R"(/api/data/([a-z]{1,20})/(size|fetch))",
         [impl](const httplib::Request &request, httplib::Response &response) {
-            if (!post_allowed(request, response, impl->port)) {
+            if (!post_allowed(request, response, impl->hosts)) {
                 return;
             }
             if (!impl->data) {
@@ -777,7 +859,7 @@ Review_server::Review_server(std::function<std::unique_ptr<Database>()> open,
     // What became of a live submission, asked of the MPC.
     server.Post(R"(/api/submissions/(\d+)/status)",
         [impl](const httplib::Request &request, httplib::Response &response) {
-            if (!post_allowed(request, response, impl->port)) {
+            if (!post_allowed(request, response, impl->hosts)) {
                 return;
             }
             if (!impl->sending) {
@@ -942,7 +1024,8 @@ Review_server::set_reports(const Report_context &context)
     impl_->reports = true;
 }
 
-// Mounts the folder at "/". The library serves only files inside it.
+// Keeps the folder to mount at "/" when the server binds. The library
+// serves only files inside it.
 void
 Review_server::set_pages(const std::string &folder)
 {
@@ -951,51 +1034,99 @@ Review_server::set_pages(const std::string &folder)
         throw std::runtime_error("the review pages are not in " + folder +
             " (no index.html there)");
     }
-    if (!impl_->server.set_mount_point("/", folder)) {
-        throw std::runtime_error("cannot serve the review pages from " +
-            folder);
-    }
+    impl_->pages = folder;
 }
 
-// Binds a loopback address; refuses any other.
+// Keeps the certificate, key and LAN names for bind().
+void
+Review_server::set_tls(const std::string &cert, const std::string &key,
+    const std::vector<std::string> &names)
+{
+#ifdef OBJ_WITH_TLS
+    impl_->tls_cert = cert;
+    impl_->tls_key = key;
+    impl_->hosts.names = names;
+#else
+    (void)cert;
+    (void)key;
+    (void)names;
+    throw std::runtime_error("this build cannot speak HTTPS; it was "
+        "configured with -DOBJ_WITH_TLS=OFF");
+#endif
+}
+
+// Makes the server, plain or HTTPS, sets its routes and pages, and binds.
+// A plain server binds a loopback address only.
 int
 Review_server::bind(const std::string &address, int port)
 {
-    if (!is_loopback_address(address)) {
-        throw std::runtime_error("the review server binds only this "
-            "machine's loopback address (127.0.0.1, ::1 or localhost), "
-            "not '" + address + "'; serving to other machines is not built");
+    if (impl_->server) {
+        throw std::runtime_error("the review server is bound already");
+    }
+    const bool tls = !impl_->tls_cert.empty();
+    if (!tls && !is_loopback_address(address)) {
+        throw std::runtime_error("serving beyond this machine needs HTTPS: "
+            "without a certificate the review server binds only a "
+            "loopback address (127.0.0.1, ::1 or localhost), not '" +
+            address + "'");
     }
     if (port < 0 || port > 65535) {
         throw std::runtime_error("a port is from 0 to 65535");
     }
+#ifdef OBJ_WITH_TLS
+    if (tls) {
+        auto made = std::make_unique<httplib::SSLServer>(
+            impl_->tls_cert.c_str(), impl_->tls_key.c_str());
+        if (!made->is_valid()) {
+            throw std::runtime_error("cannot use the certificate " +
+                impl_->tls_cert + " with the key " + impl_->tls_key);
+        }
+        impl_->server = std::move(made);
+    } else {
+        impl_->server = std::make_unique<httplib::Server>();
+    }
+#else
+    impl_->server = std::make_unique<httplib::Server>();
+#endif
+    impl_->hosts.tls = tls;
+    install_routes();
+    if (!impl_->pages.empty() &&
+        !impl_->server->set_mount_point("/", impl_->pages)) {
+        throw std::runtime_error("cannot serve the review pages from " +
+            impl_->pages);
+    }
     if (port == 0) {
-        impl_->port = impl_->server.bind_to_any_port(address);
-        if (impl_->port <= 0) {
+        impl_->hosts.port = impl_->server->bind_to_any_port(address);
+        if (impl_->hosts.port <= 0) {
             throw std::runtime_error("cannot bind a port on " + address);
         }
     } else {
-        if (!impl_->server.bind_to_port(address, port)) {
+        if (!impl_->server->bind_to_port(address, port)) {
             throw std::runtime_error("cannot bind " + address + ":" +
                 std::to_string(port) + "; is something else using it?");
         }
-        impl_->port = port;
+        impl_->hosts.port = port;
     }
-    return impl_->port;
+    return impl_->hosts.port;
 }
 
 // Answers requests until stopped.
 void
 Review_server::serve()
 {
-    impl_->server.listen_after_bind();
+    if (!impl_->server) {
+        throw std::runtime_error("the review server is not bound");
+    }
+    impl_->server->listen_after_bind();
 }
 
 // Makes serve() return.
 void
 Review_server::stop()
 {
-    impl_->server.stop();
+    if (impl_->server) {
+        impl_->server->stop();
+    }
 }
 
 }  // namespace objectica

@@ -4,8 +4,8 @@
 # Purpose:       GitHub Actions CI: configure, build with warnings as errors,
 #                and run the tests on amd64.
 # Created:       2026-12-10
-# Last Modified: 2026-12-17
-# Version:       0.3.0
+# Last Modified: 2026-12-18
+# Version:       0.4.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
 name: CI
@@ -47,7 +47,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get install -y build-essential cmake pkg-config libcfitsio-dev libxml2-dev libcurl4-openssl-dev zlib1g-dev libmariadb-dev
+          sudo apt-get install -y build-essential cmake pkg-config libcfitsio-dev libxml2-dev libcurl4-openssl-dev zlib1g-dev libmariadb-dev libssl-dev
 
       # -Werror here and not in CMakeLists.txt: a new compiler's new warning
       # should fail CI, not break a user's build from source.

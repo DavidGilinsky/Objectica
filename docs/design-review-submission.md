@@ -7,8 +7,8 @@
                  Minor Planet Center, with the decisions still to make and
                  the order of building.
   Created:       2026-12-14
-  Last Modified: 2026-12-17
-  Version:       0.14 (draft; decisions made, steps 1 to 8 of 9 built, step 9 rehearsed against a stand-in)
+  Last Modified: 2026-12-18
+  Version:       0.15 (draft; decisions made, steps 1 to 8 of 9 built, step 9 rehearsed against a stand-in, the pages reachable from the LAN)
   License:       GPL-3.0-or-later
 -->
 
@@ -332,7 +332,8 @@ either lock, as `objectica submit` does today, but still only with
 - Reading may be allowed without login on the loopback address; see
   decision 5.
 - Serving beyond the machine (TLS, as the siblings do with a self-signed
-  certificate) is left to the daemon's milestone.
+  certificate) was left to the daemon's milestone, and brought forward on
+  2026-12-18 (decision 8).
 
 ## 10. Testing
 
@@ -390,6 +391,17 @@ Decided by David on 2026-12-14, each as recommended:
 7. **What an approval means for the application.** One approval covers the
    whole application report, not each object, since the MPC receives it
    as 1 submission.
+
+Decided by David on 2026-12-18, each as recommended:
+
+8. **Reaching the pages from the LAN.** Over HTTPS with a self-signed
+   certificate made on first use, as NightWatcher2 does, rather than plain
+   HTTP (which would carry the password and session token in the clear)
+   or an SSH tunnel (no code change, but no use from a phone or tablet).
+   OpenSSL is linked for it.
+9. **Reading from the LAN.** From any address but this machine's own,
+   every page needs a signed-in user; decision 5 still holds for this
+   machine.
 
 ## 12. Order of building
 
@@ -1118,6 +1130,55 @@ away, requires every step again. Fault injection
 
 What it does not show: what the MPC makes of a report built by the
 pages. The stand-in takes anything.
+
+### As built (reaching the pages from the LAN, 2026-12-18)
+
+- **`objectica serve --bind <address>`** takes any address. Beyond a
+  loopback one it speaks HTTPS, and a build without TLS
+  (`-DOBJ_WITH_TLS=OFF`) refuses it. `--tls` asks for HTTPS on the
+  loopback too, and `--tls-cert` with `--tls-key` names a pair of one's
+  own.
+- **The certificate** (`src/api/tls.cpp`): an EC P-256 key and a
+  self-signed X.509 v3 certificate for a TLS server only, valid 825 days,
+  made under the data folder's `tls/` the first time and kept after. The
+  key file is made with mode 0600 and never replaced. Its names are this
+  machine's host name, the same with `.local`, every interface's address
+  (for `0.0.0.0` or `::`), any `--name`, and the loopback names. When a
+  kept certificate lacks a name now in use, `serve` says which. It prints
+  the certificate's SHA-256 fingerprint to compare with the browser's.
+- **Who may read.** From an address that is not this machine's loopback,
+  only the page itself, its style sheet and script, the icon, who is
+  signed in, and signing in are answered without a session; everything
+  else is 401. The page then says to sign in, and shows the view once
+  signed in.
+- **Names.** The Host header may be a loopback name or 1 of the names
+  above; any other is 403, as before. A POST's Origin must use the
+  scheme the server speaks. The session cookie is marked Secure over
+  HTTPS.
+- **The server** makes its listening object at `bind()`, plain or HTTPS,
+  so the routes are set there and no longer in the constructor.
+
+Tests: `tests/api_test.cpp` checks the rules as functions, makes a
+certificate and checks its fingerprint against Objectica's own SHA-256 of
+its bytes, and that a client trusting it accepts it for 127.0.0.1. It
+then binds this machine's own LAN address for a moment and asks it from
+this machine, so that the server sees a client that is not the loopback:
+the page and signing in answer, every other path is 401 until signed in
+and again after signing out, a wrong Host is 403 and the cookie is
+Secure. On a machine with no address but the loopback that part says it
+is skipped. Tried by hand: `serve --bind 0.0.0.0` on the viewing
+database answered `/` and `/api/session` with 200 and `/api/nights` with
+401 from both LAN addresses, 200 from the loopback, 403 under another
+Host, nothing over plain HTTP, and OpenSSL's own tool read the same
+fingerprint `serve` printed. Headless Chrome on a LAN address showed
+"Sign in to continue" and no console errors.
+
+Fault injection (`evidence/m4/lan/`): all 18 faults are caught, 1 of
+them after it was rewritten to compile.
+
+Not done: logins are not slowed after repeated failures beyond the half
+second each PBKDF2 check takes (600000 iterations); each is in the audit
+trail.
 
 ## 13. Open questions
 
