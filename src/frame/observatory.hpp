@@ -88,7 +88,9 @@ struct Rig {
 // How the observer's archive names its folders, so that facts a filing tool
 // has already decided (above all the rig) can be read back from a path.
 struct Archive_layout {
-    // Folders under which the layout applies.
+    // Folders under which the layout applies. A path is read against the
+    // longest root it lies under, so 1 root may be inside another (the
+    // minor planets' lights/MPC inside lights).
     std::vector<std::string> roots;
     // One entry per folder level below a root. "{rig}", "{object}",
     // "{night}" and "{filter}" capture that level's name; "{}" skips a

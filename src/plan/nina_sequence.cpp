@@ -59,6 +59,26 @@ has_type(const Json &j, const std::string &name)
         std::string::npos;
 }
 
+// True for an object N.I.N.A. does not make when it reads a sequence but
+// takes from its own list, 1 object a class: the time sources of "Wait
+// for time" and "Loop until time"
+// (SequenceDateTimeProviderCreationConverter.Create returns the first of
+// the factory's DateTimeProviders of that class). So a file may hold each
+// such class once, and every later mention must be a "$ref" to it. A
+// second "$id" for the same object makes N.I.N.A. read the step as
+// Unknown (seen in N.I.N.A. 3.2.0 on 2026-12-18).
+bool
+is_shared(const Json &j)
+{
+    if (!j.is_object()) {
+        return false;
+    }
+    const auto it = j.find("$type");
+    return it != j.end() && it->is_string() &&
+        it->get_ref<const std::string &>().rfind(
+        "NINA.Sequencer.Utility.DateTimeProvider.", 0) == 0;
+}
+
 // Calls `f` on every object in `j`, `j` first, in the order of the file.
 template <typename J, typename F>
 void
@@ -168,6 +188,71 @@ imaging_part(const Json &block)
             "not 1");
     }
     return found;
+}
+
+// The shared objects of `j` that carry an "$id", as id to class.
+std::map<std::string, std::string>
+shared_ids(const Json &j)
+{
+    std::map<std::string, std::string> found;
+    each_object(j, [&](const Json &o) {
+        if (is_shared(o) && o.contains("$id") && o.at("$id").is_string()) {
+            found[o.at("$id").get<std::string>()] =
+                o.at("$type").get<std::string>();
+        }
+    });
+    return found;
+}
+
+// For each class of shared object, the "$id" of its first in the file.
+std::map<std::string, std::string>
+first_shared(const Json &j)
+{
+    std::map<std::string, std::string> first;
+    each_object(j, [&](const Json &o) {
+        if (is_shared(o) && o.contains("$id") && o.at("$id").is_string()) {
+            first.emplace(o.at("$type").get<std::string>(),
+                o.at("$id").get<std::string>());
+        }
+    });
+    return first;
+}
+
+// Leaves the first shared object of each class where it is and makes every
+// later one a "$ref" to it, redirecting references to the ones replaced
+// and to `vanished` (ids of the template's block, gone from the copies).
+void
+share_once(Json &root, const std::map<std::string, std::string> &vanished)
+{
+    std::map<std::string, std::string> first;
+    std::map<std::string, std::string> alias;
+    each_object(root, [&](Json &o) {
+        if (is_shared(o) && o.contains("$id")) {
+            const std::string type = o.at("$type").get<std::string>();
+            const std::string id = o.at("$id").get<std::string>();
+            const auto it = first.find(type);
+            if (it == first.end()) {
+                first[type] = id;
+            } else {
+                alias[id] = it->second;
+                o = Json::object({{"$ref", it->second}});
+            }
+        }
+    });
+    for (const auto &v : vanished) {
+        const auto it = first.find(v.second);
+        if (it != first.end()) {
+            alias.emplace(v.first, it->second);
+        }
+    }
+    each_object(root, [&](Json &o) {
+        if (o.contains("$ref")) {
+            const auto it = alias.find(o.at("$ref").get<std::string>());
+            if (it != alias.end()) {
+                o["$ref"] = it->second;
+            }
+        }
+    });
 }
 
 // The "$id" values in `j`.
@@ -388,6 +473,11 @@ exposure_for(double asked, double longest)
 // differ.
 struct Comparer {
     std::map<std::string, std::string> ids;     // got's to want's
+    // Shared objects (is_shared): the first of each class in `got`, and
+    // the class of each in `want`. One of `want` may be a "$ref" to the
+    // first of its class in `got`, and a reference to one must be.
+    std::map<std::string, std::string> got_first;
+    std::map<std::string, std::string> want_shared;
     std::vector<std::string> problems;
     std::size_t dropped = 0;
 
@@ -411,6 +501,31 @@ struct Comparer {
         if (want.is_object()) {
             if (!got.is_object()) {
                 add(path + " is not an object as in the template");
+                return;
+            }
+            const auto shared_type = [&]() -> std::string {
+                if (is_shared(want) && want.contains("$id")) {
+                    return want.at("$type").get<std::string>();
+                }
+                if (want.contains("$ref") && want.at("$ref").is_string()) {
+                    const auto it =
+                        want_shared.find(want.at("$ref").get<std::string>());
+                    return it != want_shared.end() ? it->second : "";
+                }
+                return "";
+            }();
+            if (!shared_type.empty() && got.size() == 1 &&
+                got.contains("$ref")) {
+                const auto f = got_first.find(shared_type);
+                if (f == got_first.end() || got.at("$ref") != f->second) {
+                    add(path + ": a time source refers elsewhere than to "
+                        "the file's first of its kind");
+                }
+                return;
+            }
+            if (!shared_type.empty() && want.contains("$ref")) {
+                add(path + ": a reference to a time source is not a "
+                    "reference to the file's first of its kind");
                 return;
             }
             std::vector<std::string> got_keys;
@@ -526,11 +641,14 @@ read_template(const std::string &text)
     }
     // References: from the block only to itself and its parent, into it
     // from nowhere outside, and into the closure part only from itself.
+    // A shared object (is_shared) may be referred to from anywhere.
     const std::set<std::string> inside = ids_in(block);
+    const std::map<std::string, std::string> shared = shared_ids(root);
     const std::string area_id = area.value("$id", std::string());
     each_object(block, [&](const Json &o) {
         if (o.contains("$ref") &&
             inside.count(o.at("$ref").get<std::string>()) == 0 &&
+            shared.count(o.at("$ref").get<std::string>()) == 0 &&
             !(&o == &block.at("Parent") && o.at("$ref") == area_id)) {
             throw Nina_error("the target block refers to something "
                 "outside it");
@@ -543,7 +661,8 @@ read_template(const std::string &text)
         }
         if (j.is_object()) {
             if (j.contains("$ref") &&
-                inside.count(j.at("$ref").get<std::string>()) > 0) {
+                inside.count(j.at("$ref").get<std::string>()) > 0 &&
+                shared.count(j.at("$ref").get<std::string>()) == 0) {
                 into = true;
             }
             for (const auto &item : j.items()) {
@@ -568,7 +687,8 @@ read_template(const std::string &text)
     for (std::size_t i = 0; i <= imaging; ++i) {
         each_object(parts[i], [&](const Json &o) {
             if (o.contains("$ref") &&
-                closure_ids.count(o.at("$ref").get<std::string>()) > 0) {
+                closure_ids.count(o.at("$ref").get<std::string>()) > 0 &&
+                shared.count(o.at("$ref").get<std::string>()) == 0) {
                 throw Nina_error("a part before the closure refers into "
                     "it, so the closure cannot be left out");
             }
@@ -719,6 +839,7 @@ write_sequence(const Nina_template &tmpl, const std::string &root_name,
     }
     items = std::move(made);
     root["Name"] = root_name;
+    share_once(root, shared_ids(model));
     renumber(root);
     std::string text;
     for (const char ch : root.dump(2)) {
@@ -847,7 +968,24 @@ check_sequence(const Nina_template &tmpl, const std::string &text,
     }
     const Json &want_area = target_area(want);
     // Outside the target blocks: the template's, but for the root's name.
+    // N.I.N.A. holds 1 object of each class of time source, so the file
+    // may hold each once.
+    std::map<std::string, int> shared_count;
+    each_object(got, [&](const Json &o) {
+        if (is_shared(o) && o.contains("$id")) {
+            ++shared_count[o.at("$type").get<std::string>()];
+        }
+    });
+    for (const auto &c : shared_count) {
+        if (c.second > 1) {
+            problems.push_back(std::to_string(c.second) + " time sources of "
+                "1 kind, where N.I.N.A. reads only the first and the rest "
+                "must refer to it");
+        }
+    }
     Comparer compare;
+    compare.got_first = first_shared(got);
+    compare.want_shared = shared_ids(want);
     compare.run(got, want, "", [&](const Json &parent,
         const std::string &key) {
         return (&parent == &want && key == "Name") ||

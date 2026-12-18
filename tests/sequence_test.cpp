@@ -118,6 +118,18 @@ main()
         "a root must end at a folder boundary");
     test::check(!read_archive_path(obs.archive,
         "/elsewhere/M57/Big/n/f/x.fits").in_archive, "outside every root");
+    // A root inside another, listed after it: the longer one is read first,
+    // so its own name is not taken for the object and the object for the rig.
+    Archive_layout nested = obs.archive;
+    nested.roots = {"/data/lights", "/data/lights/MPC"};
+    f = read_archive_path(nested,
+        "/data/lights/MPC/433/Big/2026-05-22/CLEAR/frame_0001.fits");
+    test::check(f.in_archive && f.object == "433" && f.rig == "Big" &&
+        f.night == "2026-05-22", "a root inside another is read as itself");
+    f = read_archive_path(nested,
+        "/data/lights/M57/Big/2026-05-22/CLEAR/frame_0001.fits");
+    test::check(f.in_archive && f.object == "M57" && f.rig == "Big",
+        "and the outer root still reads its own");
     test::check(!read_archive_path(Archive_layout(),
         "/data/lights/M57/Big/n/f/x.fits").in_archive,
         "no layout configured");

@@ -313,7 +313,9 @@ before milestone 5; design in
 [docs/design-nina-sequences.md](docs/design-nina-sequences.md)):
 `obj_plan` (`src/plan/`). `nina_sequence.cpp` reads the site's template
 sequence, copies its 1 target block once a target (new `$id`s, `$ref`s
-redirected within the copy, closure only in the last block), and checks
+redirected within the copy, closure only in the last block; a time
+source, which N.I.N.A. shares program-wide, held once in the file and
+referred to after, or N.I.N.A. reads the step as Unknown), and checks
 the result against the template field by field and in order, since
 N.I.N.A. turns an entry it cannot read into an "Unknown" placeholder and
 loads on; keep every object's fields in the template's order

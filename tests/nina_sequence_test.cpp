@@ -71,6 +71,28 @@ refused(const std::string &text, const std::string &words)
     return false;
 }
 
+// The number of time source objects (with an "$id") in a sequence.
+std::size_t
+time_sources(const Json &j)
+{
+    std::size_t n = 0;
+    std::function<void(const Json &)> walk = [&](const Json &o) {
+        if (o.is_object()) {
+            n += o.contains("$id") && o.value("$type", "").rfind(
+                "NINA.Sequencer.Utility.DateTimeProvider.", 0) == 0 ? 1 : 0;
+            for (const auto &item : o.items()) {
+                walk(item.value());
+            }
+        } else if (o.is_array()) {
+            for (const auto &item : o) {
+                walk(item);
+            }
+        }
+    };
+    walk(j);
+    return n;
+}
+
 // A clock time.
 Clock_time
 clock(int h, int m, int s)
@@ -284,15 +306,25 @@ test_write_three()
     };
     walk(j);
     test::check(ordered, "ids numbered in the order of the file");
+    // N.I.N.A. holds 1 time source of each kind and hands it to every step
+    // that reads one, so the file holds it once, in the first block, and
+    // every later step refers to it.
+    test::check_eq(time_sources(j), std::size_t(1), "1 time source object");
+    const std::string provider = block_at(j, 0)["Items"]["$values"][0]
+        ["Items"]["$values"][1]["SelectedProvider"].value("$id", "");
+    test::check(!provider.empty(), "the first block holds the time source");
     for (std::size_t i = 0; i < 3; ++i) {
         Json &b = block_at(j, i);
         const std::string what = "block " + std::to_string(i + 1);
-        // Each "Loop until time" names its own block's time source.
-        const std::string provider = b["Items"]["$values"][0]["Items"]
-            ["$values"][1]["SelectedProvider"]["$id"].get<std::string>();
+        const Json &wait = b["Items"]["$values"][0]["Items"]["$values"][1]
+            ["SelectedProvider"];
+        test::check(i == 0 || (wait.size() == 1 &&
+            wait.value("$ref", "") == provider), what + ": its Wait for "
+            "time refers to the file's time source");
         const std::string ref = b["Items"]["$values"][1]["Conditions"]
-            ["$values"][1]["SelectedProvider"]["$ref"].get<std::string>();
-        test::check_eq(ref, provider, what + ": its own time source");
+            ["$values"][1]["SelectedProvider"].value("$ref", "");
+        test::check_eq(ref, provider, what + ": its Loop until time "
+            "refers to the file's time source");
         test::check(b["ExposureInfoList"]["$values"].empty(), what +
             ": the template's tally emptied");
         test::check_eq(b["Parent"]["$ref"].get<std::string>(),
@@ -392,10 +424,20 @@ test_checks_catch()
                 ["$values"][0]["Items"]["$values"][1]["SelectedProvider"]
                 ["$id"];
         }},
-        {"a time source shared between blocks", [](Json &j) {
+        {"a second time source object", [](Json &j) {
+            block_at(j, 1)["Items"]["$values"][0]["Items"]["$values"][1]
+                ["SelectedProvider"] = Json::object({{"$id", "9999"},
+                {"$type", "NINA.Sequencer.Utility.DateTimeProvider."
+                "TimeProvider, NINA.Sequencer"}});
+        }},
+        {"a time source reference pointing at another object", [](Json &j) {
             block_at(j, 1)["Items"]["$values"][1]["Conditions"]["$values"]
-                [1]["SelectedProvider"]["$ref"] = block_at(j, 0)["Items"]
-                ["$values"][0]["Items"]["$values"][1]["SelectedProvider"]
+                [1]["SelectedProvider"]["$ref"] = block_at(j, 1)["Items"]
+                ["$values"][0]["$id"];
+        }},
+        {"a step referring to another block's object", [](Json &j) {
+            block_at(j, 1)["Items"]["$values"][1]["Items"]["$values"][0]
+                ["Parent"]["$ref"] = block_at(j, 0)["Items"]["$values"][1]
                 ["$id"];
         }},
         {"the last block without its closure", [](Json &j) {
@@ -440,6 +482,68 @@ test_checks_catch()
     }
     test::check(!objectica::check_nina_sequence(t, "{", asked).empty(),
         "caught: not JSON");
+}
+
+// Templates whose time source is held outside the target block: in the
+// start area (the block refers back to it), or referred to after the
+// block from the end area. Both are read, and the sequence holds 1 time
+// source with every reference pointing at it.
+void
+test_time_source_outside()
+{
+    const std::string wait_type = "NINA.Sequencer.SequenceItem.Utility."
+        "WaitForTime, NINA.Sequencer";
+    const std::string source_type = "NINA.Sequencer.Utility."
+        "DateTimeProvider.TimeProvider, NINA.Sequencer";
+    const std::string before = changed_template([&](Json &j) {
+        Json wait = Json::object();
+        wait["$id"] = "7";
+        wait["$type"] = wait_type;
+        wait["Hours"] = 18;
+        wait["Minutes"] = 0;
+        wait["MinutesOffset"] = 0;
+        wait["Seconds"] = 0;
+        wait["SelectedProvider"] = Json::object({{"$id", "7a"},
+            {"$type", source_type}});
+        wait["Parent"] = Json::object({{"$ref", "4"}});
+        j["Items"]["$values"][0]["Items"]["$values"][0] = wait;
+        block_at(j, 0)["Items"]["$values"][0]["Items"]["$values"][1]
+            ["SelectedProvider"] = Json::object({{"$ref", "7a"}});
+        block_at(j, 0)["Items"]["$values"][1]["Conditions"]["$values"][1]
+            ["SelectedProvider"] = Json::object({{"$ref", "7a"}});
+    });
+    const std::string after = changed_template([&](Json &j) {
+        Json wait = Json::object();
+        wait["$id"] = "56a";
+        wait["$type"] = wait_type;
+        wait["Hours"] = 6;
+        wait["Minutes"] = 30;
+        wait["MinutesOffset"] = 0;
+        wait["Seconds"] = 0;
+        wait["SelectedProvider"] = Json::object({{"$ref", "26"}});
+        wait["Parent"] = Json::object({{"$ref", "54"}});
+        j["Items"]["$values"][2]["Items"]["$values"].push_back(wait);
+    });
+    for (const auto &text : {before, after}) {
+        const bool first = &text == &before;
+        const std::string what = first ? "time source in the start area" :
+            "time source referred to from the end area";
+        try {
+            const Nina_template t = objectica::read_nina_template(text);
+            const std::vector<Sequence_block> asked = three_blocks();
+            const std::string out =
+                objectica::write_nina_sequence(t, "x", asked);
+            Json j = Json::parse(out);
+            test::check_eq(time_sources(j), std::size_t(1), what +
+                ": 1 time source");
+            test::check(objectica::check_nina_sequence(t, out,
+                asked).empty(), what + ": passes its checks");
+            test::check_eq(objectica::read_nina_sequence(out).size(),
+                std::size_t(3), what + ": 3 blocks");
+        } catch (const Nina_error &e) {
+            test::check(false, what + ": " + e.what());
+        }
+    }
 }
 
 // What write refuses to make.
@@ -525,6 +629,7 @@ main()
     test_write_three();
     test_checks_catch();
     test_write_refusals();
+    test_time_source_outside();
     test_site_template();
     return test::test_result();
 }

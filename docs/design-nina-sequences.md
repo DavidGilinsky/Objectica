@@ -8,7 +8,7 @@
                  and still to make, and the order of building.
   Created:       2026-12-18
   Last Modified: 2026-12-18
-  Version:       0.3 (draft; decisions made, steps 1 to 3 built)
+  Version:       0.4 (draft; decisions made, steps 1 to 3 built, first trial mended)
   License:       GPL-3.0-or-later
 -->
 
@@ -133,6 +133,17 @@ source (observed unless marked):
   here: that reader expects `$id` and `$type` first in an object, so
   Objectica must keep each object's fields in the template's order.
   nlohmann's `json` sorts keys; its `ordered_json` keeps them.
+- **Time sources are shared.** N.I.N.A. does not make a time source when
+  it reads one: `SequenceDateTimeProviderCreationConverter.Create` returns
+  the first of the factory's own list with that class, 1 object for the
+  whole program. So a file may hold each class of time source once, with
+  its `$id`, and every later mention must be a `$ref` to it, as N.I.N.A.
+  itself writes them. Seen on 2026-12-18 in N.I.N.A. 3.2.0: a file
+  holding 1 time source a block loaded the first block and showed
+  "Unknown Instruction ... WaitForTime" in the other 18 (screenshot and
+  the file under `evidence/m5/nina/trial/`). **Derived**, not read from
+  Newtonsoft's source: the reference resolver refuses a second `$id` for
+  an object it already holds.
 - **Coordinates.** A target's `InputCoordinates` are whole hours, minutes
   and seconds of RA and a sign, degrees, minutes and seconds of Dec,
   epoch J2000 (`InputCoordinates.cs`). On load, `Center` and the other
@@ -278,9 +289,12 @@ A copy is the template block with every `$id` inside it given a new
 number, unique in the file, and every `$ref` inside it changed to the
 copy's own number. A `$ref` from inside the block to an object outside
 it is allowed only for the block's link to its parent container, which
-is pointed at the target area; any other is refused, since it would tie
-2 copies together. The time source shared by "Wait for time" and "Loop
-until time" is inside the block, so each copy gets its own.
+is pointed at the target area, and for a time source; any other is
+refused, since it would tie 2 copies together. Time sources are the
+exception because N.I.N.A. shares them (section 3): after the copies are
+made, the first time source of each class in the file stays and every
+later one becomes a `$ref` to it. The first draft of this section gave
+each copy its own, and N.I.N.A. refused all but the first.
 
 ### 5.5 Checks before a file is written
 
@@ -482,3 +496,34 @@ window and 2 for want of room, a sequence of 796386 bytes, in 0.8 second
 Not done: loading through the Advanced API; the progress of a code
 application read from the database; the horizon's obstructions. The
 first file has not been loaded in N.I.N.A. (step 4).
+
+## 12. The first trial and the names (2026-12-18)
+
+**The first file, loaded in N.I.N.A. 3.2.0 (David).** The first block
+loaded; every other showed its "Wait for time" as an Unknown Instruction.
+The cause and the mend are in sections 3 and 5.4. The checks now refuse
+a file with 2 time sources of a class, or a reference to one that is not
+to the file's first; 7 faults injected into that code are caught
+(`evidence/m5/nina/build/fault_injection_time_sources*.txt`). The
+checks compare a file with the template and with what the source says of
+loading; they do not load it. What N.I.N.A. makes of the mended file is
+not yet seen.
+
+**Names** (David's decision, 2026-12-18: use the MPC's convention, and
+keep the frames apart in the archive). The ADES description says of
+designations that they follow "the formal designation very closely, with
+the exception of removing parentheses around numbered minor planets and
+eschewing subscripting in provisional designations of minor planets"
+(observed, `evidence/mpc/ades_adesmaster.xml`). So:
+
+- A block's name in N.I.N.A., which N.I.N.A. writes into each frame as
+  `OBJECT`, is the formal designation: `(433) Eros`, `(9202)`,
+  `2024 AB1`. That is what `objectica nina` already wrote.
+- nightwatcher-ingest (0.4.0) recognizes those forms and files such a
+  frame under `lights/MPC/<identifier>/<rig>/<night>/<filter>`, the
+  identifier being the MPC's: `433`, or `2024_AB1`. Before, `(9202)` was
+  filed as `lights/9202`, beside the deep sky targets.
+- Objectica reads an archive path against the longest root it lies under
+  (`read_archive_path`), so with `lights/MPC` listed as a root beside
+  `lights`, the rig is still read from the right level.
+
