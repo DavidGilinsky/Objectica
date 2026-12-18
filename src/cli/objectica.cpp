@@ -85,6 +85,9 @@
 #include "review_store.hpp"
 #include "night_store.hpp"
 #include "review_server.hpp"
+#ifdef OBJ_WITH_TLS
+#include "tls.hpp"
+#endif
 #endif
 
 namespace {
@@ -7377,15 +7380,21 @@ cmd_serve(int argc, char **argv)
     std::string pages_option;
     std::string address = "127.0.0.1";
     long port = 8765;
+    bool tls_option = false;
+    std::string cert_option;
+    std::string key_option;
+    std::vector<std::string> name_options;
     for (int i = 0; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has_value = i + 1 < argc;
         if (arg == "-h" || arg == "--help") {
             std::cout <<
                 "Usage: objectica serve [--port <n>] [--bind <address>] "
-                "[--observatory <file>]\n\n"
+                "[--name <host>]...\n"
+                "                       [--tls] [--tls-cert <file> "
+                "--tls-key <file>] [--observatory <file>]\n\n"
                 "Runs the review server until interrupted (Ctrl-C). Open "
-                "the address it prints\nin a browser on this machine for "
+                "the address it prints\nin a browser for "
                 "the review pages: the nights on record, a\nnight, and "
                 "an object's frames blinked. The same is answered as "
                 "JSON:\n\n"
@@ -7401,12 +7410,25 @@ cmd_serve(int argc, char **argv)
                 "size= and stretch= adjust it\n"
                 "  /api/frames/<id>/overlay?ra=&dec=  what is in that "
                 "picture\n\n"
-                "It changes nothing, and only this machine can reach it: "
-                "it binds a loopback\naddress and refuses any other.\n\n"
+                "By default only this machine can reach it: it binds a "
+                "loopback address and\nspeaks plain HTTP. Bound to any "
+                "other address (0.0.0.0 for every interface),\nit speaks "
+                "HTTPS with a self-signed certificate made on first use "
+                "under the\ndata folder's tls/, and every page asked for "
+                "from another machine needs a\nsigned-in user. Compare "
+                "the fingerprint it prints with the one your browser\n"
+                "shows before accepting the certificate.\n\n"
                 "  --port <n>       the port [8765]; 0 takes any free "
                 "one\n"
-                "  --bind <address> 127.0.0.1, ::1 or localhost "
-                "[127.0.0.1]\n"
+                "  --bind <address> where to listen [127.0.0.1]; 0.0.0.0 "
+                "or :: for the LAN\n"
+                "  --name <host>    another name the LAN reaches this "
+                "machine by (repeatable);\n"
+                "                   the host name and the bound addresses "
+                "are taken already\n"
+                "  --tls            HTTPS on a loopback address too\n"
+                "  --tls-cert, --tls-key <file>   your own certificate "
+                "and key, as PEM\n"
                 "  --pages <folder> the review pages, when not the "
                 "installed ones\n";
             return EXIT_SUCCESS;
@@ -7419,6 +7441,14 @@ cmd_serve(int argc, char **argv)
             pages_option = argv[++i];
         } else if (arg == "--bind" && has_value) {
             address = argv[++i];
+        } else if (arg == "--name" && has_value) {
+            name_options.push_back(argv[++i]);
+        } else if (arg == "--tls") {
+            tls_option = true;
+        } else if (arg == "--tls-cert" && has_value) {
+            cert_option = argv[++i];
+        } else if (arg == "--tls-key" && has_value) {
+            key_option = argv[++i];
         } else if (arg == "--port" && has_value) {
             char *rest = nullptr;
             port = std::strtol(argv[++i], &rest, 10);
@@ -7433,11 +7463,22 @@ cmd_serve(int argc, char **argv)
             return EXIT_FAILURE;
         }
     }
-    if (!is_loopback_ok(address)) {
-        std::cerr << "objectica serve: --bind takes 127.0.0.1, ::1 or "
-            "localhost; serving to other machines is not built\n";
+    if (cert_option.empty() != key_option.empty()) {
+        std::cerr << "objectica serve: --tls-cert and --tls-key go "
+            "together\n";
         return EXIT_FAILURE;
     }
+    // HTTPS whenever the server is reachable from beyond this machine.
+    const bool tls = tls_option || !cert_option.empty() ||
+        !is_loopback_ok(address);
+#ifndef OBJ_WITH_TLS
+    if (tls) {
+        std::cerr << "objectica serve: this build cannot speak HTTPS, which "
+            "serving beyond this machine needs; it was configured with "
+            "-DOBJ_WITH_TLS=OFF\n";
+        return EXIT_FAILURE;
+    }
+#endif
 #ifndef OBJ_WITH_DB
     std::cerr << "objectica serve: this build has no database layer; it "
         "was configured with -DOBJ_WITH_DB=OFF\n";
@@ -7541,14 +7582,78 @@ cmd_serve(int argc, char **argv)
         } else {
             server.set_pages(pages);
         }
+        // HTTPS: the names the LAN reaches this machine by, and the
+        // certificate, made under the data folder the first time.
+        std::vector<std::string> names;
+        std::string fingerprint;
+#ifdef OBJ_WITH_TLS
+        if (tls) {
+            names = is_loopback_ok(address) ? std::vector<std::string>() :
+                machine_names(address);
+            for (const std::string &name : name_options) {
+                if (std::find(names.begin(), names.end(), name) ==
+                    names.end()) {
+                    names.push_back(name);
+                }
+            }
+            Tls_files files{cert_option, key_option};
+            if (files.cert.empty()) {
+                std::vector<std::string> for_cert = names;
+                for (const char *local : {"localhost", "127.0.0.1",
+                        "::1"}) {
+                    for_cert.push_back(local);
+                }
+                const Certificate_state state = ensure_certificate(
+                    find_data_dir("", obs.data.dir) + "/tls", for_cert);
+                files = state.files;
+                std::printf("%-22s%s %s\n", "certificate",
+                    state.made ? "made" : "kept", files.cert.c_str());
+                std::vector<std::string> missing;
+                for (const std::string &name : names) {
+                    if (std::find(state.names.begin(), state.names.end(),
+                            name) == state.names.end()) {
+                        missing.push_back(name);
+                    }
+                }
+                if (!missing.empty()) {
+                    std::string list;
+                    for (const std::string &name : missing) {
+                        list += (list.empty() ? "" : ", ") + name;
+                    }
+                    std::fprintf(stderr, "objectica serve: the certificate "
+                        "does not name %s; move %s/tls away to have a new "
+                        "one made\n", list.c_str(),
+                        find_data_dir("", obs.data.dir).c_str());
+                }
+            }
+            fingerprint = certificate_fingerprint(files.cert);
+            server.set_tls(files.cert, files.key, names);
+        }
+#endif
         const int bound = server.bind(address, static_cast<int>(port));
         g_serving = &server;
         std::signal(SIGINT, stop_serving);
         std::signal(SIGTERM, stop_serving);
-        std::printf("%-22shttp://%s:%d/\n", "serving",
-            address == "::1" ? "[::1]" : address.c_str(), bound);
-        std::printf("%-22sthis machine only; nothing is changed; Ctrl-C "
-            "stops\n", "");
+        const char *scheme = tls ? "https" : "http";
+        if (names.empty()) {
+            std::printf("%-22s%s://%s:%d/\n", "serving", scheme,
+                address == "::1" ? "[::1]" : address.c_str(), bound);
+        }
+        for (const std::string &name : names) {
+            std::printf("%-22s%s://%s:%d/\n", "serving", scheme,
+                name.find(':') != std::string::npos ?
+                ("[" + name + "]").c_str() : name.c_str(), bound);
+        }
+        if (!fingerprint.empty()) {
+            std::printf("%-22s%s\n", "SHA-256 fingerprint",
+                fingerprint.c_str());
+        }
+        if (is_loopback_ok(address)) {
+            std::printf("%-22sthis machine only; Ctrl-C stops\n", "");
+        } else {
+            std::printf("%-22sother machines must sign in to read; this "
+                "one need not; Ctrl-C stops\n", "");
+        }
         std::fflush(stdout);
         server.serve();
         g_serving = nullptr;

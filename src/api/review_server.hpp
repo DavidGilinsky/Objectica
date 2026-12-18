@@ -2,10 +2,11 @@
 // Author:        David Gilinsky
 // File:          src/api/review_server.hpp
 // Purpose:       The server the review pages talk to: JSON answers about
-//                the nights on record, on the loopback address.
+//                the nights on record, on the loopback address, or over
+//                HTTPS to the LAN.
 // Created:       2026-12-14
-// Last Modified: 2026-12-14
-// Version:       0.1.0
+// Last Modified: 2026-12-18
+// Version:       0.2.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
 //
@@ -79,13 +80,22 @@
 // A path not listed, or an id that is on no record, answers 404 with
 // {"error": "..."}; a database that cannot be used answers 503.
 //
-// Who can reach it. The server binds only a loopback address (127.0.0.0/8,
-// ::1 or "localhost"), so only programs on the same machine can connect;
-// bind() refuses any other address. A page in a browser on this machine
-// could still be made to ask on behalf of another site by pointing a name
-// it controls at 127.0.0.1, so a request whose Host header is not this
-// machine's own loopback name is refused with 403. No header that would
-// let another site read an answer is ever sent.
+// Who can reach it. Without set_tls() the server speaks plain HTTP and
+// binds only a loopback address (127.0.0.0/8, ::1 or "localhost"), so only
+// programs on the same machine can connect; bind() refuses any other
+// address. With set_tls() it speaks HTTPS and may bind any address, so
+// machines on the LAN can reach it (David's decision of 2026-12-18). Then
+// a request from any address but this machine's own loopback is answered
+// only for a signed-in user, except the page itself and signing in
+// (open_without_login()); others get 401. From this machine reading still
+// needs no login (decision 5).
+//
+// A page in a browser could be made to ask on behalf of another site by
+// pointing a name that site controls at this machine, so a request whose
+// Host header is not a loopback name or 1 of the names given to set_tls()
+// is refused with 403. The session cookie is marked Secure when the server
+// speaks HTTPS. No header that would let another site read an answer is
+// ever sent.
 //
 // The MariaDB connection is not shared between threads: each request opens
 // its own through the function given at construction.
@@ -94,6 +104,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "database.hpp"
 #include "dialect.hpp"
@@ -111,6 +122,21 @@ bool is_loopback_address(const std::string &address);
 // "localhost", "127.0.0.1" or "[::1]", alone or followed by ":" and the
 // port the server listens on.
 bool host_allowed(const std::string &host_header, int port);
+
+// The same, also allowing each of `names` (host names or addresses; an
+// IPv6 address is matched in brackets, as a Host header writes it).
+bool host_allowed(const std::string &host_header, int port,
+    const std::vector<std::string> &names);
+
+// True when a request's remote address is this machine's loopback:
+// 127.0.0.0/8 or ::1, also written as an IPv4 address inside IPv6
+// ("::ffff:127.0.0.1").
+bool is_loopback_client(const std::string &remote_addr);
+
+// True for the paths another machine may ask for without a session: the
+// review page, its style sheet and script, the icon, who is signed in,
+// and signing in.
+bool open_without_login(const std::string &path);
 
 // The review server.
 class Review_server {
@@ -144,12 +170,21 @@ public:
     void set_data(const Data_context &context);
 
     // Serves the files of `folder` as the review pages. Throws
-    // std::runtime_error when it holds no index.html. Call before serve().
+    // std::runtime_error when it holds no index.html. Call before bind().
     void set_pages(const std::string &folder);
 
-    // Binds the address and port; a port of 0 takes any free one. Returns
-    // the port bound. Throws std::runtime_error for an address that is not
-    // a loopback one or a port that cannot be bound.
+    // Speaks HTTPS with the PEM certificate and key named, and accepts the
+    // Host header `names` (this machine's names and addresses on the LAN)
+    // besides the loopback ones. Call before bind(). Throws
+    // std::runtime_error in a build without TLS (OBJ_WITH_TLS off).
+    void set_tls(const std::string &cert, const std::string &key,
+        const std::vector<std::string> &names);
+
+    // Makes the server, sets its routes and binds the address and port; a
+    // port of 0 takes any free one. Returns the port bound. Throws
+    // std::runtime_error for an address that is not a loopback one when
+    // set_tls() was not called, for a certificate and key that cannot be
+    // used, for a second call, or for a port that cannot be bound.
     int bind(const std::string &address, int port);
     // Answers requests until stop() is called. Call bind() first.
     void serve();
@@ -158,6 +193,9 @@ public:
     void stop();
 
 private:
+    // Sets every route on the server bind() made.
+    void install_routes();
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

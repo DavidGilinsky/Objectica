@@ -222,9 +222,15 @@ solve a child run of the program through `run_program` in `src/core/`)
 uses the tables. Step 3: `obj_api` (`src/api/`): `api_queries.cpp` makes
 the JSON (numbers as numbers, NULL as null) and `review_server.cpp` is
 the cpp-httplib server, read-only so far; `objectica serve` (port 8765).
-It binds only a loopback address and refuses a request whose Host header
-is not this machine's loopback name; keep both when adding paths, and
-give every new path a test in `tests/api_test.cpp`. Step 4:
+Without a certificate it binds only a loopback address; with `--bind`
+beyond it (David's decision of 2026-12-18) it speaks HTTPS with a
+self-signed certificate (`src/api/tls.cpp`, OpenSSL, `OBJ_WITH_TLS`) and
+every path but the page and signing in needs a session for a client that
+is not this machine (`open_without_login`). A request whose Host header is
+not a loopback name or 1 of the LAN names is refused; keep all of this
+when adding paths, and give every new path a test in
+`tests/api_test.cpp`, whose `test_lan_access` binds this machine's own LAN
+address for a moment. Step 4:
 `src/frame/png_file.cpp` writes 8-bit gray PNG on zlib (libpng is not
 linked); `src/api/cutout.cpp` cuts a picture from a frame's rows (a
 mosaic cell's 2 greens averaged), turned north up and east left by 1 of
@@ -243,7 +249,8 @@ page, so keep both in their own files. What the pages do in a browser has
 no automatic test: after changing them, load them (Chrome is on this
 machine: `google-chrome --headless=new --screenshot`) and go through
 `web/CHECKLIST.md`. Step 6a: `src/core/pbkdf2.cpp` (HMAC-SHA-256 and
-PBKDF2, written here; OpenSSL is not linked; test vectors copied from the
+PBKDF2, written here, not taken from OpenSSL, which is linked only for
+the server's HTTPS; test vectors copied from the
 saved RFCs by script), `src/store/accounts.cpp` (users, passwords stored
 as PBKDF2 keys with 600000 iterations, sessions whose tokens are stored
 only as SHA-256) and `review_store.cpp` (decisions about a track or a

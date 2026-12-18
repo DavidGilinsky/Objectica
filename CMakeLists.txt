@@ -45,6 +45,12 @@ option(OBJ_WITH_ASSIST
 option(OBJ_WITH_DB
     "Build the database layer (requires MariaDB Connector/C)" ON)
 
+# HTTPS for the review server, so it can answer machines on the LAN
+# (David's decision of 2026-12-18). Without it the server answers this
+# machine only, over plain HTTP.
+option(OBJ_WITH_TLS
+    "Let the review server speak HTTPS (requires OpenSSL)" ON)
+
 find_package(Threads REQUIRED)
 
 # ---- Shared warning flags ----
@@ -64,6 +70,15 @@ configure_file(
 add_library(obj_httplib INTERFACE)
 target_include_directories(obj_httplib SYSTEM INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/httplib)
+# The library's TLS classes exist only when this is defined, and it must be
+# defined alike in every file that includes it, so it is set here once.
+if(OBJ_WITH_TLS)
+    find_package(OpenSSL REQUIRED)
+    target_compile_definitions(obj_httplib INTERFACE
+        CPPHTTPLIB_OPENSSL_SUPPORT)
+    target_link_libraries(obj_httplib INTERFACE OpenSSL::SSL
+        OpenSSL::Crypto)
+endif()
 add_library(obj_json INTERFACE)
 target_include_directories(obj_json SYSTEM INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann)
@@ -308,6 +323,13 @@ if(OBJ_WITH_DB)
         ${CMAKE_CURRENT_SOURCE_DIR}/src/api)
     target_link_libraries(obj_api PUBLIC obj_store obj_solve obj_report
         obj_data PRIVATE obj_json obj_httplib)
+    # The self-signed certificate and the names the LAN reaches this
+    # machine by.
+    if(OBJ_WITH_TLS)
+        target_sources(obj_api PRIVATE src/api/tls.cpp)
+        target_compile_definitions(obj_api PUBLIC OBJ_WITH_TLS)
+        target_link_libraries(obj_api PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+    endif()
 endif()
 
 # ---- Command-line program ----
@@ -539,6 +561,7 @@ if(OBJ_BUILD_TESTS)
             -DDIALECTS=${CMAKE_CURRENT_SOURCE_DIR}/config/dialects.json
             -DWITH_ASSIST=${OBJ_WITH_ASSIST}
             -DWITH_DB=${OBJ_WITH_DB}
+            -DWITH_TLS=${OBJ_WITH_TLS}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/selection_workflow.cmake)
     # It records a night in the test database, which the store's tests
     # empty, so it must not run beside them.

@@ -4,8 +4,8 @@
   Purpose:       What to try by hand in a browser after changing the review
                  pages, since their behavior there has no automatic test.
   Created:       2026-12-14
-  Last Modified: 2026-12-14
-  Version:       0.1.0
+  Last Modified: 2026-12-18
+  Version:       0.2.0
   License:       GPL-3.0-or-later
 -->
 
@@ -155,3 +155,17 @@ this machine first; `serve` says at start that reports go to a stand-in.
 - "Save this view" downloads a PNG of the frame shown, at the zoom
   chosen, with the marks and labels that are switched on and the
   brightness, contrast and inversion as set.
+
+## From another machine on the LAN
+
+Run `objectica serve --bind 0.0.0.0` and open 1 of the https addresses it
+prints from another computer or a phone.
+
+- The browser warns about the certificate once; the fingerprint it shows
+  is the one `serve` printed.
+- Signed out, the page says to sign in and shows nothing on record.
+- Signing in shows the view asked for, and the version appears in the
+  footer.
+- Pictures, blinking and every page work as they do on the machine
+  itself.
+- Signing out shows the sign-in notice again on the next page opened.

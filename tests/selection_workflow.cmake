@@ -1224,14 +1224,24 @@ endif()
 
 # The review server's argument checks; none starts a server.
 run(0 "/api/nights" ${OBJECTICA} serve --help)
-run(fail "serving to other machines is not built" ${OBJECTICA} serve
-    --bind 0.0.0.0)
-run(fail "serving to other machines is not built" ${OBJECTICA} serve
-    --bind 192.168.1.20)
+run(fail "--tls-cert and --tls-key go together" ${OBJECTICA} serve
+    --bind 0.0.0.0 --tls-cert ${WORK}/none.pem)
+run(fail "--tls-cert and --tls-key go together" ${OBJECTICA} serve
+    --tls-key ${WORK}/none.pem)
 run(fail "--port takes a number" ${OBJECTICA} serve --port 70000)
 run(fail "unknown argument" ${OBJECTICA} serve now)
 if(WITH_DB)
     run(fail "has no 'database' section" ${OBJECTICA} serve)
+    # Bound beyond this machine it fails the same way, before any
+    # certificate is made or any port opened; a build without TLS refuses
+    # it before that.
+    if(WITH_TLS)
+        run(fail "has no 'database' section" ${OBJECTICA} serve
+            --bind 192.168.1.20)
+    else()
+        run(fail "cannot speak HTTPS" ${OBJECTICA} serve
+            --bind 192.168.1.20)
+    endif()
 else()
     run(fail "no database layer" ${OBJECTICA} serve)
 endif()

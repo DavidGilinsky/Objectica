@@ -650,9 +650,20 @@ files alone.
 The `objectica serve` command runs the review server until interrupted.
 So far it answers, as JSON, what is on record: the nights, a night's
 frames and plate solutions and objects, and an object's place in every
-frame of a night. It changes nothing, and only the machine it runs on can
-reach it: it binds a loopback address, refuses any other, and refuses a
-request that came under another host name.
+frame of a night. By default only the machine it runs on can reach it:
+it binds a loopback address and refuses a request that came under another
+host name.
+
+To reach it from other machines on the LAN, run `objectica serve --bind
+0.0.0.0`. It then speaks HTTPS, with a self-signed certificate it makes
+the first time under the data folder's `tls/` (or your own, with
+`--tls-cert` and `--tls-key`), and lists the addresses to open. A browser
+warns about a self-signed certificate once; compare the SHA-256
+fingerprint `serve` prints with the one the browser shows before
+accepting it. From another machine every page needs a signed-in user;
+from the machine itself reading still needs none. The host name, its
+`.local` form and every interface's address are accepted as names, and
+`--name` adds others.
 
 It also gives pictures. `/api/frames/<id>/cutout` answers with a small
 picture of a frame around a place on the sky, as PNG, turned north up and
@@ -663,13 +674,13 @@ frame takes 0.04 second to make and is kept for the next time. On a real
 night in which the mount changed sides, the stars fall on the same picture
 pixels before and after, and the asteroid moves across them.
 
-Open the address `serve` prints in a browser on the same machine for the
+Open the address `serve` prints in a browser for the
 review pages: the nights on record, a night with its objects and frames,
 and an object's page, where its frames are blinked around a fixed point of
 sky so that the stars stay still and the object moves, with its predicted
 and measured places marked and its residuals plotted and listed beside
 them. The pages need no build step and load nothing from any other site.
-Looking needs no sign-in. To accept or reject what was measured, make a
+On the machine itself looking needs no sign-in. To accept or reject what was measured, make a
 user with `objectica user add <name>` (the password is asked for unseen,
 and only a key derived from it is stored) and sign in at the top of the
 page. An object's night, or any 1 of its positions, can then be accepted
