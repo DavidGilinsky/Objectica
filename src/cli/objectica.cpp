@@ -4597,6 +4597,8 @@ cmd_nina(int argc, char **argv)
     std::string folder_option;
     std::string output;
     std::string zone_option;
+    std::string not_before;         // a UTC instant, or empty
+    std::string label = "application";
     std::vector<std::string> first;
     double sun_limit = -12.0;
     double moon_limit = 30.0;
@@ -4654,6 +4656,15 @@ cmd_nina(int argc, char **argv)
                 "                      needing a second night, as 'report "
                 "--application' names\n"
                 "  --only <list>       only these objects\n"
+                "  --not-before <UTC>  no window opens before this instant, "
+                "as\n"
+                "                      2026-11-04T09:10: a night begun late, "
+                "or after\n"
+                "                      moonset\n"
+                "  --label <word>      the word in the file's and the "
+                "sequence's name in\n"
+                "                      place of 'application', for a second "
+                "file of a night\n"
                 "  --frames <n>        frames each window allows (5)\n"
                 "  --preparation <min> time a window allows before its "
                 "first frame\n"
@@ -4683,6 +4694,10 @@ cmd_nina(int argc, char **argv)
             output = argv[++i];
         } else if (arg == "--time-zone" && has_value) {
             zone_option = argv[++i];
+        } else if (arg == "--not-before" && has_value) {
+            not_before = argv[++i];
+        } else if (arg == "--label" && has_value) {
+            label = argv[++i];
         } else if (arg == "--first" && has_value) {
             if (!designations(argv[++i], first)) {
                 return EXIT_FAILURE;
@@ -4742,6 +4757,25 @@ cmd_nina(int argc, char **argv)
                      "the date its evening falls on\n";
         return EXIT_FAILURE;
     }
+    std::optional<Utc_time> earliest;
+    if (!not_before.empty()) {
+        earliest = parse_utc(not_before.size() == 16 ? not_before + ":00" :
+            not_before);
+        if (!earliest) {
+            std::cerr << "objectica nina: give --not-before as a UTC "
+                         "instant, as 2026-11-04T09:10\n";
+            return EXIT_FAILURE;
+        }
+    }
+    const bool label_ok = !label.empty() && std::all_of(label.begin(),
+        label.end(), [](unsigned char c) {
+            return std::isalnum(c) != 0 || c == '-';
+        });
+    if (!label_ok) {
+        std::cerr << "objectica nina: --label takes letters, digits and "
+                     "'-' only\n";
+        return EXIT_FAILURE;
+    }
     Observatory obs;
     const std::string obs_path = find_observatory(observatory_option);
     if (!obs_path.empty()) {
@@ -4777,7 +4811,7 @@ cmd_nina(int argc, char **argv)
     }
     const std::string folder = !folder_option.empty() ? folder_option :
         obs.nina.sequence_folder;
-    const std::string stem = "objectica-" + date + "-application";
+    const std::string stem = "objectica-" + date + "-" + label;
     const std::string sequence_path = !output.empty() ? output :
         folder.empty() ? std::string() :
         (std::filesystem::path(folder) / (stem + ".json")).string();
@@ -4895,6 +4929,23 @@ cmd_nina(int argc, char **argv)
         clock_hm(dark_from.clock).c_str(), clock_hm(dark_to.clock).c_str(),
         dark_from.zone_abbreviation.c_str(), dark.hours, -sun_limit);
     list << line;
+    // A night begun late: no window opens before the instant asked for.
+    Utc_time first_start = dark.start;
+    if (earliest && earliest->ns > dark.start.ns) {
+        first_start = *earliest;
+        if (first_start.ns >= dark.end.ns) {
+            std::printf("%s%-22s%s UTC is after the dark hours end; "
+                "nothing written\n", list.str().c_str(), "not before",
+                format_utc(first_start, 0).c_str());
+            return EXIT_SUCCESS;
+        }
+        const Local_time from = local_time(first_start, zone);
+        std::snprintf(line, sizeof line, "%-22s%s UTC (%s %s): no window "
+            "opens earlier\n", "not before",
+            format_utc(first_start, 0).c_str(),
+            clock_hm(from.clock).c_str(), from.zone_abbreviation.c_str());
+        list << line;
+    }
     std::snprintf(line, sizeof line, "%-22s%s (target block from '%s'; "
         "exposures at most %.0f s)\n", "template", template_path.c_str(),
         tmpl.target_name.c_str(), tmpl.exposure_s);
@@ -4985,7 +5036,7 @@ cmd_nina(int argc, char **argv)
                 "tonight's targets");
         }
     }
-    const Window_plan plan = plan_windows(requests, dark.start, dark.end);
+    const Window_plan plan = plan_windows(requests, first_start, dark.end);
     std::snprintf(line, sizeof line, "%-22s%zu of %zu targets given a "
         "window; places %s\n", "plan", plan.windows.size(), targets.size(),
         jpl != nullptr ? "integrated (JPL's files)" : "from two-body "

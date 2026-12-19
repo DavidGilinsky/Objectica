@@ -322,7 +322,8 @@ loads on; keep every object's fields in the template's order
 (`ordered_json`). `night_windows.cpp` places the windows and converts to
 the observatory computer's clock through the system's time zone data:
 N.I.N.A.'s times are local clock times with no date. `objectica nina`
-writes `objectica-<date>-application.json` and a `.txt` list into
+writes `objectica-<date>-application.json` (`--label` changes the last
+word; `--not-before` plans a night begun late) and a `.txt` list into
 `nina.sequence_folder` (an `objectica` folder inside N.I.N.A.'s sequence
 folder) and replaces only a file of its own, asked. It never sends to
 N.I.N.A. or starts anything. Tests use the invented template in

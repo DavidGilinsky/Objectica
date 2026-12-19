@@ -1228,6 +1228,31 @@ endif()
 run(fail "is there already; --replace replaces it" ${NINA} --date 2026-11-03
     --folder ${WORK}/nina)
 run(0 "written" ${NINA} --date 2026-11-03 --folder ${WORK}/nina --replace)
+# A night begun late, as a second file of the night under its own name.
+# The whole night puts object 7 at 12:09 to 12:48 UTC, in dark hours that
+# end at 12:49: a start of 08:00 leaves it there (on the grid counted from
+# 08:00, so 12:10), one of 12:20 leaves no room for its 39 minutes.
+run(0 "not before            2026-11-04T08:00:00 UTC"
+    ${NINA} --date 2026-11-03 --folder ${WORK}/nina
+    --not-before 2026-11-04T08:00 --label late)
+if(NOT EXISTS ${WORK}/nina/objectica-2026-11-03-late.json)
+    message(FATAL_ERROR "nina --label did not name the file")
+endif()
+file(READ ${WORK}/nina/objectica-2026-11-03-late.json nina_text)
+string(FIND "${nina_text}" "\"Name\": \"objectica-2026-11-03-late\"" nina_at)
+if(nina_at EQUAL -1)
+    message(FATAL_ERROR "nina --label did not name the sequence")
+endif()
+run(0 "12:10-12:49" ${NINA} --date 2026-11-03 --dry-run
+    --not-before 2026-11-04T08:00)
+run(0 "0 of 1 targets given a window" ${NINA} --date 2026-11-03 --dry-run
+    --not-before 2026-11-04T12:20)
+run(0 "is after the dark hours end" ${NINA} --date 2026-11-03 --dry-run
+    --not-before 2026-11-04T13:00)
+run(fail "give --not-before as a UTC" ${NINA} --date 2026-11-03
+    --dry-run --not-before tonight)
+run(fail "--label takes letters" ${NINA} --date 2026-11-03
+    --dry-run --label "a/b")
 file(WRITE ${WORK}/nina/foreign.json "{\"Name\": \"my own sequence\"}")
 run(fail "was not written by this command" ${NINA} --date 2026-11-03
     -o ${WORK}/nina/foreign.json --replace)
