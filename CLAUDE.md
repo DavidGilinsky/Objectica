@@ -319,7 +319,9 @@ referred to after, or N.I.N.A. reads the step as Unknown), and checks
 the result against the template field by field and in order, since
 N.I.N.A. turns an entry it cannot read into an "Unknown" placeholder and
 loads on; keep every object's fields in the template's order
-(`ordered_json`). `night_windows.cpp` places the windows and converts to
+(`ordered_json`). A southern declination's degrees carry the sign
+beside `NegativeDec`, as N.I.N.A. writes them; unsigned, N.I.N.A. points
+north of the target by twice its minutes and seconds. `night_windows.cpp` places the windows and converts to
 the observatory computer's clock through the system's time zone data:
 N.I.N.A.'s times are local clock times with no date. `objectica nina`
 writes `objectica-<date>-application.json` (`--label` changes the last

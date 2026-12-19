@@ -95,7 +95,9 @@ Nina_template read_nina_template(const std::string &text);
 
 // Converts a place to N.I.N.A.'s fields, rounded to 0.001 second of RA
 // and 0.01 arcsecond of Dec with the carries made. Throws Nina_error for
-// a place outside 0 to 360 or -90 to 90 degrees.
+// a place outside 0 to 360 or -90 to 90 degrees. The degrees of a southern
+// place carry the sign, as N.I.N.A. writes them (0 stays 0, and the flag
+// alone says south); minutes and seconds never do.
 struct Nina_coordinates {
     int ra_hours = 0;
     int ra_minutes = 0;

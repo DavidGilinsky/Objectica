@@ -8,7 +8,7 @@
                  and still to make, and the order of building.
   Created:       2026-12-18
   Last Modified: 2026-12-18
-  Version:       0.5 (draft; decisions made, steps 1 to 3 built, first night run)
+  Version:       0.6 (draft; decisions made, steps 1 to 3 built, first night run)
   License:       GPL-3.0-or-later
 -->
 
@@ -567,6 +567,25 @@ solutions are saved under `evidence/m5/nina/night1/`.
 - **nightwatcher-ingest** sent the 25 second frames to `review/short`,
   its rule for focus frames. Version 0.4.1 gives minor planets their own
   floor of 1 second.
+
+**Southern targets were pointed wrong** (found and mended that night).
+`nina_coordinates` wrote a southern declination's degrees without their
+sign, beside `NegativeDec`. N.I.N.A. writes them signed, and on reading
+works out degrees less minutes less seconds when the flag is set
+(`InputCoordinates.cs`, saved under `evidence/m5/nina/source/`), so it
+read (66251)'s -04 36 25 as -03 23 35: the first frame's `OBJCTDEC` says
+so, and the object lay outside the frame
+(`evidence/m5/nina/night1/k1_*.txt`). Every target south of the equator
+in the first file was off by twice its minutes and seconds, 0.6 to 1.8
+degrees; the 3 northern targets imaged before it were right. The checks
+of section 5.5 could not see it, since they compare a file with the same
+reading of the format that wrote it. The degrees are now signed, and
+`nina_sequence_test` reads the 4 fields back by N.I.N.A.'s own steps,
+copied from its source. That frame, at 300 seconds and 50 degrees up,
+reached G 17.7 and held 2 main belt objects, (2408) at V 17.3 and
+(18846) at V 17.9, each found within 0.3 arcsecond of its predicted
+place. (7341), V 16.5, was found in the 1 of its 5 frames that solved,
+0.45 arcsecond from its predicted place.
 
 Changed that night, at David's word:
 

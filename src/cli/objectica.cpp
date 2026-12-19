@@ -4546,7 +4546,7 @@ nina_place_text(double ra_deg, double dec_deg)
     char text[64];
     std::snprintf(text, sizeof text, "%02d %02d %06.3f  %c%02d %02d %05.2f",
         c.ra_hours, c.ra_minutes, c.ra_seconds, c.negative_dec ? '-' : '+',
-        c.dec_degrees, c.dec_minutes, c.dec_seconds);
+        std::abs(c.dec_degrees), c.dec_minutes, c.dec_seconds);
     return text;
 }
 
