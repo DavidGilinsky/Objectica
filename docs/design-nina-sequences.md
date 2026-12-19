@@ -8,7 +8,7 @@
                  and still to make, and the order of building.
   Created:       2026-12-18
   Last Modified: 2026-12-18
-  Version:       0.4 (draft; decisions made, steps 1 to 3 built, first trial mended)
+  Version:       0.5 (draft; decisions made, steps 1 to 3 built, first night run)
   License:       GPL-3.0-or-later
 -->
 
@@ -457,6 +457,11 @@ Where it differs from sections 5 to 7:
 - **Whether an object is observable** is checked every 5 minutes through
   a window on two-body places: its altitude, and the Moon when JPL's files
   are present. The Sun's limit is the dark hours themselves.
+- **A night begun late** (added 2026-12-18, section 13):
+  `--not-before <UTC instant>` lets no window open earlier, and the 5
+  minute grid of section 5.2 is then counted from that instant.
+  `--label <word>` takes the place of `application` in the file's name
+  and the sequence's, so a night can hold a second file.
 - **A file already there** is replaced only with `--replace`, and only
   when its root's name, in its first 400 bytes, begins `objectica-`.
   Files go through a `.part` file and a rename, so N.I.N.A. never reads
@@ -506,8 +511,10 @@ a file with 2 time sources of a class, or a reference to one that is not
 to the file's first; 7 faults injected into that code are caught
 (`evidence/m5/nina/build/fault_injection_time_sources*.txt`). The
 checks compare a file with the template and with what the source says of
-loading; they do not load it. What N.I.N.A. makes of the mended file is
-not yet seen.
+loading; they do not load it. N.I.N.A. 3.2.0 loaded the mended file
+with all 19 targets, each with its Wait for Time and Loop Until Time
+and no Unknown step (observed through the Advanced API's
+`/sequence/json`, `evidence/m5/nina/trial/nina_loaded_2026-12-18.json`).
 
 **Names** (David's decision, 2026-12-18: use the MPC's convention, and
 keep the frames apart in the archive). The ADES description says of
@@ -527,3 +534,58 @@ eschewing subscripting in provisional designations of minor planets"
   (`read_archive_path`), so with `lights/MPC` listed as a root beside
   `lights`, the rig is still read from the right level.
 
+## 13. The first night (2026-12-18)
+
+David ran the sequence of 19 targets, started late, after the windows of
+the first 2 had closed. N.I.N.A. finished those 2 blocks without a frame
+and began the third at its own start time, as designed. What follows is
+from the first 3 targets that took frames; the header facts and the
+solutions are saved under `evidence/m5/nina/night1/`.
+
+| Target | Exposure | Frames | First frame after its window opened | Between frames, beyond the exposure (derived) |
+|---|---|---|---|---|
+| (154555) | 25 s | 20 | 5 min 48 s (autofocus disabled by hand) | median 29 s, 28 to 61 |
+| (111253) | 90 s | 11 | 6 min 1 s | median 32 s, 27 to 52 |
+| (7341) | 206 s | 4 | 9 min 52 s | median 118 s, 106 to 165 |
+
+- **Preparation** took 6 to 10 minutes of the 20 allowed (decision 8).
+  3 blocks are too few to change the figure.
+- **The 30 seconds a frame** held for the first 2 targets. (7341), low in
+  the west over the city's lights, took 2 minutes a frame beyond its
+  exposure, and of its first 2 frames 1 had no usable star shapes and 1
+  had doubled stars; `solve` refused both. Guiding was failing there
+  (David's observation).
+- **Depth.** The Moon was 69% lit and up (computed), and the frames'
+  `SQM` cards read 17.0 to 18.0 against 19.1 to 19.4 on the dark nights
+  of November and December (higher is darker). Raw 25 second frames
+  reached G 15.6 to 15.7 and raw 90 second frames G 17.1 to 17.2 (the
+  faintest star at 5 times its noise; observed, 5 and 3 frames). The
+  targets were V 17.5 and 17.9, and neither was found. The 1 star width
+  of trailing that sets the exposure is too strict for this rig under a
+  bright sky; how much of that is the Moon is open until frames taken
+  after moonset are measured.
+- **nightwatcher-ingest** sent the 25 second frames to `review/short`,
+  its rule for focus frames. Version 0.4.1 gives minor planets their own
+  floor of 1 second.
+
+Changed that night, at David's word:
+
+- A second file for the hours after moonset
+  (`objectica-2026-12-18-moonset`), which is what `--not-before` and
+  `--label` were added for, with `--trail 2 --seeing 3.8`.
+- For detection sequences the template's block needs no second filter
+  change, no second autofocus (the first is what makes the centering's
+  plate solution succeed) and no dither. The moonset file was made from
+  a copy of the template with those 3 removed; the copy has not been
+  loaded in N.I.N.A.
+
+Open after the first night:
+
+- The planner takes every direction above its altitude floor as equally
+  good. A horizon profile by azimuth in the observatory file would keep
+  targets out of the sky over the city; weighing each target's
+  brightness against the sky it would be imaged in (Moon, altitude,
+  direction) is the fuller answer.
+- Windows are placed nearest each object's best time and not packed, so
+  a short night is left with gaps: the moonset plan's first window opens
+  25 minutes after moonset.

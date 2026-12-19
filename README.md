@@ -438,9 +438,11 @@ middle of its window. Only the last block keeps the template's closure
 steps, so the telescope parks once. A plain list of the plan goes beside
 it. Nothing is sent to N.I.N.A. or started; a person opens the file and
 starts it. `--first` puts the objects that need a second night ahead of
-the rest. The file is checked against the template, field by field,
+the rest. `--not-before <UTC instant>` plans a night begun late, or the
+hours after moonset, and `--label <word>` names a second file for the
+same night. The file is checked against the template, field by field,
 before it is written, because N.I.N.A. loads a faulty file without
-complaint. Not yet loaded in N.I.N.A.
+complaint. N.I.N.A. 3.2.0 loaded and ran the first one on 2026-12-18.
 
 **The MPC's API** is off unless you turn it on in the observatory file.
 With it on, `known --measure --mpc-orbits` takes each orbit from the API
