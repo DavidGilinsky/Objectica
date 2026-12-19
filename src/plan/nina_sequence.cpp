@@ -745,7 +745,13 @@ nina_coordinates(double ra_deg, double dec_deg)
     c.ra_seconds = static_cast<double>(ms % 60000LL) / 1000.0;
     const long long cs = std::llround(std::fabs(dec_deg) * 3600.0 * 100.0);
     c.negative_dec = dec_deg < 0.0 && cs > 0;
-    c.dec_degrees = static_cast<int>(cs / 360000LL);
+    // N.I.N.A. writes the degrees with their sign (the whole part of the
+    // declination) and the flag beside them, and on reading works out
+    // "degrees - minutes/60 - seconds/3600" when the flag is set
+    // (InputCoordinates.cs): degrees written without the sign put a
+    // southern target north of its place by twice its minutes and seconds.
+    c.dec_degrees = static_cast<int>(cs / 360000LL) *
+        (c.negative_dec ? -1 : 1);
     c.dec_minutes = static_cast<int>(cs / 6000LL % 60LL);
     c.dec_seconds = static_cast<double>(cs % 6000LL) / 100.0;
     return c;
@@ -908,7 +914,8 @@ read_sequence(const std::string &text)
             int_field(c, "RAMinutes") / 60.0 +
             number_field(c, "RASeconds") / 3600.0);
         r.block.dec_deg = (c.value("NegativeDec", false) ? -1.0 : 1.0) *
-            (int_field(c, "DecDegrees") + int_field(c, "DecMinutes") / 60.0 +
+            (std::abs(int_field(c, "DecDegrees")) +
+            int_field(c, "DecMinutes") / 60.0 +
             number_field(c, "DecSeconds") / 3600.0);
         const std::size_t imaging = imaging_part(block);
         const Json &parts = values_of(block, "Items", "a target block");

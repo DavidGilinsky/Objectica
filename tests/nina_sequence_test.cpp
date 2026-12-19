@@ -210,6 +210,60 @@ test_template_refusals()
     }), "no exposure"), "no exposure");
 }
 
+// The declination N.I.N.A. arrives at when it reads the 4 fields in the
+// file's order, in degrees: its property setters and its step after
+// reading, copied from NINA.Astrometry/InputCoordinates.cs (release
+// 3.2.x). Each setter reads the minutes or seconds held so far.
+double
+nina_reads_dec(const objectica::Nina_coordinates &c)
+{
+    double dec = 0.0;
+    const auto minutes_held = [&]() {
+        return std::floor(std::fmod(std::fabs(dec * 60.0), 60.0));
+    };
+    const auto seconds_held = [&]() {
+        return std::fmod(std::fabs(dec * 3600.0), 60.0);
+    };
+    const bool south = c.negative_dec;
+    // DecDegrees
+    dec = south ? c.dec_degrees - minutes_held() / 60.0 -
+        seconds_held() / 3600.0 : c.dec_degrees + minutes_held() / 60.0 +
+        seconds_held() / 3600.0;
+    // DecMinutes
+    dec = south ? dec + minutes_held() / 60.0 - c.dec_minutes / 60.0 :
+        dec - minutes_held() / 60.0 + c.dec_minutes / 60.0;
+    // DecSeconds
+    dec = south ? dec + seconds_held() / 3600.0 - c.dec_seconds / 3600.0 :
+        dec - seconds_held() / 3600.0 + c.dec_seconds / 3600.0;
+    // OnDeserialized
+    if (south && dec > 0.0) {
+        dec = -dec;
+    }
+    return dec;
+}
+
+// What N.I.N.A. makes of the fields is the place asked for, south of the
+// equator too. The first night's file had southern degrees without their
+// sign, and N.I.N.A. pointed 1.2 degrees north of (66251).
+void
+test_nina_reads_the_place()
+{
+    for (const double dec : {-4.606928, -0.5, -0.004, -23.429333, -89.75,
+        -12.601414, 0.0, 0.25, 39.464369, 89.5}) {
+        const auto c = objectica::nina_coordinates(100.0, dec);
+        test::check(std::fabs(nina_reads_dec(c) - dec) < 0.01 / 3600.0 + 1e-9,
+            "N.I.N.A. reads Dec " + std::to_string(dec) + " as written");
+        test::check(c.dec_minutes >= 0 && c.dec_seconds >= 0.0,
+            "minutes and seconds carry no sign");
+    }
+    const auto c = objectica::nina_coordinates(62.489, -4.606928);
+    test::check(c.negative_dec && c.dec_degrees == -4 && c.dec_minutes == 36,
+        "(66251)'s degrees carry the sign");
+    const auto z = objectica::nina_coordinates(10.0, -0.5);
+    test::check(z.negative_dec && z.dec_degrees == 0 && z.dec_minutes == 30,
+        "south of the equator by under a degree: the flag alone");
+}
+
 // Places in N.I.N.A.'s fields, with the carries.
 void
 test_coordinates()
@@ -218,7 +272,7 @@ test_coordinates()
     const auto a = nina_coordinates(83.82208333, -5.39111111);
     test::check(a.ra_hours == 5 && a.ra_minutes == 35 &&
         std::fabs(a.ra_seconds - 17.3) < 1e-9, "M 42's RA");
-    test::check(a.negative_dec && a.dec_degrees == 5 &&
+    test::check(a.negative_dec && a.dec_degrees == -5 &&
         a.dec_minutes == 23 && std::fabs(a.dec_seconds - 28.0) < 1e-9,
         "M 42's Dec");
     const auto b = nina_coordinates(359.99999999, 89.999999999);
@@ -626,6 +680,7 @@ main()
     test_template_reads();
     test_template_refusals();
     test_coordinates();
+    test_nina_reads_the_place();
     test_write_three();
     test_checks_catch();
     test_write_refusals();
