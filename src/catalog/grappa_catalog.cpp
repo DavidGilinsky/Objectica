@@ -6,7 +6,7 @@
 //                is served with no network: the record format, the files a
 //                field needs, and the 10 archives the catalog comes in.
 // Created:       2026-12-11
-// Last Modified: 2026-12-14
+// Last Modified: 2026-12-19
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -252,6 +252,40 @@ grappa_band_state(const std::string &dir, const Grappa_band &band)
         }
     }
     return state;
+}
+
+// Names each archive that holds a zone file the cone needs and that is
+// not on disk, once, in the order of the table (south first).
+std::vector<std::string>
+grappa_missing_archives(const std::string &dir, double ra_deg,
+    double dec_deg, double radius_deg)
+{
+    std::vector<std::string> missing;
+    std::error_code ignored;
+    for (const Grappa_zone &zone :
+        grappa_zones(ra_deg, dec_deg, radius_deg)) {
+        if (std::filesystem::is_regular_file(grappa_zone_path(dir, zone),
+                ignored)) {
+            continue;
+        }
+        const std::string &file = grappa_band_of(zone).file;
+        if (std::find(missing.begin(), missing.end(), file) ==
+            missing.end()) {
+            missing.push_back(file);
+        }
+    }
+    const std::vector<Grappa_band> &bands = grappa_bands();
+    std::sort(missing.begin(), missing.end(),
+        [&bands](const std::string &a, const std::string &b) {
+            const auto place = [&bands](const std::string &file) {
+                return std::find_if(bands.begin(), bands.end(),
+                    [&file](const Grappa_band &band) {
+                        return band.file == file;
+                    }) - bands.begin();
+            };
+            return place(a) < place(b);
+        });
+    return missing;
 }
 
 // Keeps the settings.

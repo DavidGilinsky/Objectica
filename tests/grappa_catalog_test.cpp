@@ -6,7 +6,7 @@
 //                from invented files and compared with the stars put in,
 //                and what is said when a file is missing or damaged.
 // Created:       2026-12-11
-// Last Modified: 2026-12-14
+// Last Modified: 2026-12-19
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -430,6 +430,44 @@ test_missing()
         "no folder: " + said);
 }
 
+// A field is covered when every zone file its cone needs is on disk;
+// otherwise the archives that would bring the missing files are named,
+// each once and south first.
+void
+test_missing_archives()
+{
+    const std::string dir = test::temp_path("grappa_cover");
+    std::filesystem::remove_all(dir);
+    // Nothing on disk: a field across the edge of 2 archives (declination
+    // -18 divides them) needs both, the southern one named first.
+    const std::vector<std::string> both =
+        grappa_missing_archives(dir, 178.5, -18.2, 1.0);
+    test::check(both.size() == 2 && both[0] == "GRAPPA3E_063-071.7z" &&
+        both[1] == "GRAPPA3E_072-085.7z", "a field over 2 archives names "
+        "both: " + std::to_string(both.size()));
+    // Only the northern zones on disk: the southern archive remains.
+    grappa_fixture::fill_zones(dir, 178.5, -16.9, 1.0);
+    const std::vector<std::string> south =
+        grappa_missing_archives(dir, 178.5, -18.2, 1.0);
+    test::check(south.size() == 1 && south[0] == "GRAPPA3E_063-071.7z",
+        "the archive of the missing zones alone is named");
+    // Every zone on disk: nothing is missing, and a field wholly within
+    // what is there was never missing anything.
+    grappa_fixture::fill_zones(dir, 178.5, -18.2, 1.0);
+    test::check(grappa_missing_archives(dir, 178.5, -18.2, 1.0).empty(),
+        "a field whose zones are all on disk is covered");
+    test::check(grappa_missing_archives(dir, 178.5, -16.9, 0.5).empty(),
+        "a smaller field within them is covered");
+    // 1 file of the cone taken away is enough.
+    std::filesystem::remove(grappa_zone_path(dir, {71, 178}));
+    test::check(grappa_missing_archives(dir, 178.5, -18.2, 1.0).size() == 1,
+        "1 zone file missing leaves the field uncovered");
+    // No folder at all.
+    test::check(grappa_missing_archives("", 10.0, 50.0, 0.5).size() == 1,
+        "no folder: the field's archive is missing");
+    std::filesystem::remove_all(dir);
+}
+
 }  // namespace
 
 // Runs the GRAPPA3E tests on records and files written here in temporary
@@ -443,5 +481,6 @@ main()
     test_zones();
     test_cone();
     test_missing();
+    test_missing_archives();
     return test::test_result();
 }

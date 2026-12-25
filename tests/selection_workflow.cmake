@@ -6,7 +6,7 @@
 #                refused calibration, choose, calibrate, then set rig
 #                defaults. Every step's result is checked.
 # Created:       2026-12-10
-# Last Modified: 2026-12-12
+# Last Modified: 2026-12-19
 # Version:       0.9.0
 # License:       GPL-3.0-or-later
 # ---------------------------------------------------------------------------
@@ -1253,6 +1253,59 @@ run(fail "give --not-before as a UTC" ${NINA} --date 2026-11-03
     --dry-run --not-before tonight)
 run(fail "--label takes letters" ${NINA} --date 2026-11-03
     --dry-run --label "a/b")
+# The star catalog. With no GRAPPA3E folder named the plan says it did not
+# look. With a folder that holds nothing, the target is left out and the
+# archive that would bring its stars is named; --any-catalog plans it all
+# the same. With a file for every square degree around its declination
+# (which the refusal states), it is planned.
+run(0 "star catalog          not checked (no GRAPPA3E folder is named)"
+    ${NINA} --date 2026-11-03 --dry-run)
+file(REMOVE_RECURSE ${WORK}/nina_stars)
+file(MAKE_DIRECTORY ${WORK}/nina_stars)
+run(0 "0 of 1 targets given a window" ${NINA} --date 2026-11-03 --dry-run
+    --grappa ${WORK}/nina_stars)
+run(0 "1 target left out for want of stars within 1.0 degrees"
+    ${NINA} --date 2026-11-03 --dry-run --grappa ${WORK}/nina_stars)
+run(0 "the star catalog on disk has no stars for its field (not installed: GRAPPA3E_"
+    ${NINA} --date 2026-11-03 --dry-run --grappa ${WORK}/nina_stars)
+run(0 "1 of 1 targets given a window" ${NINA} --date 2026-11-03 --dry-run
+    --grappa ${WORK}/nina_stars --any-catalog)
+run(0 "star catalog          not checked (--any-catalog)"
+    ${NINA} --date 2026-11-03 --dry-run --grappa ${WORK}/nina_stars
+    --any-catalog)
+execute_process(COMMAND ${NINA} --date 2026-11-03 --dry-run
+    --grappa ${WORK}/nina_stars OUTPUT_VARIABLE stars_out)
+string(REGEX MATCH "at declination ([+-][0-9]+)" stars_at "${stars_out}")
+if(NOT stars_at)
+    message(FATAL_ERROR "nina did not state the declination:\n${stars_out}")
+endif()
+math(EXPR stars_middle "${CMAKE_MATCH_1} + 90")
+foreach(stars_step RANGE -3 3)
+    math(EXPR stars_dir "${stars_middle} + ${stars_step}")
+    foreach(stars_cell RANGE 0 359)
+        file(WRITE
+            ${WORK}/nina_stars/${stars_dir}/${stars_cell}-${stars_dir} "")
+    endforeach()
+endforeach()
+run(0 "1 of 1 targets given a window" ${NINA} --date 2026-11-03 --dry-run
+    --grappa ${WORK}/nina_stars)
+run(0 "0 targets left out for want of stars within 1.0 degrees"
+    ${NINA} --date 2026-11-03 --dry-run --grappa ${WORK}/nina_stars)
+# --field is how far the stars must reach: with the band 3 degrees north
+# gone, a field of 1 degree is still covered and one of 3.6 is not.
+math(EXPR stars_far "${stars_middle} + 3")
+file(REMOVE_RECURSE ${WORK}/nina_stars/${stars_far})
+run(0 "1 of 1 targets given a window" ${NINA} --date 2026-11-03 --dry-run
+    --grappa ${WORK}/nina_stars)
+run(0 "1 target left out for want of stars within 3.6 degrees"
+    ${NINA} --date 2026-11-03 --dry-run --grappa ${WORK}/nina_stars
+    --field 3.6)
+file(GLOB stars_band ${WORK}/nina_stars/${stars_middle}/*)
+file(REMOVE ${stars_band})
+run(0 "0 of 1 targets given a window" ${NINA} --date 2026-11-03 --dry-run
+    --grappa ${WORK}/nina_stars --field 0.4)
+run(fail "the field above 0 to 10" ${NINA} --date 2026-11-03 --dry-run
+    --field 0)
 file(WRITE ${WORK}/nina/foreign.json "{\"Name\": \"my own sequence\"}")
 run(fail "was not written by this command" ${NINA} --date 2026-11-03
     -o ${WORK}/nina/foreign.json --replace)

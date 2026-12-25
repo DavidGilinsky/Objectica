@@ -4,7 +4,7 @@
 // Purpose:       The objectica command-line program. Each pipeline stage is a
 //                subcommand in the table below.
 // Created:       2026-12-10
-// Last Modified: 2026-12-14
+// Last Modified: 2026-12-19
 // Version:       0.9.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -4598,6 +4598,9 @@ cmd_nina(int argc, char **argv)
     std::string output;
     std::string zone_option;
     std::string not_before;         // a UTC instant, or empty
+    std::string grappa_option;      // the GRAPPA3E folder, or empty
+    double field_radius = 1.0;      // degrees of sky a target's frame needs
+    bool any_catalog = false;       // plan targets the catalog cannot solve
     std::string label = "application";
     std::vector<std::string> first;
     double sun_limit = -12.0;
@@ -4673,6 +4676,16 @@ cmd_nina(int argc, char **argv)
                 "                      and dome, centering and focusing)\n"
                 "  --overhead <s>      time each frame takes beyond its "
                 "exposure (30)\n"
+                "  --grappa <folder>   the GRAPPA3E catalog on disk "
+                "(catalog.grappa3e_dir).\n"
+                "                      When one is known, a target whose "
+                "field has no\n"
+                "                      reference stars there is left out, "
+                "since its frames\n"
+                "                      could not be solved\n"
+                "  --field <deg>       how far from the target the stars "
+                "must reach (1)\n"
+                "  --any-catalog       plan such targets all the same\n"
                 "  --replace           replace a sequence this command "
                 "wrote before\n"
                 "  --dry-run           print the plan and write nothing\n"
@@ -4698,6 +4711,12 @@ cmd_nina(int argc, char **argv)
             not_before = argv[++i];
         } else if (arg == "--label" && has_value) {
             label = argv[++i];
+        } else if (arg == "--grappa" && has_value) {
+            grappa_option = argv[++i];
+        } else if (arg == "--field" && has_value) {
+            field_radius = std::atof(argv[++i]);
+        } else if (arg == "--any-catalog") {
+            any_catalog = true;
         } else if (arg == "--first" && has_value) {
             if (!designations(argv[++i], first)) {
                 return EXIT_FAILURE;
@@ -4792,14 +4811,16 @@ cmd_nina(int argc, char **argv)
         !(moon_limit < 180.0) || !(seeing > 0.0) || !(trail_widths > 0.0) ||
         frames < 1 || frames > 100 || !(preparation >= 0.0) ||
         !(preparation <= 120.0) || !(overhead >= 0.0) ||
-        !(overhead <= 600.0)) {
+        !(overhead <= 600.0) || !(field_radius > 0.0) ||
+        !(field_radius <= 10.0)) {
         std::cerr << "objectica nina: the faintest magnitude must be above "
                      "the brightest, the altitude from 0 to under 90, the "
                      "hours not negative, the Sun's limit below 0, the "
                      "Moon's angle from 0 to under 180, the seeing and the "
                      "trail above 0, the frames from 1 to 100, the "
-                     "preparation from 0 to 120 minutes and the overhead "
-                     "from 0 to 600 seconds\n";
+                     "preparation from 0 to 120 minutes, the overhead "
+                     "from 0 to 600 seconds and the field above 0 to 10 "
+                     "degrees\n";
         return EXIT_FAILURE;
     }
     const std::string template_path = !template_option.empty() ?
@@ -4983,9 +5004,35 @@ cmd_nina(int argc, char **argv)
     std::vector<Candidate> candidates;
     std::vector<Window_request> requests;
     std::vector<std::string> skipped;
+    // A frame is solved against the star catalog on disk; a target whose
+    // field has no stars there would be imaged for nothing.
+    const std::string star_dir = grappa_dir_from(grappa_option, obs.catalog);
+    const bool check_stars = !any_catalog && !star_dir.empty() &&
+        (!grappa_option.empty() || obs.catalog.source != "gaia");
+    std::size_t without_stars = 0;
     for (const Target &t : targets) {
         const Orbit_record &record =
             catalog.records[static_cast<std::size_t>(t.index)];
+        if (check_stars) {
+            const std::vector<std::string> missing =
+                grappa_missing_archives(star_dir, t.at.ra_deg, t.at.dec_deg,
+                field_radius);
+            if (!missing.empty()) {
+                std::string archives;
+                for (const std::string &file : missing) {
+                    archives += (archives.empty() ? "" : ", ") + file;
+                }
+                char dec[16];
+                std::snprintf(dec, sizeof dec, "%+.0f", t.at.dec_deg);
+                skipped.push_back(readable_designation(record) + ": at "
+                    "declination " + dec + " the star catalog on disk has "
+                    "no stars for its field (not installed: " + archives +
+                    "; 'objectica catalog --grappa-fetch " + dec +
+                    "' brings it, --any-catalog plans it regardless)");
+                ++without_stars;
+                continue;
+            }
+        }
         Candidate c;
         c.record = &record;
         c.elements = elements_of(record);
@@ -5047,6 +5094,17 @@ cmd_nina(int argc, char **argv)
             "comes from JPL's files\n", "Moon");
         list << line;
     }
+    if (check_stars) {
+        std::snprintf(line, sizeof line, "%-22sGRAPPA3E under %s: %zu "
+            "target%s left out for want of stars within %.1f degrees\n",
+            "star catalog", star_dir.c_str(), without_stars,
+            without_stars == 1 ? "" : "s", field_radius);
+    } else {
+        std::snprintf(line, sizeof line, "%-22snot checked (%s): a target "
+            "may lie where no frame can be solved\n", "star catalog",
+            any_catalog ? "--any-catalog" : "no GRAPPA3E folder is named");
+    }
+    list << line;
     std::vector<Sequence_block> blocks;
     std::snprintf(line, sizeof line, "\n%-3s %-22s %5s  %-11s %-11s  "
         "%-27s %5s %5s %6s\n", "#", "object", "V", "UTC", "local",
