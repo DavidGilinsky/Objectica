@@ -6,7 +6,7 @@
 //                is served with no network: the record format, the files a
 //                field needs, and the 10 archives the catalog comes in.
 // Created:       2026-12-11
-// Last Modified: 2026-12-14
+// Last Modified: 2026-12-19
 // Version:       0.1.0
 // License:       GPL-3.0-or-later
 // ---------------------------------------------------------------------------
@@ -71,6 +71,14 @@ struct Grappa_band_state {
 // contents.
 Grappa_band_state grappa_band_state(const std::string &dir,
     const Grappa_band &band);
+
+// The archives a field's stars come from that are not on disk under dir:
+// the file name of each archive holding a zone file the cone needs and
+// that is missing, each once, southernmost first. Empty when every file
+// the cone needs is there. All angles in degrees. Nothing is opened; an
+// empty or absent dir gives every archive the cone touches.
+std::vector<std::string> grappa_missing_archives(const std::string &dir,
+    double ra_deg, double dec_deg, double radius_deg);
 
 // Where the archives are published.
 extern const char *const k_grappa_url;

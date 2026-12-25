@@ -440,7 +440,11 @@ it. Nothing is sent to N.I.N.A. or started; a person opens the file and
 starts it. `--first` puts the objects that need a second night ahead of
 the rest. `--not-before <UTC instant>` plans a night begun late, or the
 hours after moonset, and `--label <word>` names a second file for the
-same night. The file is checked against the template, field by field,
+same night. When a GRAPPA3E folder is known (`--grappa` or the
+observatory file's), a target whose field has no reference stars on disk
+is left out and the archive that would bring them is named, since its
+frames could not be solved; `--any-catalog` plans it all the same. The
+file is checked against the template, field by field,
 before it is written, because N.I.N.A. loads a faulty file without
 complaint. N.I.N.A. 3.2.0 loaded and ran the first one on 2026-12-18.
 

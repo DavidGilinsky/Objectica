@@ -7,8 +7,8 @@
                  searches, with what N.I.N.A. offers, the decisions made
                  and still to make, and the order of building.
   Created:       2026-12-18
-  Last Modified: 2026-12-18
-  Version:       0.6 (draft; decisions made, steps 1 to 3 built, first night run)
+  Last Modified: 2026-12-19
+  Version:       0.7 (draft; decisions made, steps 1 to 3 built, first night run)
   License:       GPL-3.0-or-later
 -->
 
@@ -462,6 +462,18 @@ Where it differs from sections 5 to 7:
   minute grid of section 5.2 is then counted from that instant.
   `--label <word>` takes the place of `application` in the file's name
   and the sequence's, so a night can hold a second file.
+- **Stars for the field** (added 2026-12-19, section 13): when a
+  GRAPPA3E folder is known, from `--grappa` or the observatory file's
+  `catalog.grappa3e_dir`, and `catalog.source` is not "gaia", each
+  target's screening place at its best time is tested with
+  `grappa_missing_archives`: every 1-degree zone file within `--field`
+  degrees (1, a little more than the half diagonal of the widest rig in
+  use) must be on disk. A target that fails is left out before windows
+  are placed, with its declination, the archive not installed and the
+  command that fetches it; `--any-catalog` plans it regardless. The plan
+  states which folder was tested and how many targets it cost, or that
+  nothing was tested and why. Only the files' presence is tested, never
+  their contents.
 - **A file already there** is replaced only with `--replace`, and only
   when its root's name, in its first 400 bytes, begins `objectica-`.
   Files go through a `.part` file and a rename, so N.I.N.A. never reads
@@ -597,6 +609,15 @@ Changed that night, at David's word:
   plate solution succeed) and no dither. The moonset file was made from
   a copy of the template with those 3 removed; the copy has not been
   loaded in N.I.N.A.
+
+The night's last target, (1036) at declination -19.9, was planned and
+imaged though the GRAPPA3E archives installed began at -18, so its
+frames could not be solved until the archive for -27 to -18 was fetched
+the next morning; (274138) at -22.6 was planned under the same gap. The
+check of section 11 ("Stars for the field") is the answer. Planned again
+for that night against the catalog as it then was, it leaves out (1036),
+(274138) and (24445) and names `GRAPPA3E_063-071.7z` (derived: a run of
+2026-12-19 with a folder of links to the bands then installed).
 
 Open after the first night:
 

@@ -327,7 +327,11 @@ N.I.N.A.'s times are local clock times with no date. `objectica nina`
 writes `objectica-<date>-application.json` (`--label` changes the last
 word; `--not-before` plans a night begun late) and a `.txt` list into
 `nina.sequence_folder` (an `objectica` folder inside N.I.N.A.'s sequence
-folder) and replaces only a file of its own, asked. It never sends to
+folder) and replaces only a file of its own, asked. A target whose
+field lacks GRAPPA3E zone files on disk is left out
+(`grappa_missing_archives` in `grappa_catalog.cpp`; `--any-catalog`,
+`--field`), checked whenever a GRAPPA3E folder is known and
+`catalog.source` is not "gaia". It never sends to
 N.I.N.A. or starts anything. Tests use the invented template in
 `tests/nina_fixture.hpp`; the site's own only when
 `OBJ_TEST_NINA_TEMPLATE` names it, and never copied into the repository.
